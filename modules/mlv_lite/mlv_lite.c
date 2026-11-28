@@ -3884,6 +3884,12 @@ void init_mlv_chunk_headers(struct raw_info * raw_info)
             file_hdr[thread].sourceFpsNom = 24000;
             file_hdr[thread].sourceFpsDenom = 1001;
         }
+        else if (fps >= 23999 && fps <= 24001)
+        {
+            /* true 24 (FILM standard): exactly 24/1 */
+            file_hdr[thread].sourceFpsNom = 24000;
+            file_hdr[thread].sourceFpsDenom = 1000;
+        }
     }
     
     memset(&rawi_hdr, 0, sizeof(mlv_rawi_hdr_t));

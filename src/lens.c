@@ -2732,7 +2732,7 @@ static LVINFO_UPDATE_FUNC(fps_update)
         /* A few presets cannot land exactly on their rate without a timing change they do not take
          * (16mm 16:9 at 25: 24.995; CROP MOOD 1x3: 23.973).  Within 0.03 % they show the standard
          * rate they are meant to be. */
-        static const int standard[] = { 18000, 23976, 25000, 29970 };
+        static const int standard[] = { 18000, 23976, 24000, 25000, 29970 };
         for (int i = 0; i < COUNT(standard); i++)
             if (ABS(f - standard[i]) * 10000 <= standard[i] * 3)
                 f = standard[i];

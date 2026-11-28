@@ -1601,6 +1601,7 @@ static unsigned RAW_V = 0;            // RAW vertical resolution          0xC0F0
  *   - When nothing within 3 % gets there, only B is moved (to the nearest whole value).
  *   - Presets with less than 8 ms of vertical blanking: Timer B only, one line at most.
  * Returns 1 and the new A / B (not register values) when something changes. */
+static int std_fps_true24 = 0;     /* the menu asks for true 24.000 fps (FILM standard) */
 #define STD_FPS_TIGHT_CLOCKS 256000     /* 8 ms of vertical blanking, in 32 MHz clocks */
 
 /* what the top bar shows for A x B: fps x 100, rounded (fps_get_current_x1000 is truncated) */
@@ -1624,6 +1625,11 @@ static int std_fps_snap(int a0, int b0, int raw_v, int allow_a, int * a_out, int
         {
             t9 = t9s[i]; want = x100[i];
         }
+    /* true 24 fps selected: the 23.976 readout goes to 24.000 (9 * 32 MHz / 24 = 12000000) */
+    if (std_fps_true24 && t9 == 12012000)
+    {
+        t9 = 12000000; want = 2400;
+    }
     if (!t9) return 0;
 
     int tol9 = t9 / 25000;              /* 40 ppm: 23.976 +- 0.001 */
@@ -1660,7 +1666,7 @@ static int std_fps_snap(int a0, int b0, int raw_v, int allow_a, int * a_out, int
         if (std_fps_shown_x100(a0, b) == want && (!bb || err < bb_err)) { bb = b; bb_err = err; }
         if (!bn || err < bn_err) { bn = b; bn_err = err; }
     }
-    if (bb && bb_err <= ok9)
+    if (bb && bb_err <= (std_fps_true24 ? tol9 : ok9))     /* true 24: within 40 ppm, not just shown right */
         goto done_b;
 
     /* 2. a longer line (from the preset's own, in steps of 2, at most 3 %) that a whole B brings
@@ -1709,15 +1715,15 @@ static void std_fps_snap_timers(void)
      * recording.  The search (loops, 64-bit divisions) is only done when the preset's timers
      * change; after that the answer is reused.  Written and read from the same (Canon's) task. */
     static unsigned in_a = 0, in_b = 0, in_v = 0, out_a = 0, out_b = 0;
-    static int in_allow = -1;
-    if (TimerA != in_a || TimerB != in_b || RAW_V != in_v || allow_a != in_allow)
+    static int in_allow = -1, in_true24 = -1;
+    if (TimerA != in_a || TimerB != in_b || RAW_V != in_v || allow_a != in_allow || std_fps_true24 != in_true24)
     {
         int a = TimerA + 1, b = TimerB + 1;
         if (!std_fps_snap(TimerA + 1, TimerB + 1, RAW_V, allow_a, &a, &b))
         {
             a = TimerA + 1; b = TimerB + 1;
         }
-        in_a = TimerA; in_b = TimerB; in_v = RAW_V; in_allow = allow_a;
+        in_a = TimerA; in_b = TimerB; in_v = RAW_V; in_allow = allow_a; in_true24 = std_fps_true24;
         out_a = a - 1; out_b = b - 1;
     }
     TimerA = out_a;
@@ -3994,6 +4000,10 @@ static void update_patch()
         
         crop_preset_ar      = crop_preset_ar_menu;
         crop_preset_fps     = crop_preset_fps_menu;
+        /* true 24.000: the readout runs as at 23.976; std_fps_snap lands it on 24.000 */
+        std_fps_true24 = (crop_preset_fps == 6);
+        if (crop_preset_fps == 6)
+            crop_preset_fps = 0;
         /* 18 fps exists only in the 1:1 1280p preset; anywhere else fall back to 24 */
         if (crop_preset_fps == 3 && !(CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res_menu == 4 || crop_preset_1x1_res_menu == 8)))
             crop_preset_fps = 0;
@@ -5169,6 +5179,17 @@ static int slim_line_clocks(void)
 {
     /* the line after std_fps_snap(): some rates take a slightly longer line to land exactly */
     int fps = crop_preset_fps_menu;
+    /* true 24 (index 6): the line std_fps_snap picks for 24.000 (tests/fps_tests.c) */
+    if (fps == 6)
+    {
+        switch (slim_film_menu_readout())
+        {
+            case FILM_RO_3X3:    return 542;
+            case FILM_RO_28K:    return 812;
+            case FILM_RO_NARROW: return 502;
+        }
+        fps = 0;
+    }
     switch (slim_film_menu_readout())
     {
         case FILM_RO_3X3:
@@ -5220,7 +5241,7 @@ static int slim_fps_bits(int mask)
 
 /* Bit0=23.976 Bit1=25 Bit2=30 Bit3=18 (1:1 3:2 only) Bit4=36 Bit5=48 (3x3 3:2 only) — rates allowed for current Mode/AR/Preset on EOS M.
  * LV: return 0 (handled specially as 3 fps). */
-static int slim_crop_fps_mask(void)
+static int slim_crop_fps_mask_base(void)
 {
     if (slim_mode_ui == 3 || (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res_menu == 5))
         return 0;
@@ -5271,6 +5292,22 @@ static int slim_crop_fps_mask(void)
     return 0x1;
 }
 
+/* Bit6 = true 24.000 fps: offered in the FILM standard wherever 23.976 is (an extra choice; the
+ * readout runs as at 23.976 and std_fps_snap lands it on 24.000 instead) */
+static int slim_crop_fps_mask(void)
+{
+    int mask = slim_crop_fps_mask_base();
+    /* Only where the timers can land on 24.000 within 40 ppm (tests/fps_tests.c): 3x3 (A35),
+     * 2.8K (S16 2.35:1) and Narrow (S8, 8mm).  Not in 1x3 Narrow (S16 / 16mm Actual: its vertical
+     * blanking is too short to take the lines out) nor in 1440p (16mm crops: no line length within
+     * 3 % gets there with 8 ms of blanking left; it would run at 24.007). */
+    int ro = slim_film_menu_readout();
+    if ((mask & 0x1) && film_standard(slim_film_fmt) == 0 &&
+        (ro == FILM_RO_3X3 || ro == FILM_RO_28K || ro == FILM_RO_NARROW))
+        mask |= 0x40;
+    return mask;
+}
+
 static void slim_crop_clamp_fps(void)
 {
     int mask = slim_crop_fps_mask();
@@ -5278,7 +5315,7 @@ static void slim_crop_clamp_fps(void)
         return; /* LV @ 3 fps — no 24/25/30 index */
     if (mask & (1 << crop_preset_fps_menu))
         return;
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 7; i++)
     {
         if (mask & (1 << i))
         {
@@ -5629,13 +5666,13 @@ static MENU_SELECT_FUNC(slim_crop_fps_select)
     if (bits <= 1)
         return;
 
-    /* order: 18 <-> 23.976 <-> 25 <-> 30 <-> 36 <-> 48 (index 3 is 18, 4 is 36, 5 is 48) */
-    static const int order[6] = { 3, 0, 1, 2, 4, 5 };
+    /* order: 18 <-> 23.976 <-> 24 <-> 25 <-> 30 <-> 36 <-> 48 (index 3 is 18, 4 is 36, 5 is 48, 6 is 24) */
+    static const int order[7] = { 3, 0, 6, 1, 2, 4, 5 };
     int pos = 0;
-    for (int k = 0; k < 6; k++) if (order[k] == crop_preset_fps_menu) pos = k;
-    for (int step = 0; step < 6; step++)
+    for (int k = 0; k < 7; k++) if (order[k] == crop_preset_fps_menu) pos = k;
+    for (int step = 0; step < 7; step++)
     {
-        pos = MOD(pos + (delta < 0 ? -1 : 1), 6);
+        pos = MOD(pos + (delta < 0 ? -1 : 1), 7);
         if (mask & (1 << order[pos]))
         {
             crop_preset_fps_menu = order[pos];
@@ -5688,8 +5725,8 @@ static MENU_UPDATE_FUNC(slim_crop_fps_update)
     }
 
     /* "30" runs at 29.97 in every preset (std_fps_snap) */
-    static const char * labels[] = { "23.976", "25", "29.97", "18", "36", "48" };
-    MENU_SET_VALUE("%s", labels[COERCE(crop_preset_fps_menu, 0, 5)]);
+    static const char * labels[] = { "23.976", "25", "29.97", "18", "36", "48", "24" };
+    MENU_SET_VALUE("%s", labels[COERCE(crop_preset_fps_menu, 0, 6)]);
 
     /* Only one valid rate → show it greyed (read-only). */
     int mask = slim_crop_fps_mask();
@@ -5823,8 +5860,8 @@ int crop_rec_touch_get_value(int control, int slot, char *value, int size,
             }
             else
             {
-                static const char *labels[] = { "23.976", "25", "29.97", "18", "36", "48" };
-                snprintf(value, size, "%s", labels[COERCE(crop_preset_fps_menu, 0, 5)]);
+                static const char *labels[] = { "23.976", "25", "29.97", "18", "36", "48", "24" };
+                snprintf(value, size, "%s", labels[COERCE(crop_preset_fps_menu, 0, 6)]);
             }
             enabled = bits > 1;
         }
@@ -7675,8 +7712,8 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                     sd_t0 = now;
                 else
                 {
-                    static const int menu_fps_x1000[6] = { 23976, 25000, 29970, 18000, 35990, 48000 };
-                    int fps_menu = menu_fps_x1000[COERCE(crop_preset_fps_menu, 0, 5)];
+                    static const int menu_fps_x1000[7] = { 23976, 25000, 29970, 18000, 35990, 48000, 24000 };
+                    int fps_menu = menu_fps_x1000[COERCE(crop_preset_fps_menu, 0, 6)];
                     int el = now - sd_t0;
                     int want = 360 * fps_menu / 172;                       /* wanted shutter, 1/x (x1000) */
                     int real = get_current_shutter_reciprocal_x1000();     /* what the sensor uses now */
@@ -7732,7 +7769,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
          * Nothing happens while recording, outside the FILM standard, or when the shutter was changed
          * by hand since (the new angle is then simply remembered). */
         {
-            static const int nominal_fps[6] = { 23976, 25000, 29970, 18000, 35990, 48000 };
+            static const int nominal_fps[7] = { 23976, 25000, 29970, 18000, 35990, 48000, 24000 };
             static int ah_menu_fps = -1;    /* frame rate setting the held angle belongs to */
             static int ah_x10 = 0;          /* held shutter angle, degrees x10 */
             static int ah_raw = 0;          /* raw shutter value that angle was measured from / set to */
@@ -7745,7 +7782,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 ah_t = now;
                 if (!RECORDING && lv && is_movie_mode() && crop_rec_film_standard())
                 {
-                    int menu_fps = COERCE(crop_preset_fps_menu, 0, 5);
+                    int menu_fps = COERCE(crop_preset_fps_menu, 0, 6);
                     int nom = nominal_fps[menu_fps];
                     int real_fps = fps_get_current_x1000();
                     int settled = real_fps > 0 && ABS(real_fps - nom) * 100 <= nom * 2;
@@ -8543,7 +8580,7 @@ static const struct setting_range crop_settings[] = {
     SETTING(crop_preset_1x1_res_menu,   0,       8,      3),
     SETTING(crop_preset_1x3_res_menu,   0,       4,      1),  /* 4: FilmGate 1x3 Narrow */
     SETTING(crop_preset_3x3_res_menu,   0,       2,      2),
-    SETTING(crop_preset_fps_menu,       0,       5,      0),
+    SETTING(crop_preset_fps_menu,       0,       6,      0),
     SETTING(crop_preset_fps_reduce,     0,       1,      1),
     SETTING(slim_film_fmt,              0,       FILM_FORMAT_COUNT - 1, 0),
     SETTING(slim_film_frames,           0,       (1 << (2 * FILM_FORMAT_COUNT)) - 1, 0),
