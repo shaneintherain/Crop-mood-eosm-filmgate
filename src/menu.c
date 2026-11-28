@@ -45,6 +45,7 @@
 #include "gui-common.h"
 #include "module.h"
 #include "slim-font.h"
+#include "propvalues.h"
 
 #define CONFIG_MENU_ICONS
 //~ #define CONFIG_MENU_DIM_HACKS
@@ -5770,8 +5771,8 @@ menu_redraw_do()
             else
             {
 #ifdef CONFIG_SLIM_MENUS
-                /* Full screen — no grey header/footer reclaim strip. */
-                bmp_fill(UI_BG, 0, 0, 720, 480);
+                /* Full screen — no grey header/footer reclaim strip (and the HDMI margins). */
+                slim_menu_bg_fill(UI_BG);
 #else
                 bmp_fill(COLOR_BLACK, 0, 40, 720, 400 );
 #endif
@@ -5840,6 +5841,12 @@ menu_redraw_do()
                         if (menu_upside_down) bmp_flip(bmp_vram(), bmp_vram_idle(), 0);
                         else bmp_idle_copy(1,0);
                     }
+#ifdef CONFIG_SLIM_MENUS
+                    /* the copy above is the 720x480 screen only: over HDMI paint the margins around
+                     * it straight into the shown buffer, or old drawing / the live picture shows there */
+                    if (ext_monitor_hdmi && hdmi_code != 2)
+                        slim_menu_margins_fill(UI_BG);
+#endif
                 }
                 //~ bmp_idle_clear();
             }
@@ -7313,6 +7320,13 @@ void show_welcome_screen()
     }
 }*/
 
+/* Canon menu open on an HDMI monitor that shows the 960x540 margins */
+static int canon_menu_hdmi_margins(void)
+{
+    return MENU_MODE && !menu_shown && ext_monitor_hdmi && hdmi_code != 2
+        && DISPLAY_IS_ON && !sensor_cleaning && !ml_shutdown_requested;
+}
+
 static void
 menu_task( void* unused )
 {
@@ -7342,7 +7356,7 @@ menu_task( void* unused )
                 ?   /* repeat delay when holding a key */
                     COERCE(100 + keyrep_countdown*5, 20, 100)
                 :   /* otherwise (no keys held) */
-                    (transparent_menu_magic_zoom ? 2000 : 500 );
+                    (transparent_menu_magic_zoom ? 2000 : canon_menu_hdmi_margins() ? 100 : 500 );
 
         int rc = take_semaphore( gui_sem, dt );
 
@@ -7410,6 +7424,11 @@ menu_task( void* unused )
             else
             {
                 /* menu no longer displayed */
+
+                /* Canon's own menu over HDMI covers only 720x480; keep the margins black
+                 * (otherwise stale image data shows around it) */
+                if (canon_menu_hdmi_margins())
+                    slim_menu_margins_fill(COLOR_BLACK);
                 /* if we changed anything in the menu, save config */
                 extern int config_autosave;
                 if (config_autosave && (config_dirty || menu_flags_save_dirty) && NOT_RECORDING && !ml_shutdown_requested)
@@ -8839,4 +8858,21 @@ static void check_duplicate_entries()
     }
 
     info_led_off();
+}
+
+/* the HDMI margins only (around the 720x480 screen), in whichever buffer is being drawn to */
+void slim_menu_margins_fill(int color)
+{
+    bmp_fill(color, BMP_W_MINUS, BMP_H_MINUS, BMP_W_PLUS - BMP_W_MINUS, -BMP_H_MINUS);   /* above */
+    bmp_fill(color, BMP_W_MINUS, 480, BMP_W_PLUS - BMP_W_MINUS, BMP_H_PLUS - 480);       /* below */
+    bmp_fill(color, BMP_W_MINUS, 0, -BMP_W_MINUS, 480);                                  /* left  */
+    bmp_fill(color, 720, 0, BMP_W_PLUS - 720, 480);                                      /* right */
+}
+
+void slim_menu_bg_fill(int color)
+{
+    if (ext_monitor_hdmi)
+        bmp_fill(color, BMP_W_MINUS, BMP_H_MINUS, BMP_W_PLUS - BMP_W_MINUS, BMP_H_PLUS - BMP_H_MINUS);
+    else
+        bmp_fill(color, 0, 0, 720, 480);
 }

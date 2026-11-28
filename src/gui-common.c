@@ -191,8 +191,10 @@ static void slim_touch_lv_change_field(enum lvinfo_touch_field field,
                 aperture_toggle((void *)-1, sign);
             break;
         case LVINFO_TOUCH_SHUTTER:
+            /* Up makes the number shown bigger: 1/50 -> 1/60, and in the FILM standard (shown as
+             * an angle) 172 -> 180 degrees, which is the slower shutter, so the step is reversed there */
             if (lens_info.raw_shutter)
-                shutter_toggle((void *)-1, sign);
+                shutter_toggle((void *)-1, shutter_angle_display() ? -sign : sign);
             break;
         case LVINFO_TOUCH_ISO:
             /* With Dual ISO, base ISO remains fixed and this editor steps
@@ -399,6 +401,17 @@ static int handle_slim_rec_touch_block(struct event * event)
             break;
         }
     }
+
+    /* Only the user's own input is held back below (touch, buttons, dials).  Canon's internal GUI
+     * commands (no module key code) must always pass: swallowing them while the crop module's Live
+     * View guard was busy (it starts whenever Live View stops, e.g. at power-off) kept Canon from
+     * finishing its shutdown, and the camera hung on the sensor cleaning screen. */
+    if (slim_crop_rec_transition_busy() &&
+        (ml_shutdown_requested || sensor_cleaning ||
+         (event->param != BGMT_TOUCH_1_FINGER && event->param != BGMT_UNTOUCH_1_FINGER &&
+          event->param != BGMT_TOUCH_2_FINGER && event->param != BGMT_UNTOUCH_2_FINGER &&
+          module_translate_key(event->param, MODULE_KEY_PORTABLE) == 0)))
+        return 1;
 
     if (slim_crop_rec_transition_busy())
     {
@@ -1455,6 +1468,10 @@ void enter_menu_mode()
 /* exit from PLAY/QR/MENU modes (to LiveView or plain photo mode) */
 void exit_play_qr_menu_mode()
 {
+    /* Powering off: going back to Live View now starts a Live View session in the
+     * middle of Canon's shutdown, and the camera hangs on the sensor cleaning screen. */
+    if (sensor_cleaning || ml_shutdown_requested) return;
+
     /* request new mode */
     SetGUIRequestMode(0);
 

@@ -25,6 +25,7 @@
 #include <module.h>
 #include <dryos.h>
 #include <property.h>
+#include <propvalues.h>
 #include <bmp.h>
 #include <beep.h>
 #include <menu.h>
@@ -153,11 +154,26 @@ static const char *mlv_play_short_name(const char *path)
     return name;
 }
 
+/* The bit depth the clip was shot at.  With lossless (LJ92) recording the file always holds
+ * 14-bit samples, so bits_per_pixel says 14 whatever was picked; the 10 / 11 / 12-bit modes
+ * (analog gain) are told apart by their white level instead: 2870 / 3692 / 5336 (crop_rec,
+ * raw_lv_settings_still_valid); 14-bit is ~15000-16383. */
+static int mlv_play_bit_depth(int bits_per_pixel, int white_level)
+{
+    if (bits_per_pixel == 14 && white_level > 0)
+    {
+        if (white_level <= 3300) return 10;
+        if (white_level <= 4500) return 11;
+        if (white_level <= 8000) return 12;
+    }
+    return bits_per_pixel;
+}
+
 /* Clip the bottom-left text so it never runs into the frame counter on the right.
  * Whatever does not fit is cut off at the end (the file name comes first, so it stays). */
 static void mlv_play_fit_left(char *left, const char *right)
 {
-    int avail = os.x_max - bmp_string_width(FONT_MED, (char *)right) - 24;
+    int avail = 720 - bmp_string_width(FONT_MED, (char *)right) - 24;
     int len = strlen(left);
 
     while (len > 4 && bmp_string_width(FONT_MED, left) > avail)
@@ -184,7 +200,7 @@ static void mlv_play_fit_left(char *left, const char *right)
  * secondary text in grey.  Not yet confirmed that Canon's PLAY palette keeps these colours. */
 #define PB_SEL      COLOR_ORANGE
 #define PB_SEL_TEXT COLOR_BLACK
-#define PB_GREY     COLOR_GRAY(60)
+#define PB_GREY     UI_UNIT
 
 static int pb_isqrt(int v)
 {
@@ -315,7 +331,7 @@ static void mlv_play_draw_info(screen_msg_t *m, int clear)
 {
     int fh = font_med.height;
     int x0 = 14;
-    int x1 = os.x_max - 14;
+    int x1 = 720 - 14;      /* the 720x480 canvas (over HDMI os.x_max is wider and cut the card's right end) */
     int y0 = 10;
     int ty1 = y0 + 9;
     int ty2 = ty1 + fh + 3;
@@ -408,6 +424,8 @@ static playlist_entry_t mlv_playlist_prev(playlist_entry_t current);
 static void mlv_playlist_delete(playlist_entry_t current);
 static void mlv_playlist_build(uint32_t priv);
 static uint32_t mlv_play_should_stop();
+static volatile int mlv_play_canon_play_pending = 0;   /* PLAY key passed on to Canon */
+static volatile int mlv_play_osd_running = 0;
 
 /* microsecond durations for one frame */
 static uint32_t mlv_play_frame_div_pos = 0;
@@ -1018,6 +1036,7 @@ static void mlv_play_osd_act(void *handler)
 
 static void mlv_play_osd_task(void *priv)
 {
+    mlv_play_osd_running = 1;
     uint32_t next_render_time = get_ms_clock() + mlv_play_render_timestep;
  
     mlv_play_osd_state = MLV_PLAY_MENU_IDLE;
@@ -1169,6 +1188,7 @@ static void mlv_play_osd_task(void *priv)
         }
         continue;
     }
+    mlv_play_osd_running = 0;
 }
 
 
@@ -1856,8 +1876,9 @@ static void mlv_play_render_task(uint32_t priv)
 
 static uint32_t mlv_play_should_stop()
 {
-    /* powering off the camera is for sure a good reason to stop any playback */
-    if(ml_shutdown_requested)
+    /* powering off the camera is for sure a good reason to stop any playback (the sensor cleaning
+     * runs first, before ML's own shutdown flag is set: stop then too, closing the clip) */
+    if(ml_shutdown_requested || sensor_cleaning)
     {
         return 1;
     }
@@ -2330,7 +2351,8 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
                 snprintf(buffer->messages.topLeft, SCREEN_MSG_LEN, "");
                 snprintf(buffer->messages.topRight, SCREEN_MSG_LEN, "");
 
-                if(lens_block.timestamp)
+                /* no lens info for a manual lens without contacts (Canon still reports 50 mm then) */
+                if(lens_block.timestamp && (lens_block.lensID || lens_block.lensName[0]))
                 {
                     char *focusMode;
                     
@@ -2343,16 +2365,19 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
                         focusMode = "MF";
                     }
                     
-                    snprintf(buffer->messages.topRight, SCREEN_MSG_LEN, "%s   %d MM", lens_block.lensName, lens_block.focalLength);
+                    if (lens_block.focalLength)
+                        snprintf(buffer->messages.topRight, SCREEN_MSG_LEN, "%s   %d MM", lens_block.lensName, lens_block.focalLength);
+                    else
+                        snprintf(buffer->messages.topRight, SCREEN_MSG_LEN, "%s", lens_block.lensName);
                     (void) focusMode;
                 }
                     
                 if(rtci_block.timestamp)
                 {
-                    snprintf(buffer->messages.topLeft, SCREEN_MSG_LEN, "%02d.%02d.%04d %02d:%02d:%02d", rtci_block.tm_mday, rtci_block.tm_mon + 1, 1900 + rtci_block.tm_year, rtci_block.tm_hour, rtci_block.tm_min, rtci_block.tm_sec);
+                    snprintf(buffer->messages.topLeft, SCREEN_MSG_LEN, "%02d.%02d.%04d %02d:%02d:%02d", rtci_block.tm_mon + 1, rtci_block.tm_mday, 1900 + rtci_block.tm_year, rtci_block.tm_hour, rtci_block.tm_min, rtci_block.tm_sec);
                 }
                 
-                snprintf(buffer->messages.botLeft, SCREEN_MSG_LEN, "%s  %dx%d   %d BIT%s", mlv_play_short_name(filename), rawi_block.xRes, rawi_block.yRes, rawi_block.raw_info.bits_per_pixel, (main_header.videoClass & MLV_VIDEO_CLASS_FLAG_LJ92)?"   LJ92":"");
+                snprintf(buffer->messages.botLeft, SCREEN_MSG_LEN, "%s  %dx%d   %d BIT", mlv_play_short_name(filename), rawi_block.xRes, rawi_block.yRes, mlv_play_bit_depth(rawi_block.raw_info.bits_per_pixel, rawi_block.raw_info.white_level));
                 snprintf(buffer->messages.botRight, SCREEN_MSG_LEN, "%d/%d", vidf_block.frameNumber + 1, frame_count);
                 mlv_play_fit_left(buffer->messages.botLeft, buffer->messages.botRight);
                 
@@ -2820,6 +2845,11 @@ static void mlv_play_leave_playback()
     {
         info_led_blink(1, 100, 100);
     }
+
+    /* also let the OSD task finish (up to 2 s), so a quickly reopened player does not end up
+     * with two of them sharing the key queue (SET would then sometimes show no controls) */
+    for (int i = 0; i < 40 && mlv_play_osd_running; i++)
+        msleep(50);
     
     /* clean up buffers - free memories and all buffers */
     while(1)
@@ -2844,7 +2874,7 @@ static void mlv_play_leave_playback()
      * cleaning).  Asking it to go back to Live View now (SetGUIRequestMode(0)) starts a
      * Live View session in the middle of the shutdown, and the camera hangs in sensor
      * cleaning until the battery door is opened.  Leave the mode alone in that case. */
-    if (ml_shutdown_requested)
+    if (ml_shutdown_requested || sensor_cleaning)
     {
         return;
     }
@@ -2857,7 +2887,23 @@ static void mlv_play_enter_playback()
 {
     /* prepare display */
     NotifyBoxHide();
-    enter_play_mode();
+
+    if (mlv_play_canon_play_pending)
+    {
+        /* opened with the PLAY key: Canon is entering playback by itself.  Wait for it (up to
+         * 3 s) and do not request the mode change ourselves. */
+        for (int i = 0; i < 30 && gui_state != GUISTATE_PLAYMENU; i++)
+            msleep(100);
+        mlv_play_canon_play_pending = 0;
+        msleep(500);    /* let Canon's viewer settle and finish drawing before we take over */
+        if (gui_state != GUISTATE_PLAYMENU)
+            enter_play_mode();      /* Canon did not switch (should not happen): old way */
+    }
+    else
+    {
+        /* opened from the file manager: no PLAY key to pass on */
+        enter_play_mode();
+    }
 
     /* render task is slave and controlled via these variables */
     mlv_play_render_abort = 0;
@@ -3106,10 +3152,12 @@ static unsigned int mlv_play_keypress_cbr(unsigned int key)
                 return 0;
             }
 
-            /* ignore zero keycodes. pass through or not? */
+            /* Zero = a Canon event with no module key code (internal GUI commands, e.g. the power
+             * switch while in playback).  Pass them on: swallowing them kept Canon from finishing
+             * its power-off, and the camera hung on the sensor cleaning screen. */
             case 0:
             {
-                return 0;
+                return 1;
             }
             
             /* any other key aborts playback */
@@ -3143,8 +3191,14 @@ static unsigned int mlv_play_keypress_cbr(unsigned int key)
         {
             case MODULE_KEY_PLAY:
             {
+                /* Canon handles the PLAY key itself and enters playback the normal way; the
+                 * player then takes over the screen.  Requesting playback mode from Live View
+                 * (SetGUIRequestMode) instead cost the camera a further task slot: with the
+                 * task table full (104 of 104 with the player open) the camera could not start
+                 * the task its power-off needs and hung on the sensor cleaning screen. */
+                mlv_play_canon_play_pending = 1;
                 task_create("mlv_play_task", 0x1e, 0x4000, mlv_play_task, NULL);
-                return 0;
+                return 1;
             }
         }
         

@@ -3225,7 +3225,8 @@ static void brightness_saturation_reset()
 }
 #endif
 
-/* Film Edge is plain black and white using fixed palette entries: nothing to set up. */
+/* Film Edge is plain black and white using fixed palette entries: nothing to set up.
+ * (Writing the LCD grey ramp to the second palette register set did not bring greys to HDMI.) */
 void film_palette_apply(void)
 {
 }
