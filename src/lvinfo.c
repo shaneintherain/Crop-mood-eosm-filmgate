@@ -737,22 +737,28 @@ void lvinfo_align_and_display(struct lvinfo_item * items[], int count, int bar_x
     else
         default_font = FONT(default_font, COLOR_CREAM, bg);
     small_font = FONT(small_font, COLOR_CREAM, bg);
+
+    /* The top bar always uses the smaller font.  It used to pick the large one whenever its items
+     * fitted: in standby the card space ("950.8 GB") did not fit and the bar used the small font,
+     * while recording the shorter timer fitted and the bar grew. */
+    int bar_font = (items == top_items) ? small_font : default_font;
     
     int font_changed = 0;
 
     for (int i = 0; i < count; i++)
     {
-        /* colors changed? reset the font to large and refresh the layout */
+        /* colors (or the font this bar uses) changed? reset the font and refresh the layout */
         /* this will also update the text and dimensions for all items */
         int prev_fnt = items[i]->fontspec;
-        int colors_changed = (prev_fnt & 0xFFFF) != (default_font & 0xFFFF);
+        int colors_changed = (prev_fnt & 0xFFFF) != (bar_font & 0xFFFF) ||
+                             (items == top_items && (prev_fnt & FONT_MASK) != (bar_font & FONT_MASK));
         if (colors_changed) font_changed++;
-        lvinfo_update_items(&items[i], 1, colors_changed ? default_font : 0);
+        lvinfo_update_items(&items[i], 1, colors_changed ? bar_font : 0);
     }
 
     /* should we try to display everything in large font? */
-    /* if it doesn't look bad, keep the previous layout */
-    int should_enlarge = lvinfo_should_enlarge(items, count, bar_width);
+    /* if it doesn't look bad, keep the previous layout (never on the top bar, see above) */
+    int should_enlarge = (items != top_items) && lvinfo_should_enlarge(items, count, bar_width);
 
     if (should_enlarge)
     {
