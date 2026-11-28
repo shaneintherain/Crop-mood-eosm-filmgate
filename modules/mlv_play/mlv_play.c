@@ -1059,6 +1059,12 @@ static void mlv_play_osd_task(void *priv)
             /* no matter which state - these are handled */
             switch(key)
             {
+                /* MENU and INFO leave the player, like Exit */
+                case MODULE_KEY_MENU:
+                case MODULE_KEY_INFO:
+                    mlv_play_render_abort = 1;
+                    break;
+
                 case MODULE_KEY_WHEEL_LEFT:
                     mlv_play_prev();
                     if(mlv_play_osd_state != MLV_PLAY_MENU_SHOWN)

@@ -496,3 +496,27 @@ int CheckBmpReleaseRecursiveLock(void* lock)
     return r;
 }
 #endif
+
+/* Free slots in DryOS's task table (104 on the EOS M).  With the table full, the camera could not
+ * start the task its power-off needs and hung on the sensor cleaning screen. */
+int task_slots_free(void)
+{
+    extern unsigned int task_max;
+    int used = 0;
+    struct task_attr_str a;
+    for (int id = 1; id <= (int) task_max && id < 256; id++)
+        if (is_taskid_valid(1, id, &a) == 0)
+            used++;
+    return (int) task_max - used;
+}
+
+/* TEST (task headroom): free slots now and the fewest seen since power-on, on screen */
+void task_slots_test_step(void)
+{
+    static int min_free = 1000;
+    int f = task_slots_free();
+    if (f < min_free) min_free = f;
+    extern int ml_started;
+    if (ml_started && DISPLAY_IS_ON && !gui_menu_shown())
+        bmp_printf(FONT(FONT_MED, COLOR_YELLOW, COLOR_BLACK), 470, 60, "slots %d min %d ", f, min_free);
+}
