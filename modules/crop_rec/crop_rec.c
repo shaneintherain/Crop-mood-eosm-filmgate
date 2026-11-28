@@ -5337,9 +5337,9 @@ static MENU_UPDATE_FUNC(slim_crop_standard_update)
     slim_crop_sync_from_backend();
     slim_film_sync();
     slim_standard_ui = film_standard(slim_film_fmt);
-    MENU_SET_VALUE("%s", slim_standard_ui == 2 ? "CROP MOOD" : slim_standard_ui ? "VIDEO" : "FILM");
+    MENU_SET_VALUE("%s", slim_standard_ui == 2 ? "FULL SENSOR WIDTH" : slim_standard_ui ? "VIDEO" : "FILM");
     if (slim_standard_ui == 2)
-        MENU_SET_HELP("CROP MOOD: the original full-width 3x3 and 1x3 modes.");
+        MENU_SET_HELP("FULL SENSOR WIDTH: the original Crop Mood 3x3 and 1x3 modes, full sensor width.");
     else
         MENU_SET_HELP("FILM: motion picture film gates. VIDEO: 1\", 2/3\", 1/2\", 1/3\", 1/4\" sensor sizes.");
     MENU_SET_ENABLED(1);
@@ -5953,10 +5953,10 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .select     = slim_crop_standard_select,
         .update     = slim_crop_standard_update,
         .max        = 2,
-        .choices    = CHOICES("FILM", "VIDEO", "CROP MOOD"),
+        .choices    = CHOICES("FILM", "VIDEO", "FULL SENSOR WIDTH"),
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "FILM, VIDEO sensor-size or CROP MOOD formats.",
+        .help       = "FILM, VIDEO sensor-size or FULL SENSOR WIDTH formats.",
     },
     {
         .name       = "Mode",

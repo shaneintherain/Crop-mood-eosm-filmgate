@@ -1059,9 +1059,8 @@ static void mlv_play_osd_task(void *priv)
             /* no matter which state - these are handled */
             switch(key)
             {
-                /* MENU and INFO leave the player, like Exit */
+                /* MENU leaves the player, like Exit (INFO still shows / hides the clip info) */
                 case MODULE_KEY_MENU:
-                case MODULE_KEY_INFO:
                     mlv_play_render_abort = 1;
                     break;
 
