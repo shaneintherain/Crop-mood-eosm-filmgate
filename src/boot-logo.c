@@ -1532,7 +1532,7 @@ static const struct boot_logo_span boot_logo_spans[] = {
 #endif
 
 #include "boot-logo-spans.inc"
-#include "boot-glow.h"
+#include "boot-anim.h"
 
 #define BOOT_LOGO_SPANS (sizeof(boot_logo_spans) / sizeof(boot_logo_spans[0]))
 #define BOOT_LOGO_SCALE 1
@@ -1585,7 +1585,7 @@ static void boot_logo_draw_spans(int y_min)
         const struct boot_logo_span *s = &boot_logo_spans[i];
         if (s->y < y_min) continue;
         /* the wordmark and the line under it are drawn by the animation (boot_anim_draw) */
-        if ((s->y >= BOOT_GLOW_TEXT_Y0 && s->y <= BOOT_GLOW_TEXT_Y1) || (s->y >= BOOT_SUB_Y0 && s->y <= BOOT_SUB_Y1)) continue;
+        if ((s->y >= BOOT_WORD_Y0 && s->y <= BOOT_WORD_Y1) || (s->y >= BOOT_SUB_Y0 && s->y <= BOOT_SUB_Y1)) continue;
         bmp_fill(boot_logo_colors[(s->color - 26) & 7],
             BOOT_LOGO_X + s->x * BOOT_LOGO_SCALE,
             BOOT_LOGO_Y + s->y * BOOT_LOGO_SCALE,
@@ -1596,19 +1596,16 @@ static void boot_logo_draw_spans(int y_min)
 
 extern int ml_started;
 
-/* The start-up animation (src/boot-glow.h): "FILMGATE" fades in and grows, the line under it
- * fades in, then the orange glow behind the wordmark fades in and breathes.  Those rows are
- * not drawn by boot_logo_draw(); the splash task puts each one together first (glow dots,
- * then the letters) and copies it in one go, so every pixel is written once with its final
- * colour: no flicker.  The glow needs an 85 KB map; without the memory there is no glow,
- * the rest still runs. */
+/* The start-up animation (src/boot-anim.h): "FILMGATE" fades in and grows, then the line
+ * under it fades in.  Those rows are not drawn by boot_logo_draw(); the splash task puts each
+ * one together first and copies it in one go, so every pixel is written once with its final
+ * colour: no flicker. */
 
-static uint8_t boot_glow_tmp[BOOT_GLOW_W > BOOT_GLOW_H ? BOOT_GLOW_W : BOOT_GLOW_H];
 static uint8_t boot_anim_line[720];
 static uint16_t boot_span_first[481];
 static int boot_sub_x0 = 720, boot_sub_x1 = 0;
 
-static uint8_t * boot_anim_setup(void)
+static void boot_anim_setup(void)
 {
     unsigned int s = 0;
     for (int y = 0; y <= 480; y++)
@@ -1624,26 +1621,20 @@ static uint8_t * boot_anim_setup(void)
         }
     boot_sub_x0 = MAX(boot_sub_x0, 0);
     boot_sub_x1 = MIN(boot_sub_x1, 720);
-
-    uint8_t * map = malloc(BOOT_GLOW_W * BOOT_GLOW_H);
-    if (map)
-        boot_glow_build(map, boot_logo_spans, BOOT_LOGO_SPANS, boot_glow_tmp);
-    return map;
 }
 
-/* one frame of the animation at ms (map may be 0: no glow) */
-static void boot_anim_draw(const uint8_t * map, int ms)
+/* one frame of the animation at ms */
+static void boot_anim_draw(int ms)
 {
     uint8_t * b = bmp_vram();
     if (!b) return;
     int scale, fade;
     boot_anim_word(ms, &scale, &fade);
-    int amp = boot_glow_amp(ms);
-    for (int y = BOOT_GLOW_Y0; y < BOOT_GLOW_Y0 + BOOT_GLOW_H; y++)
+    for (int y = BOOT_WORD_Y0; y <= BOOT_WORD_Y1; y++)
     {
-        boot_glow_row(boot_anim_line, map, y, amp, COLOR_ORANGE, UI_BG,
+        boot_word_row(boot_anim_line, y, COLOR_ORANGE, UI_BG,
             boot_logo_spans, BOOT_LOGO_SPANS, boot_span_first, boot_logo_colors, scale, fade);
-        memcpy(b + BM(BOOT_GLOW_X0, y), boot_anim_line, BOOT_GLOW_W);
+        memcpy(b + BM(BOOT_WORD_X0, y), boot_anim_line, BOOT_WORD_W);
     }
     if (boot_sub_x1 > boot_sub_x0)
     {
@@ -1752,9 +1743,10 @@ static void boot_logo_task(void *unused)
     const int fallback_handoff_time = boot_logo_hide_time + 500;
     const int settle_limit_time = boot_logo_hide_time + 4000;  /* never hold the splash longer than this */
     int last_full_redraw = 0;
-    uint8_t * glow_map = boot_anim_setup();
+    boot_anim_setup();
     const int anim_t0 = get_ms_clock();
     int last_anim = 0;
+    int anim_done = 0;      /* final frame drawn: redraw only after Canon wipes the screen */
     while (boot_logo_active)
     {
         int splash_time_done = get_ms_clock() >= boot_logo_hide_time;
@@ -1778,7 +1770,8 @@ static void boot_logo_task(void *unused)
             {
                 last_full_redraw = get_ms_clock();
                 boot_logo_draw();
-                last_anim = 0;      /* put the wordmark and glow back in the same pass */
+                anim_done = 0;      /* put the wordmark back in the same pass */
+                last_anim = 0;
             }
             /* keep the strip opaque around the small credit (rows 400..413, right side),
              * without repainting the credit itself, so it does not flicker */
@@ -1786,17 +1779,17 @@ static void boot_logo_task(void *unused)
             bmp_fill(UI_BG, 0, 400, 580, 14);
             bmp_fill(UI_BG, 0, 414, 720, 480 - BOOT_LOGO_BAND_H - 414);
             boot_logo_band(480 - BOOT_LOGO_BAND_H);
-            /* 25 frames a second while the word grows and the glow fades in, then ~16 */
+            /* 25 frames a second while it moves, then the final frame once */
             int anim_ms = get_ms_clock() - anim_t0;
-            if (get_ms_clock() >= last_anim + (anim_ms < BOOT_ANIM_GLOW_START + 800 ? 40 : 60))
+            if (!anim_done && get_ms_clock() >= last_anim + 40)
             {
                 last_anim = get_ms_clock();
-                boot_anim_draw(glow_map, anim_ms);
+                boot_anim_draw(anim_ms);
+                anim_done = anim_ms >= BOOT_ANIM_END;
             }
         )
         msleep(20);
     }
-    if (glow_map) free(glow_map);
 
     if (boot_logo_active)
     {
