@@ -7144,6 +7144,8 @@ void menu_redraw_flood()
 
 static void start_redraw_flood()
 {
+    extern int task_slots_spare(void);
+    if (!task_slots_spare()) return;    /* keep task slots for the camera */
     redraw_flood_stop = 0; 
     task_create("menu_redraw_flood", 0x1c, 0, menu_redraw_flood, 0);
 }

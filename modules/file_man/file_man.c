@@ -556,6 +556,12 @@ MFILE_SEM (
 
 static MENU_SELECT_FUNC(FileCopyStart)
 {
+    extern int task_slots_spare(void);
+    if (!task_slots_spare())
+    {
+        NotifyBox(2000, "Camera busy, try again");
+        return;
+    }
 MFILE_SEM (
     task_create("filecopy_task", 0x1b, 0x4000, FileCopyOrMove, (void *) FILE_OP_COPY);
     op_mode = FILE_OP_NONE;
@@ -565,6 +571,12 @@ MFILE_SEM (
 
 static MENU_SELECT_FUNC(FileMoveStart)
 {
+    extern int task_slots_spare(void);
+    if (!task_slots_spare())
+    {
+        NotifyBox(2000, "Camera busy, try again");
+        return;
+    }
 MFILE_SEM (
     task_create("filemove_task", 0x1b, 0x4000, FileCopyOrMove, (void *) FILE_OP_MOVE);
     op_mode = FILE_OP_NONE;

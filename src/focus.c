@@ -1017,8 +1017,6 @@ focus_misc_task(void* unused)
             t_misc = get_ms_clock();
             console_step();
             debug_step();
-            extern void task_slots_test_step(void);
-            task_slots_test_step();     /* TEST (task headroom) */
             #ifdef CONFIG_MODULES
             extern void module_step();
             module_step();

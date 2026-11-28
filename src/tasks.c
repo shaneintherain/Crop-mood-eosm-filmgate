@@ -510,13 +510,12 @@ int task_slots_free(void)
     return (int) task_max - used;
 }
 
-/* TEST (task headroom): free slots now and the fewest seen since power-on, on screen */
-void task_slots_test_step(void)
+/* Optional ML tasks (screen covers, redraw helpers, playback overlays, file copy) start only
+ * while more than this many slots are free, so the camera always has room for its own tasks
+ * (measured on the camera after the fix: 3 free at the lowest, while recording and in playback). */
+#define TASK_SLOTS_RESERVE 2
+
+int task_slots_spare(void)
 {
-    static int min_free = 1000;
-    int f = task_slots_free();
-    if (f < min_free) min_free = f;
-    extern int ml_started;
-    if (ml_started && DISPLAY_IS_ON && !gui_menu_shown())
-        bmp_printf(FONT(FONT_MED, COLOR_YELLOW, COLOR_BLACK), 470, 60, "slots %d min %d ", f, min_free);
+    return task_slots_free() > TASK_SLOTS_RESERVE;
 }

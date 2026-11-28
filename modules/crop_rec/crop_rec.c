@@ -7193,6 +7193,10 @@ static void slim_cover_start(void)
     slim_cover_up = 1;
     if (slim_cover_task_alive)
         return;
+    /* no spare task slot (the camera must keep some for itself): no cover */
+    extern int task_slots_spare(void);
+    if (!task_slots_spare())
+        return;
     slim_cover_on = 1;
     slim_cover_task_alive = 1;
     /* task slots are scarce (a persistent extra task made mlv_lite fail to boot): if there is
