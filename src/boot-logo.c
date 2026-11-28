@@ -1657,6 +1657,20 @@ static void boot_anim_draw(const uint8_t * map, int ms)
     }
 }
 
+static void boot_logo_draw(void)
+{
+    film_palette_apply();
+    /* Keep splash writes inside ML's normal LCD canvas.  The surrounding
+     * 960x540 backing surface is changed by Canon during LV/zoom switches. */
+    bmp_fill(UI_BG, 0, BOOT_LOGO_BAND_H, 720, 480 - 2 * BOOT_LOGO_BAND_H);
+    boot_logo_band(0);
+    boot_logo_band(480 - BOOT_LOGO_BAND_H);
+    boot_logo_draw_spans(0);
+    /* over HDMI the margins around the 720x480 canvas show too: black behind the splash */
+    if (ext_monitor_hdmi)
+        slim_menu_margins_fill(UI_BG);
+}
+
 static volatile int boot_logo_active = 0;
 static int boot_logo_hide_time = 0;
 static volatile int boot_logo_handoff_pending = 0;
