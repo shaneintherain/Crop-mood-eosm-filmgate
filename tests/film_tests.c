@@ -96,7 +96,7 @@ int main(void)
     for (int f = FILM_CM_FIRST; f < FILM_FORMAT_COUNT; f++)
         for (int k = 0; k < film_formats[f].count; k++)
             CHECK(film_frames[film_formats[f].first + k].w == 1736, "CROP MOOD frame %s is not full width", film_frames[film_formats[f].first + k].name);
-    CHECK(film_formats[11].count == 3 && film_formats[12].count == 1, "CROP MOOD: 3x3 has 3:2 / 16:9 / 2.35:1, 1x3 has 2.35:1");
+    CHECK(film_formats[11].count == 4 && film_formats[12].count == 1, "CROP MOOD: 3x3 has 3:2 / 16:9 / 1.85:1 / 2.35:1, 1x3 has 2.35:1");
     CHECK(film_frames[film_formats[12].first].readout == FILM_RO_1X3, "1x3 uses the 1x3 readout");
     for (int f = FILM_FILM_COUNT; f < FILM_CM_FIRST; f++)
         for (int k = 0; k < film_formats[f].count; k++)

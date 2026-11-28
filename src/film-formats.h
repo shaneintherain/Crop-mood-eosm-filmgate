@@ -21,7 +21,7 @@
 #ifndef _FILM_FORMATS_H_
 #define _FILM_FORMATS_H_
 
-#define FILM_FRAME_COUNT   32   /* entries in film_frames[], including OFF at index 0 */
+#define FILM_FRAME_COUNT   33   /* entries in film_frames[], including OFF at index 0 */
 #define FILM_FORMAT_COUNT  13   /* Film Formats in the Movie menu (all three standards) */
 #define FILM_FILM_COUNT    6    /* the first six are the FILM standard */
 #define FILM_VIDEO_COUNT   5    /* the next five are the VIDEO standard */
@@ -145,6 +145,7 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
      * 1736 wide (the full readout; a multiple of 8, not 16, like the original Crop Mood presets) */
     { "Crop Mood 3x3 3:2",   1736, 1152, "full sensor width, 3x3 binning, 3:2",    "3x3 3:2 1736x1160", "3:2",    FILM_RO_3X3 },
     { "Crop Mood 3x3 16:9",  1736,  976, "full sensor width, 3x3 binning, 16:9",   "3x3 3:2 1736x1160", "16:9",   FILM_RO_3X3 },
+    { "Crop Mood 3x3 1.85:1",1736,  936, "full sensor width, 3x3 binning, 1.85:1", "3x3 3:2 1736x1160", "1.85:1", FILM_RO_3X3 },
     { "Crop Mood 3x3 2.35:1",1736,  736, "full sensor width, 3x3 binning, 2.35:1", "3x3 3:2 1736x1160", "2.35:1", FILM_RO_3X3 },
     /* 1x3: full sensor width, 3 columns binned (desqueeze 3x horizontally: 5208x2214) */
     { "Crop Mood 1x3 2.35:1",1736, 2214, "full sensor width, 1x3 binning (desqueeze 3x to 5208x2214)", "1x3 2.35:1 1736x2214", "2.35:1", FILM_RO_1X3 },
@@ -176,8 +177,8 @@ static const struct film_format film_formats[FILM_FORMAT_COUNT] __attribute__((u
     { "1/3\"",          "1/3\"",  24, 2 },
     { "1/4\"",          "1/4\"",  26, 2 },
     /* CROP MOOD standard */
-    { "3x3",            "3x3",    28, 3 },
-    { "1x3",            "1x3",    31, 1 },
+    { "3x3",            "3x3",    28, 4 },
+    { "1x3",            "1x3",    32, 1 },
 };
 
 /* index into film_frames[] for a Film Format and a Frame choice (out-of-range input is clamped) */
