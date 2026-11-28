@@ -48,6 +48,7 @@
 #include "../raw_twk/raw_twk.h"
 #include "../silent/lossless.h"
 #include "console.h"
+#include <film-formats.h>
 
 /* uncomment for live debug messages */
 //~ #define trace_write(trace, fmt, ...) { printf(fmt, ## __VA_ARGS__); printf("\n"); msleep(500); }
@@ -167,6 +168,56 @@ static int mlv_play_bit_depth(int bits_per_pixel, int white_level)
         if (white_level <= 8000) return 12;
     }
     return bits_per_pixel;
+}
+
+/* Clip-info card, second line: the Film Format and frame the clip was shot in ("S16 16:9",
+ * "A35 2.35:1", "3X3 3:2"; for an "Actual" gate its aspect ratio as well), found from the
+ * recorded size.  Sizes that are no Film Format frame (other modes, older clips) show as WxH. */
+static void mlv_play_format_text(char *out, int len, int w, int h)
+{
+    int idx = film_frame_by_size(w, h);
+    int fmt = film_format_of_frame(idx);
+
+    if (!idx || fmt < 0)
+    {
+        snprintf(out, len, "%dx%d", w, h);
+        return;
+    }
+
+    char frame[32];
+    snprintf(frame, sizeof(frame), "%s", film_frames[idx].frame);
+    char *crop = strstr(frame, " Crop");
+    if (crop) *crop = 0;
+
+    if (!strcmp(frame, "Actual") && film_frames[idx].h)
+    {
+        int r100 = (film_frame_desq_w(idx) * 100 + film_frames[idx].h / 2) / film_frames[idx].h;
+        snprintf(out, len, "%s %s %d.%02d:1", film_formats[fmt].label, frame, r100 / 100, r100 % 100);
+    }
+    else
+    {
+        snprintf(out, len, "%s %s", film_formats[fmt].label, frame);
+    }
+
+    for (char *c = out; *c; c++)
+        if (*c >= 'a' && *c <= 'z')
+            *c += 'A' - 'a';
+}
+
+/* Frame rate the clip was shot at: "23.98 FPS", "25 FPS" (empty when the file does not say) */
+static void mlv_play_fps_text(char *out, int len, uint32_t nom, uint32_t denom)
+{
+    out[0] = 0;
+    if (!nom || !denom || nom > 1000000) return;
+
+    uint32_t fps1000 = (nom * 1000 + denom / 2) / denom;
+    if (fps1000 % 1000 == 0)
+        snprintf(out, len, "%d FPS", (int)(fps1000 / 1000));
+    else
+    {
+        uint32_t f100 = (fps1000 + 5) / 10;
+        snprintf(out, len, "%d.%02d FPS", (int)(f100 / 100), (int)(f100 % 100));
+    }
 }
 
 /* Clip the bottom-left text so it never runs into the frame counter on the right.
@@ -2382,7 +2433,13 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
                     snprintf(buffer->messages.topLeft, SCREEN_MSG_LEN, "%02d.%02d.%04d %02d:%02d:%02d", rtci_block.tm_mon + 1, rtci_block.tm_mday, 1900 + rtci_block.tm_year, rtci_block.tm_hour, rtci_block.tm_min, rtci_block.tm_sec);
                 }
                 
-                snprintf(buffer->messages.botLeft, SCREEN_MSG_LEN, "%s  %dx%d   %d BIT", mlv_play_short_name(filename), rawi_block.xRes, rawi_block.yRes, mlv_play_bit_depth(rawi_block.raw_info.bits_per_pixel, rawi_block.raw_info.white_level));
+                {
+                    char fmt_text[48];
+                    char fps_text[16];
+                    mlv_play_format_text(fmt_text, sizeof(fmt_text), rawi_block.xRes, rawi_block.yRes);
+                    mlv_play_fps_text(fps_text, sizeof(fps_text), main_header.sourceFpsNom, main_header.sourceFpsDenom);
+                    snprintf(buffer->messages.botLeft, SCREEN_MSG_LEN, "%s  %s   %s%s%d BIT", mlv_play_short_name(filename), fmt_text, fps_text, fps_text[0] ? "   " : "", mlv_play_bit_depth(rawi_block.raw_info.bits_per_pixel, rawi_block.raw_info.white_level));
+                }
                 snprintf(buffer->messages.botRight, SCREEN_MSG_LEN, "%d/%d", vidf_block.frameNumber + 1, frame_count);
                 mlv_play_fit_left(buffer->messages.botLeft, buffer->messages.botRight);
                 

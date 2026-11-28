@@ -245,6 +245,18 @@ int main(void)
             }
     CHECK(film_align_height(1696, 954, 900, 14, 1) == 900, "max height is respected");
 
+    /* playback info card: every frame is found from its recorded size (also when the height was
+     * aligned a few rows down), and belongs to the format that owns it */
+    for (int i = 1; i < FILM_FRAME_COUNT; i++)
+    {
+        CHECK(film_frame_by_size(film_frames[i].w, film_frames[i].h) == i, "frame %d (%s) is not found from its size %dx%d", i, film_frames[i].name, film_frames[i].w, film_frames[i].h);
+        CHECK(film_frame_by_size(film_frames[i].w, film_frames[i].h - 8) == i, "frame %d (%s) is not found 8 rows short", i, film_frames[i].name);
+        int f = film_format_of_frame(i);
+        CHECK(f >= 0 && i >= film_formats[f].first && i < film_formats[f].first + film_formats[f].count, "frame %d has no format", i);
+    }
+    CHECK(film_frame_by_size(1920, 1080) == 0, "a size that is no film frame gives 0");
+    CHECK(film_format_of_frame(0) == -1, "OFF has no format");
+
     printf("film_tests: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

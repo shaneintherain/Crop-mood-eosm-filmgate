@@ -311,4 +311,27 @@ static inline int film_align_height(int w, int h, int max_h, int bpp, int compre
     }
 }
 
+/* Which frame was a clip recorded with?  Found from the size in the file (the playback info card
+ * shows the format and frame instead of the size).  The width must match; the height may be up to
+ * 15 rows short (film_align_height), the nearest frame wins.  0 = no Film Format frame has this size.
+ * tests/film_tests.c checks that every frame is found from its own size. */
+static inline int film_frame_by_size(int w, int h)
+{
+    int best = 0;
+    for (int i = 1; i < FILM_FRAME_COUNT; i++)
+        if (film_frames[i].w == w && h <= film_frames[i].h && h > film_frames[i].h - 16)
+            if (!best || film_frames[i].h < film_frames[best].h)
+                best = i;
+    return best;
+}
+
+/* the Film Format a frame belongs to (-1 for OFF) */
+static inline int film_format_of_frame(int idx)
+{
+    for (int f = 0; f < FILM_FORMAT_COUNT; f++)
+        if (idx >= film_formats[f].first && idx < film_formats[f].first + film_formats[f].count)
+            return f;
+    return -1;
+}
+
 #endif

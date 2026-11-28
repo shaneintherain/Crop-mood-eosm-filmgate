@@ -11,6 +11,7 @@
 #include "powersave.h"
 #include "cropmarks.h"
 #include "shoot.h"
+#include "vram.h"
 
 #if 0 /* superseded by the color startup bitmap below */
 struct boot_logo_span { uint16_t y; uint16_t x; uint16_t width; };
@@ -1592,6 +1593,43 @@ static void boot_logo_draw_spans(int y_min)
 
 extern int ml_started;
 
+/* The orange glow behind the wordmark (src/boot-glow.h): built once when the splash task
+ * starts, then redrawn every 60 ms with the breathing strength.  Each row is put together
+ * first (glow, then the splash's own pixels of that row) and copied in one go, so every pixel
+ * is written once with its final colour: no flicker.  Without memory for it, no glow. */
+#include "boot-glow.h"
+
+static uint8_t boot_glow_tmp[BOOT_GLOW_W > BOOT_GLOW_H ? BOOT_GLOW_W : BOOT_GLOW_H];
+static uint8_t boot_glow_line[BOOT_GLOW_W];
+static uint16_t boot_glow_first[BOOT_GLOW_H];
+
+static uint8_t * boot_glow_setup(void)
+{
+    uint8_t * map = malloc(BOOT_GLOW_W * BOOT_GLOW_H);
+    if (!map) return 0;
+    boot_glow_build(map, boot_logo_spans, BOOT_LOGO_SPANS, boot_glow_tmp);
+    unsigned int s = 0;
+    for (int y = 0; y < BOOT_GLOW_H; y++)
+    {
+        while (s < BOOT_LOGO_SPANS && boot_logo_spans[s].y < y + BOOT_GLOW_Y0) s++;
+        boot_glow_first[y] = s;
+    }
+    return map;
+}
+
+static void boot_glow_draw(const uint8_t * map, int ms)
+{
+    uint8_t * b = bmp_vram();
+    if (!b || !map) return;
+    int amp = boot_glow_amp(ms);
+    for (int y = 0; y < BOOT_GLOW_H; y++)
+    {
+        boot_glow_row(boot_glow_line, map, y + BOOT_GLOW_Y0, amp, COLOR_ORANGE, UI_BG,
+            boot_logo_spans, BOOT_LOGO_SPANS, boot_glow_first[y], boot_logo_colors);
+        memcpy(b + BM(BOOT_GLOW_X0, y + BOOT_GLOW_Y0), boot_glow_line, BOOT_GLOW_W);
+    }
+}
+
 static void boot_logo_draw(void)
 {
     film_palette_apply();
@@ -1687,6 +1725,9 @@ static void boot_logo_task(void *unused)
     const int fallback_handoff_time = boot_logo_hide_time + 500;
     const int settle_limit_time = boot_logo_hide_time + 4000;  /* never hold the splash longer than this */
     int last_full_redraw = 0;
+    uint8_t * glow_map = boot_glow_setup();
+    const int glow_t0 = get_ms_clock();
+    int last_glow = 0;
     while (boot_logo_active)
     {
         int splash_time_done = get_ms_clock() >= boot_logo_hide_time;
@@ -1710,6 +1751,7 @@ static void boot_logo_task(void *unused)
             {
                 last_full_redraw = get_ms_clock();
                 boot_logo_draw();
+                last_glow = 0;      /* put the glow back in the same pass */
             }
             /* keep the strip opaque around the small credit (rows 400..413, right side),
              * without repainting the credit itself, so it does not flicker */
@@ -1717,9 +1759,15 @@ static void boot_logo_task(void *unused)
             bmp_fill(UI_BG, 0, 400, 580, 14);
             bmp_fill(UI_BG, 0, 414, 720, 480 - BOOT_LOGO_BAND_H - 414);
             boot_logo_band(480 - BOOT_LOGO_BAND_H);
+            if (glow_map && get_ms_clock() >= last_glow + 60)
+            {
+                last_glow = get_ms_clock();
+                boot_glow_draw(glow_map, last_glow - glow_t0);
+            }
         )
         msleep(20);
     }
+    if (glow_map) free(glow_map);
 
     if (boot_logo_active)
     {
