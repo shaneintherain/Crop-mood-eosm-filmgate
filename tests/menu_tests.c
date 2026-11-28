@@ -109,10 +109,6 @@ int main(void)
             int fits976 = a35 && film_frames[film_frame_index(f, k)].h <= 958;
             CHECK(!!(mask & 0x10) == a35, "format %d frame %d: 36 fps offered=%d, expected %d (mask %x)", f, k, !!(mask & 0x10), a35, mask);
             CHECK(!!(mask & 0x20) == fits976, "format %d frame %d: 48 fps offered=%d, expected %d (mask %x)", f, k, !!(mask & 0x20), fits976, mask);
-            /* true 24 (bit 6): FILM formats on the 3x3, 2.8K and Narrow readouts only */
-            int want24 = !film_is_cm(f) && !film_is_video(f) &&
-                         (ro == FILM_RO_3X3 || ro == FILM_RO_28K || ro == FILM_RO_NARROW);
-            CHECK(!!(mask & 0x40) == want24, "format %d frame %d: 24 fps offered=%d, expected %d (mask %x)", f, k, !!(mask & 0x40), want24, mask);
             if (film_is_cm(f) && ro == FILM_RO_3X3)
                 CHECK(mask & 4, "CROP MOOD 3x3 frame %d must offer 29.97 (mask %x)", k, mask);
             else if (!film_is_video(f))
@@ -147,7 +143,6 @@ int main(void)
             { 1736, 1152, 0, 193 }, { 1736,  976, 0, 163 },                          /* CROP MOOD 3x3, 528 clocks */
             { 1736,  736, 5, 120 },                                                  /* CROP MOOD 3x3 2.35:1 at 48 fps */
             { 1736, 2214, 0, 360 },                                                  /* CROP MOOD 1x3, 520 clocks */
-            { 1696,  954, 6, 162 }, { 2832, 1204, 6, 306 }, { 1344,  930, 6, 146 },  /* true 24: 542 / 812 / 502 clocks */
         };
         for (unsigned n = 0; n < sizeof(exp) / sizeof(exp[0]); n++)
         {

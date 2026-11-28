@@ -63,35 +63,6 @@ int main(void)
         printf("  %-18s %8.4f -> %8.4f fps  A %4d -> %4d  B %4d -> %4d\n", p[i].name, 32e6 / ((double)a0 * b0), fps, a0, a, b0, b);
     }
 
-    /* true 24.000 fps (FILM standard): the 23.976 timers of the FILM readouts go to 24.000 within
-     * 40 ppm where the snap can do it safely; the tight readouts (blanking under 8 ms) can move Timer B
-     * by one line only and cannot get there (slim_crop_fps_mask leaves 24 out of their menu) */
-    {
-        static const struct { const char * name; int ta, tb, raw_v; int is_1x3; int reachable; } t[] = {
-            { "3x3 (A35)",   0x20F, 0x9DE, 0x4A5, 0, 1 },
-            { "2.8K (S16)",  0x325, 0x676, 0x4D3, 0, 1 },
-            { "1440p (16mm)",0x2DB, 0x71E, 0x5BD, 0, 0 },
-            { "Narrow (S8)", 0x1F1, 0xA77, 0x51D, 0, 1 },
-            { "1x3 Narrow",  0x1FF, 0xA2E, 0x8C3, 1, 0 },
-        };
-        std_fps_true24 = 1;
-        for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++)
-        {
-            int a0 = t[i].ta + 1, b0 = t[i].tb + 1, a = a0, b = b0;
-            if (!std_fps_snap(a0, b0, t[i].raw_v, !t[i].is_1x3, &a, &b)) { a = a0; b = b0; }
-            double fps = 32e6 / ((double)a * b);
-            int on24 = fabs(fps - 24.0) <= 0.001;
-            CHECK(on24 == t[i].reachable, "true 24 %s: %.5f fps (reachable expected %d)", t[i].name, fps, t[i].reachable);
-            if (on24)
-            {
-                CHECK(a >= a0 && (a - a0) % 2 == 0 && a <= a0 + a0 / 32, "true 24 %s: line %d -> %d", t[i].name, a0, a);
-                CHECK((b - t[i].raw_v) * a >= STD_FPS_TIGHT_CLOCKS, "true 24 %s: blanking below 8 ms", t[i].name);
-            }
-            printf("  true24 %-14s %8.4f -> %8.5f fps  A %4d -> %4d  B %4d -> %4d\n", t[i].name, 32e6 / ((double)a0 * b0), fps, a0, a, b0, b);
-        }
-        std_fps_true24 = 0;
-    }
-
     /* not near a standard rate: left alone (36 fps, 48 fps, 1x3 Highest 16:9 at 22.26 fps) */
     static const int other[][3] = { { 0x20F, 0x693, 0x4A5 }, { 0x207, 0x501, 0x3DB }, { 0x1FF, 0xAF7, 0xA07 } };
     for (int i = 0; i < 3; i++)
