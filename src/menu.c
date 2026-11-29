@@ -7170,7 +7170,15 @@ static void piggyback_canon_menu()
         if (lv)
             canon_gui_disable_front_buffer(0);
         start_redraw_flood();
-        if (lv) bmp_off(); // mask out the underlying Canon menu :)
+        /* Live View: paint the overlay black instead of switching it off.  Switching it off
+         * showed the bare picture for ~0.15 s (no frame bars; over HDMI also the purple / green
+         * strips beside the picture) before the menu appeared (Atomos capture, V9).  Canon's
+         * own dialog stays hidden: its front buffer is off (above). */
+        if (lv)
+        {
+            BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+            bmp_on();
+        }
         SetGUIRequestMode(new_gui_mode);
         // bmp will be enabled after first redraw
     }
@@ -7183,7 +7191,14 @@ static void close_canon_menu()
     if (CURRENT_GUI_MODE == 0) return;
     if (sensor_cleaning) return;
     if (gui_state == GUISTATE_MENUDISP) return;
-    if (lv) bmp_off(); // mask out the underlying Canon menu :)
+    /* Live View: black, not switched off, as when opening: switching the overlay off showed
+     * the bare picture (and over HDMI the purple / green strips) for ~0.1 s after the menu
+     * closed (Atomos capture, V9).  Canon's front buffer is still off here. */
+    if (lv)
+    {
+        BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+        bmp_on();
+    }
     SetGUIRequestMode(0);
     msleep(100);
     // bitmap will be re-enabled in the caller
@@ -7243,7 +7258,10 @@ static void menu_open()
 
     piggyback_canon_menu();
     canon_gui_disable_front_buffer(0);
-    if (lv && EXT_MONITOR_CONNECTED) clrscr();
+    /* external monitor: black, not cleared (a cleared overlay shows the bare picture until
+     * the menu is drawn) */
+    if (lv && EXT_MONITOR_CONNECTED)
+        BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
 
     CancelDateTimer();
 
