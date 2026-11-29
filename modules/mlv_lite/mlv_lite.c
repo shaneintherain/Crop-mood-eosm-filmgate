@@ -774,6 +774,18 @@ static int film_frame_rect(int * x, int * y, int * w, int * h)
  * can draw the same black bars when the picture is not a Film Format one (anamorphic, other presets) */
 static int cm_valid = 0;
 static int cm_x, cm_y, cm_w, cm_h;
+static int cm_res_w, cm_res_h;      /* the recorded size the crop marks were placed for */
+
+/* crop_rec: after a format change, the frame is painted only once the crop marks are placed
+ * for the new recorded size (until then they still describe the previous frame) */
+int mlv_lite_cropmarks_size(int * w, int * h)
+{
+    if (!cm_valid)
+        return 0;
+    *w = cm_res_w;
+    *h = cm_res_h;
+    return 1;
+}
 
 static void refresh_cropmarks()
 {
@@ -826,6 +838,8 @@ static void refresh_cropmarks()
         cm_y = COERCE(y, os.y0 + 2, os.y_max - 2);
         cm_w = COERCE(w, 0, os.x_max - 2 - cm_x);
         cm_h = COERCE(h, 0, os.y_max - 4 - cm_y);
+        cm_res_w = res_x;
+        cm_res_h = res_y;
         cm_valid = 1;
     }
 }

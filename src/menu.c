@@ -7267,6 +7267,15 @@ static void menu_open()
 
     menu_redraw_full();
 }
+/* menu_close() could not paint the Live View frame yet (it changed in the menu): the screen was
+ * left black for crop_rec to paint the new frame once its crop marks are ready.  The ms clock when
+ * handed over (odd, never 0); crop_rec sets it back to 0 when it takes over. */
+volatile int film_canvas_handoff = 0;
+
+/* crop_rec: are the crop marks already placed for the frame chosen in the menu?  (After a frame
+ * change mlv_lite moves them a moment later; until then they still show the previous frame.) */
+int (*film_marks_ready_hook)(void) = 0;
+
 static void menu_close() 
 { 
     if (!menu_shown) return;
@@ -7298,10 +7307,27 @@ static void menu_close()
     {
         extern int kill_canon_gui_mode;
         int painted = 0;
-        if (lv && is_movie_mode() && !RECORDING && kill_canon_gui_mode == 1 &&
-            lv_disp_mode == 0 && (get_global_draw_setting() & 1))
+        int wanted = lv && is_movie_mode() && !RECORDING && kill_canon_gui_mode == 1 &&
+            lv_disp_mode == 0 && (get_global_draw_setting() & 1);
+        int marks_ok = !film_marks_ready_hook || film_marks_ready_hook();
+        if (wanted && marks_ok)
         {
             BMP_LOCK( painted = film_canvas_paint(1); )
+        }
+        if (wanted && !painted && (!marks_ok || film_canvas_ready() == 0))
+        {
+            /* The frame changed in the menu and its crop marks are not moved / rebuilt yet: the
+             * frame cannot be painted yet (or only the previous one).  Clearing and redrawing here showed Canon's dialog
+             * and the bare picture (over HDMI with the purple / green strips) for a few frames,
+             * then the bars piece by piece (Atomos captures, V10 test).  Stay black and hand over
+             * to crop_rec, which paints the new frame once it is ready (film_canvas_handoff);
+             * menu_task falls back to the old redraw if nobody takes it. */
+            BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+            bmp_on();
+            film_canvas_handoff = get_ms_clock() | 1;
+            crop_set_dirty(1);
+            idle_kill_flicker_after_menu();
+            return;
         }
         if (painted)
         {
@@ -7444,6 +7470,19 @@ menu_task( void* unused )
             else
             {
                 /* menu no longer displayed */
+
+                /* nobody took the black screen menu_close() handed over (crop_rec not loaded?):
+                 * redraw as before */
+                if (film_canvas_handoff && get_ms_clock() - film_canvas_handoff > 3000)
+                {
+                    film_canvas_handoff = 0;
+                    if (lv && !menu_shown)
+                    {
+                        canon_gui_enable_front_buffer(0);
+                        redraw();
+                        bmp_on();
+                    }
+                }
 
                 /* Canon's own menu over HDMI covers only 720x480; keep the margins black
                  * (otherwise stale image data shows around it) */

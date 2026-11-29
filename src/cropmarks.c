@@ -659,6 +659,16 @@ static void FAST default_movie_cropmarks()
     cropmarks_mirror_y = crop_y;
 }
 
+/* Could film_canvas_paint() paint now?  1 yes, 0 not yet (the crop marks were just moved and
+ * their mirror is being rebuilt), -1 no movie crop marks at all (nothing to wait for). */
+int film_canvas_ready(void)
+{
+    if (cropmarks_x == -1 || cropmarks_y == -1) return -1;
+    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
+        return 0;
+    return 1;
+}
+
 int film_canvas_paint(int fill_outside)
 {
     if (cropmarks_x == -1 || cropmarks_y == -1) return 0;

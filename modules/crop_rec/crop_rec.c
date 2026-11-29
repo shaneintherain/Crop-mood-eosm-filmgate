@@ -4778,6 +4778,25 @@ static int slim_film_active(void)
     return film_pick(slim_film_active_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
 }
 
+/* Are the crop marks placed for the Film Format frame now in use?  After a format change
+ * mlv_lite moves them only once the new readout runs, about half a second after the cover
+ * lifts; until then they still describe the previous frame.  Not a Film Format: always. */
+static int slim_film_marks_ready(void)
+{
+    int frame;
+    int fmt = film_pick(slim_film_active_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
+    if (fmt < 0)
+        return 1;
+    int idx = film_frame_index(fmt, frame);
+    if (idx <= 0)
+        return 1;
+    int w = 0, h = 0;
+    if (!mlv_lite_cropmarks_size(&w, &h))
+        return 0;
+    /* the height may be aligned a few rows down (film_align_height) */
+    return w == film_frames[idx].w && h <= film_frames[idx].h && h > film_frames[idx].h - 16;
+}
+
 /* used by mlv_lite; reads the real crop mode, not the menu state */
 int crop_rec_shutter_record()
 {
@@ -7160,6 +7179,9 @@ static volatile int slim_cover_on = 0;
 static volatile int slim_cover_task_alive = 0;
 static volatile int slim_cover_lv_restart = 0;  /* Live View is being restarted under the cover */
 static int slim_cover_up = 0;                   /* a cover was put up and not lifted yet (poll task only) */
+static int slim_canvas_pending = 0;             /* waiting under the cover for a new frame's crop marks */
+static int slim_canvas_t0 = 0;
+#define SLIM_CANVAS_WAIT_MS 2000
 
 extern int boot_logo_is_active(void);
 extern int get_global_draw_setting();
@@ -7191,6 +7213,7 @@ static void slim_cover_start(void)
         return;
     slim_cover_black();
     slim_cover_up = 1;
+    slim_canvas_pending = 0;    /* this cover's own release takes over */
     if (slim_cover_task_alive)
         return;
     /* no spare task slot (the camera must keep some for itself): no cover */
@@ -7208,6 +7231,67 @@ static void slim_cover_start(void)
     }
 }
 
+/* Waiting for the crop marks of a new frame (slim_canvas_pending): the cover stays up and
+ * crop_rec_polling_cbr finishes the job.  The wait must not block: mlv_lite moves the crop marks
+ * from the same polling task (CBR_SHOOT_TASK), so blocking here held them back until the wait
+ * ran out (V10 test: 3 s of black, then the old frame). */
+
+/* The wait ran out: note why in ML/LOGS/CANVAS.LOG (which frame was expected, what the crop
+ * marks were placed for, whether their copy was rebuilt), so the case can be fixed.  Small file. */
+static void slim_canvas_log_timeout(void)
+{
+    int frame = 0;
+    int fmt = film_pick(slim_film_active_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
+    int idx = fmt >= 0 ? film_frame_index(fmt, frame) : -1;
+    int mw = 0, mh = 0;
+    int have = mlv_lite_cropmarks_size(&mw, &mh);
+    char line[160];
+    int len = snprintf(line, sizeof(line),
+        "%08d TIMEOUT fmt=%d frame=%d idx=%d want=%dx%d marks=%d %dx%d canvas=%d ro=%d crop=%d zoom=%d\n",
+        get_ms_clock(), fmt, frame, idx,
+        idx > 0 ? film_frames[idx].w : 0, idx > 0 ? film_frames[idx].h : 0,
+        have, mw, mh, film_canvas_ready(), slim_film_active_readout(), CROP_PRESET_MENU, lv_dispsize);
+    unsigned size = 0;
+    FIO_GetFileSize("ML/LOGS/CANVAS.LOG", &size);
+    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/CANVAS.LOG") : FIO_CreateFileOrAppend("ML/LOGS/CANVAS.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, line, len);
+    FIO_CloseFile(f);
+}
+
+static int slim_canvas_wanted(void)
+{
+    return lv && !gui_menu_shown() && (get_global_draw_setting() & 1) && is_movie_mode();
+}
+
+/* Lift the black WITHOUT redraw(): redraw() repaints Canon's own dialog, which brings Canon's
+ * x5 arrows back for a couple of frames.  When the film frame is known, go straight from black
+ * to the finished frame (black outside, frame line, picture inside), so the picture is never
+ * seen without its bars; otherwise clear the overlay.  Then ask ML to redraw its own things
+ * (info text, AF frame).  If the framing is somehow missing, mlv_lite's own safety net still
+ * does a full redraw a moment later. */
+static void slim_cover_finish(void)
+{
+    slim_canvas_pending = 0;
+    slim_cover_on = 0;
+    int n = 0;
+    while (slim_cover_task_alive && n++ < 50)
+        msleep(20);
+
+    if (lv && !gui_menu_shown())
+    {
+        int painted = 0;
+        if (slim_canvas_wanted())
+            BMP_LOCK( painted = film_canvas_paint(1); )
+        if (!painted)
+            BMP_LOCK( clrscr(); )
+    }
+    afframe_set_dirty();
+    crop_set_dirty(10);
+    menu_set_dirty();
+    lens_display_set_dirty();
+}
+
 static void slim_cover_hold_and_release(int hold_ms)
 {
     if (!slim_cover_up)
@@ -7221,28 +7305,20 @@ static void slim_cover_hold_and_release(int hold_ms)
             slim_cover_black();     /* no task (no free slot): keep it black from here */
         msleep(40);
     }
-    slim_cover_on = 0;
-    int n = 0;
-    while (slim_cover_task_alive && n++ < 50)
-        msleep(20);
 
-    /* Lift the black WITHOUT redraw(): redraw() repaints Canon's own dialog, which brings Canon's
-     * x5 arrows back for a couple of frames.  When the film frame is known, go straight from black
-     * to the finished frame (black outside, frame line, picture inside), so the picture is never
-     * seen without its bars; otherwise clear the overlay.  Then ask ML to redraw its own things
-     * (info text, AF frame).  If the framing is somehow missing, mlv_lite's own safety net still
-     * does a full redraw a moment later. */
-    if (lv && !gui_menu_shown())
+    /* After a format change the crop marks still describe the previous frame for about half a
+     * second: painting then showed the old, nearly full-width frame (over HDMI with the purple /
+     * green strips beside it), then the new bars piece by piece (Atomos captures, V9).  Leave the
+     * cover up until they are placed for the new frame (at most SLIM_CANVAS_WAIT_MS); the polling
+     * callback lifts it.  The recorder moves them only once it can run again. */
+    if (slim_canvas_wanted() && !RECORDING && !(slim_film_marks_ready() && film_canvas_ready() != 0))
     {
-        BMP_LOCK(
-            if (!((get_global_draw_setting() & 1) && is_movie_mode() && film_canvas_paint(1)))
-                clrscr();
-        )
+        crop_set_dirty(10);
+        slim_canvas_pending = 1;
+        slim_canvas_t0 = get_ms_clock();
+        return;
     }
-    afframe_set_dirty();
-    crop_set_dirty(10);
-    menu_set_dirty();
-    lens_display_set_dirty();
+    slim_cover_finish();
 }
 
 /* x1 -> x5, as every preset needs.  Right after Live View came back (*fresh), under the cover, so
@@ -7289,7 +7365,49 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             unpatch_memory(ClearAddress);
             Clear_Artifacts_ON = 0;
         }
+        slim_canvas_pending = 0;
         return CBR_RET_CONTINUE;
+    }
+
+    /* A format change waits under the cover for the new frame's crop marks (slim_cover_hold_and_release):
+     * lift it once they are placed, or after SLIM_CANVAS_WAIT_MS.  Return in between, so mlv_lite's
+     * polling (same task) can move them. */
+    /* menu_close() left the screen black for a frame it could not paint yet: same wait */
+    {
+        extern volatile int film_canvas_handoff;
+        if (film_canvas_handoff)
+        {
+            film_canvas_handoff = 0;
+            if (lv && !gui_menu_shown() && !RECORDING)
+            {
+                slim_cover_start();
+                slim_cover_up = 0;
+                slim_canvas_pending = 1;
+                slim_canvas_t0 = get_ms_clock();
+            }
+        }
+    }
+
+    if (slim_canvas_pending)
+    {
+        if (!lv || gui_menu_shown() || RECORDING)
+        {
+            slim_canvas_pending = 0;
+            slim_cover_on = 0;
+        }
+        else if ((slim_film_marks_ready() && film_canvas_ready() != 0) ||
+                 get_ms_clock() - slim_canvas_t0 > SLIM_CANVAS_WAIT_MS)
+        {
+            if (!(slim_film_marks_ready() && film_canvas_ready() != 0))
+                slim_canvas_log_timeout();
+            slim_cover_finish();
+        }
+        else
+        {
+            if (!slim_cover_task_alive)
+                slim_cover_black();     /* no cover task: keep it black from here */
+            return CBR_RET_CONTINUE;
+        }
     }
 
     /* touch/Movie-tab shortcuts inject Q+SET into an open menu — not used on slim. */
@@ -8654,6 +8772,12 @@ static void crop_settings_load(void)
 
 static unsigned int crop_rec_init()
 {
+    /* menu_close() asks this before painting the Live View frame (see slim_film_marks_ready) */
+    {
+        extern int (*film_marks_ready_hook)(void);
+        film_marks_ready_hook = slim_film_marks_ready;
+    }
+
     //Will place afframe so that 2_1 HFR presets will work at least after restart
     if (!is_manual_focus())
     {
