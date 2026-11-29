@@ -8,3 +8,5 @@ extern WEAK_FUNC(ret_0) void mlv_lite_info_framing_toggle(void);
 /* INFO button "Kill Global Draw": toggles the setting, returns the new state (0/1). */
 extern WEAK_FUNC(ret_0) void mlv_lite_info_framing_reset(void);
 extern WEAK_FUNC(ret_0) void mlv_lite_set_small_hacks_more(void);
+/* crop_rec: the recorded size the crop marks were last placed for (0 = none) */
+extern WEAK_FUNC(ret_0) int mlv_lite_cropmarks_size(int * w, int * h);

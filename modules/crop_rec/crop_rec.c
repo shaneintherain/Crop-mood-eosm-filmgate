@@ -4778,6 +4778,25 @@ static int slim_film_active(void)
     return film_pick(slim_film_active_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
 }
 
+/* Are the crop marks placed for the Film Format frame now in use?  After a format change
+ * mlv_lite moves them only once the new readout runs, about half a second after the cover
+ * lifts; until then they still describe the previous frame.  Not a Film Format: always. */
+static int slim_film_marks_ready(void)
+{
+    int frame;
+    int fmt = film_pick(slim_film_active_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
+    if (fmt < 0)
+        return 1;
+    int idx = film_frame_index(fmt, frame);
+    if (idx <= 0)
+        return 1;
+    int w = 0, h = 0;
+    if (!mlv_lite_cropmarks_size(&w, &h))
+        return 0;
+    /* the height may be aligned a few rows down (film_align_height) */
+    return w == film_frames[idx].w && h <= film_frames[idx].h && h > film_frames[idx].h - 16;
+}
+
 /* used by mlv_lite; reads the real crop mode, not the menu state */
 int crop_rec_shutter_record()
 {
@@ -7237,18 +7256,24 @@ static void slim_cover_hold_and_release(int hold_ms)
         int painted = 0;
         if ((get_global_draw_setting() & 1) && is_movie_mode())
         {
-            /* After a format change the frame's crop marks are not built yet, so the frame
-             * could not be painted and the overlay was cleared: the bare picture (over HDMI with
-             * the purple / green strips) showed for 0.4 - 0.7 s until the bars were drawn piece
-             * by piece (Atomos capture, V9).  Stay black until the new frame can be painted, at
-             * most 1 s; then, as before, clear. */
+            /* After a format change the crop marks still describe the previous frame for about
+             * half a second, so the old, nearly full-width frame was painted (over HDMI with the
+             * purple / green strips beside it), then the new bars were drawn piece by piece
+             * (Atomos captures, V9).  Stay black until the crop marks are placed for the new
+             * frame and it can be painted, at most 2 s; then paint what there is, or clear. */
             crop_set_dirty(10);
             int t0 = get_ms_clock();
             while (1)
             {
-                BMP_LOCK( painted = film_canvas_paint(1); )
-                if (painted || get_ms_clock() - t0 > 1000 || !lv || gui_menu_shown() || RECORDING)
+                if (slim_film_marks_ready())
+                    BMP_LOCK( painted = film_canvas_paint(1); )
+                if (painted || !lv || gui_menu_shown() || RECORDING)
                     break;
+                if (get_ms_clock() - t0 > 2000)
+                {
+                    BMP_LOCK( painted = film_canvas_paint(1); )
+                    break;
+                }
                 slim_cover_black();
                 msleep(40);
             }
