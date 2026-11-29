@@ -7234,10 +7234,27 @@ static void slim_cover_hold_and_release(int hold_ms)
      * does a full redraw a moment later. */
     if (lv && !gui_menu_shown())
     {
-        BMP_LOCK(
-            if (!((get_global_draw_setting() & 1) && is_movie_mode() && film_canvas_paint(1)))
-                clrscr();
-        )
+        int painted = 0;
+        if ((get_global_draw_setting() & 1) && is_movie_mode())
+        {
+            /* After a format change the frame's crop marks are not built yet, so the frame
+             * could not be painted and the overlay was cleared: the bare picture (over HDMI with
+             * the purple / green strips) showed for 0.4 - 0.7 s until the bars were drawn piece
+             * by piece (Atomos capture, V9).  Stay black until the new frame can be painted, at
+             * most 1 s; then, as before, clear. */
+            crop_set_dirty(10);
+            int t0 = get_ms_clock();
+            while (1)
+            {
+                BMP_LOCK( painted = film_canvas_paint(1); )
+                if (painted || get_ms_clock() - t0 > 1000 || !lv || gui_menu_shown() || RECORDING)
+                    break;
+                slim_cover_black();
+                msleep(40);
+            }
+        }
+        if (!painted && lv && !gui_menu_shown())
+            BMP_LOCK( clrscr(); )
     }
     afframe_set_dirty();
     crop_set_dirty(10);
