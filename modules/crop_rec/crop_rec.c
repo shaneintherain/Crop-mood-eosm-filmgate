@@ -7236,6 +7236,29 @@ static void slim_cover_start(void)
  * from the same polling task (CBR_SHOOT_TASK), so blocking here held them back until the wait
  * ran out (V10 test: 3 s of black, then the old frame). */
 
+/* The wait ran out: note why in ML/LOGS/CANVAS.LOG (which frame was expected, what the crop
+ * marks were placed for, whether their copy was rebuilt), so the case can be fixed.  Small file. */
+static void slim_canvas_log_timeout(void)
+{
+    int frame = 0;
+    int fmt = film_pick(slim_film_active_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
+    int idx = fmt >= 0 ? film_frame_index(fmt, frame) : -1;
+    int mw = 0, mh = 0;
+    int have = mlv_lite_cropmarks_size(&mw, &mh);
+    char line[160];
+    int len = snprintf(line, sizeof(line),
+        "%08d TIMEOUT fmt=%d frame=%d idx=%d want=%dx%d marks=%d %dx%d canvas=%d ro=%d crop=%d zoom=%d\n",
+        get_ms_clock(), fmt, frame, idx,
+        idx > 0 ? film_frames[idx].w : 0, idx > 0 ? film_frames[idx].h : 0,
+        have, mw, mh, film_canvas_ready(), slim_film_active_readout(), CROP_PRESET_MENU, lv_dispsize);
+    unsigned size = 0;
+    FIO_GetFileSize("ML/LOGS/CANVAS.LOG", &size);
+    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/CANVAS.LOG") : FIO_CreateFileOrAppend("ML/LOGS/CANVAS.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, line, len);
+    FIO_CloseFile(f);
+}
+
 static int slim_canvas_wanted(void)
 {
     return lv && !gui_menu_shown() && (get_global_draw_setting() & 1) && is_movie_mode();
@@ -7375,6 +7398,8 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         else if ((slim_film_marks_ready() && film_canvas_ready() != 0) ||
                  get_ms_clock() - slim_canvas_t0 > SLIM_CANVAS_WAIT_MS)
         {
+            if (!(slim_film_marks_ready() && film_canvas_ready() != 0))
+                slim_canvas_log_timeout();
             slim_cover_finish();
         }
         else
