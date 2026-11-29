@@ -7405,6 +7405,35 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     }
 
 #ifndef CONFIG_EOSM
+    /* Preset never applied (yellow "1:1", Canon's 29.97 picture; V9 test, LVRECOV.LOG: patch=0
+     * for a whole minute after power-on).  The preset is installed from the Live View start and
+     * zoom events; when this module loads a little late, Canon has already sent both, and the
+     * start-up check above ran while Canon was still at x1, where it does nothing.  So: when
+     * the preset is still not installed after 1.5 s in movie Live View, do what closing the
+     * menu does: a zoom step, which installs it.  Never more than once every 3 s. */
+    {
+        static int missing_since = 0;
+        static int last_try = 0;
+        int now = get_ms_clock();
+        if (CROP_PRESET_MENU && is_movie_mode() && !patch_active && !RECORDING && lv_dispsize != 10)
+        {
+            if (!missing_since)
+                missing_since = now;
+            else if (now - missing_since >= 1500 && now - last_try >= 3000)
+            {
+                last_try = now;
+                if (lv_dispsize == 1)
+                    set_zoom(5);        /* the zoom event installs the preset (PROP_LV_DISPSIZE) */
+                else
+                    lv_dirty = 1;       /* x5 already: the refresh below bounces the zoom */
+            }
+        }
+        else
+        {
+            missing_since = 0;
+        }
+    }
+
     if (lv_check_pending)
     {
         int waited = get_ms_clock() - lv_check_since;
