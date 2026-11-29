@@ -96,7 +96,7 @@ int main(void)
     for (int f = FILM_CM_FIRST; f < FILM_FORMAT_COUNT; f++)
         for (int k = 0; k < film_formats[f].count; k++)
             CHECK(film_frames[film_formats[f].first + k].w == 1736, "CROP MOOD frame %s is not full width", film_frames[film_formats[f].first + k].name);
-    CHECK(film_formats[11].count == 3 && film_formats[12].count == 1, "CROP MOOD: 3x3 has 3:2 / 16:9 / 2.35:1, 1x3 has 2.35:1");
+    CHECK(film_formats[11].count == 4 && film_formats[12].count == 1, "CROP MOOD: 3x3 has 3:2 / 16:9 / 1.85:1 / 2.35:1, 1x3 has 2.35:1");
     CHECK(film_frames[film_formats[12].first].readout == FILM_RO_1X3, "1x3 uses the 1x3 readout");
     for (int f = FILM_FILM_COUNT; f < FILM_CM_FIRST; f++)
         for (int k = 0; k < film_formats[f].count; k++)
@@ -244,6 +244,18 @@ int main(void)
                 CHECK(rc == (h & ~1), "lossless w=%d h=%d -> %d, expected even", widths[wi], h, rc);
             }
     CHECK(film_align_height(1696, 954, 900, 14, 1) == 900, "max height is respected");
+
+    /* playback info card: every frame is found from its recorded size (also when the height was
+     * aligned a few rows down), and belongs to the format that owns it */
+    for (int i = 1; i < FILM_FRAME_COUNT; i++)
+    {
+        CHECK(film_frame_by_size(film_frames[i].w, film_frames[i].h) == i, "frame %d (%s) is not found from its size %dx%d", i, film_frames[i].name, film_frames[i].w, film_frames[i].h);
+        CHECK(film_frame_by_size(film_frames[i].w, film_frames[i].h - 8) == i, "frame %d (%s) is not found 8 rows short", i, film_frames[i].name);
+        int f = film_format_of_frame(i);
+        CHECK(f >= 0 && i >= film_formats[f].first && i < film_formats[f].first + film_formats[f].count, "frame %d has no format", i);
+    }
+    CHECK(film_frame_by_size(1920, 1080) == 0, "a size that is no film frame gives 0");
+    CHECK(film_format_of_frame(0) == -1, "OFF has no format");
 
     printf("film_tests: %d checks, %d failed\n", checks, failures);
     return failures != 0;

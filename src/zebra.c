@@ -5191,6 +5191,8 @@ static void overlays_playback_toggle()
     
     if (!overlays_playback_displayed)
     {
+        extern int task_slots_spare(void);
+        if (!task_slots_spare()) return;    /* keep task slots for the camera */
         /* this may take about 1 second, so let's run it outside GuiMainTask */
         overlays_playback_running = 1;
         task_create("lv_playback", 0x1a, 0x8000, draw_overlays_playback, 0);
