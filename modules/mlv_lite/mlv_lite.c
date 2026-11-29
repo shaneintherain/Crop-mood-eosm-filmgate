@@ -3399,6 +3399,7 @@ int raw_rec_start_ready(void)
 
 /* Event-only diagnostics for unstable LiveView transitions. */
 #define LVRECOV_LOG_FILE "ML/LOGS/LVRECOV.LOG"
+#define LVRECOV_OLD_FILE "ML/LOGS/LVRECOV.OLD"
 /* crop_rec_lv_transition_diag: declared in crop_rec.h (weak: returns 0 when crop_rec is not loaded).
  * The MODULE_FUNCTION pointer used here before never got connected: the log lines had no details. */
 
@@ -3462,17 +3463,26 @@ static void lvrecov_log_state(void)
         raw_ready, geometry_ready, buffers_ready, edmac_ready, edmac_read, edmac_write, guard);
 
     unsigned size = 0;
+    FIO_GetFileSize(LVRECOV_LOG_FILE, &size);
+    if (size > 64 * 1024)
+    {
+        /* keep the previous part as LVRECOV.OLD: plain truncation once lost the start-up the log
+         * was meant to show (yellow 1:1 after power-on, V9 test) */
+        FIO_RemoveFile(LVRECOV_OLD_FILE);
+        FIO_RenameFile(LVRECOV_LOG_FILE, LVRECOV_OLD_FILE);
+    }
+
     FILE *f = FIO_CreateFileOrAppend(LVRECOV_LOG_FILE);
     if (!f)
         return;
 
-    FIO_GetFileSize(LVRECOV_LOG_FILE, &size);
-    if (size > 64 * 1024)
+    /* mark each power-on, so one start-up can be told from the next */
+    static int session_marked = 0;
+    if (!session_marked)
     {
-        FIO_CloseFile(f);
-        f = FIO_CreateFile(LVRECOV_LOG_FILE);
-        if (!f)
-            return;
+        session_marked = 1;
+        const char * mark = "-------- power on --------\n";
+        FIO_WriteFile(f, mark, strlen(mark));
     }
 
     FIO_WriteFile(f, line, len);
