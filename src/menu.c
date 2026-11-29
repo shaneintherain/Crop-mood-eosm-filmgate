@@ -7191,7 +7191,14 @@ static void close_canon_menu()
     if (CURRENT_GUI_MODE == 0) return;
     if (sensor_cleaning) return;
     if (gui_state == GUISTATE_MENUDISP) return;
-    if (lv) bmp_off(); // mask out the underlying Canon menu :)
+    /* Live View: black, not switched off, as when opening: switching the overlay off showed
+     * the bare picture (and over HDMI the purple / green strips) for ~0.1 s after the menu
+     * closed (Atomos capture, V9).  Canon's front buffer is still off here. */
+    if (lv)
+    {
+        BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+        bmp_on();
+    }
     SetGUIRequestMode(0);
     msleep(100);
     // bitmap will be re-enabled in the caller
