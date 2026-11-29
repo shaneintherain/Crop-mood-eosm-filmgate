@@ -7288,7 +7288,7 @@ static void slim_cover_hold_and_release(int hold_ms)
      * green strips beside it), then the new bars piece by piece (Atomos captures, V9).  Leave the
      * cover up until they are placed for the new frame (at most SLIM_CANVAS_WAIT_MS); the polling
      * callback lifts it.  The recorder moves them only once it can run again. */
-    if (slim_canvas_wanted() && !RECORDING && !slim_film_marks_ready())
+    if (slim_canvas_wanted() && !RECORDING && !(slim_film_marks_ready() && film_canvas_ready() != 0))
     {
         crop_set_dirty(10);
         slim_canvas_pending = 1;
@@ -7349,6 +7349,22 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     /* A format change waits under the cover for the new frame's crop marks (slim_cover_hold_and_release):
      * lift it once they are placed, or after SLIM_CANVAS_WAIT_MS.  Return in between, so mlv_lite's
      * polling (same task) can move them. */
+    /* menu_close() left the screen black for a frame it could not paint yet: same wait */
+    {
+        extern volatile int film_canvas_handoff;
+        if (film_canvas_handoff)
+        {
+            film_canvas_handoff = 0;
+            if (lv && !gui_menu_shown() && !RECORDING)
+            {
+                slim_cover_start();
+                slim_cover_up = 0;
+                slim_canvas_pending = 1;
+                slim_canvas_t0 = get_ms_clock();
+            }
+        }
+    }
+
     if (slim_canvas_pending)
     {
         if (!lv || gui_menu_shown() || RECORDING)
@@ -7356,7 +7372,8 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             slim_canvas_pending = 0;
             slim_cover_on = 0;
         }
-        else if (slim_film_marks_ready() || get_ms_clock() - slim_canvas_t0 > SLIM_CANVAS_WAIT_MS)
+        else if ((slim_film_marks_ready() && film_canvas_ready() != 0) ||
+                 get_ms_clock() - slim_canvas_t0 > SLIM_CANVAS_WAIT_MS)
         {
             slim_cover_finish();
         }
@@ -8730,6 +8747,12 @@ static void crop_settings_load(void)
 
 static unsigned int crop_rec_init()
 {
+    /* menu_close() asks this before painting the Live View frame (see slim_film_marks_ready) */
+    {
+        extern int (*film_marks_ready_hook)(void);
+        film_marks_ready_hook = slim_film_marks_ready;
+    }
+
     //Will place afframe so that 2_1 HFR presets will work at least after restart
     if (!is_manual_focus())
     {
