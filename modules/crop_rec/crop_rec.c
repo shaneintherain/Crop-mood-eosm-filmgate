@@ -7192,15 +7192,44 @@ static void slim_cover_black(void)
     BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
 }
 
+/* Is the black cover still all there?  A few points spread over the whole 960x540 layer
+ * (corners, edges incl. the HDMI margins, centre).  Canon wipes the overlay while it restarts
+ * Live View; this notices it within one 10 ms tick instead of at the next full repaint. */
+static int slim_cover_intact(void)
+{
+    uint8_t * b = bmp_vram();
+    if (!b) return 0;
+    static const short pts[][2] = {
+        { BMP_W_MINUS + 2, BMP_H_MINUS + 2 }, { BMP_W_PLUS - 3, BMP_H_MINUS + 2 },
+        { BMP_W_MINUS + 2, BMP_H_PLUS - 3 },  { BMP_W_PLUS - 3, BMP_H_PLUS - 3 },
+        { BMP_W_MINUS + 2, 240 },             { BMP_W_PLUS - 3, 240 },
+        { 360, BMP_H_MINUS + 2 },             { 360, BMP_H_PLUS - 3 },
+        { 360, 240 }, { 180, 120 }, { 540, 360 }, { 180, 360 }, { 540, 120 },
+    };
+    for (int i = 0; i < COUNT(pts); i++)
+        if (b[pts[i][0] + pts[i][1] * BMPPITCH] != COLOR_BLACK)
+            return 0;
+    return 1;
+}
+
 static void slim_cover_task(void *unused)
 {
     int t0 = get_ms_clock();
-    /* the cover stays up across a Live View restart (1x3 switch), where lv is 0 for a moment */
+    int last_fill = 0;
+    /* the cover stays up across a Live View restart (1x3 switch), where lv is 0 for a moment.
+     * Check every 10 ms and repaint at once when Canon has wiped it; repaint fully every 100 ms
+     * anyway.  (Was: repaint every 20 ms, which let a wipe show the bare picture for about one
+     * frame after a 1x3 <-> 1:1 switch, V10 slow-motion test.) */
     while (slim_cover_on && (lv || slim_cover_lv_restart) && !gui_menu_shown() && !RECORDING &&
            !ml_shutdown_requested && !sensor_cleaning && get_ms_clock() - t0 < SLIM_COVER_MAX_MS)
     {
-        slim_cover_black();
-        msleep(20);
+        int now = get_ms_clock();
+        if (now - last_fill >= 100 || !slim_cover_intact())
+        {
+            slim_cover_black();
+            last_fill = now;
+        }
+        msleep(10);
     }
     slim_cover_on = 0;
     slim_cover_task_alive = 0;
