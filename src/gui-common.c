@@ -604,8 +604,9 @@ static int handle_slim_lv_editor_keys(struct event *event)
  *
  * Prefer true long-press (1s) when BGMT_UNPRESS_INFO is observed.
  * EOS M historically has no INFO unpress in gui.h; qemu also omits it. Until an
- * unpress is seen, use double-press INFO (2nd press within ~450ms) instead, and
- * defer the short press so Settings → INFO Button still works on a single tap.
+ * unpress is seen, INFO goes straight through to Settings → INFO Button (the old
+ * double-press INFO shortcut, which delayed every single press by 450 ms, was
+ * removed in V10).
  *
  * Short press → re-inject INFO for Settings → INFO Button mapping. */
 static int slim_info_lp_pressed;
@@ -648,18 +649,6 @@ static void slim_info_lp_tick(int timer, void * opaque)
     delayed_call(20, slim_info_lp_tick, 0);
 }
 
-static void slim_info_deferred_short(int timer, void * opaque)
-{
-    (void)timer;
-    (void)opaque;
-
-    if (!slim_info_pending_short)
-        return;
-    slim_info_pending_short = 0;
-    if (slim_info_lp_context_ok())
-        fake_simple_button(BGMT_INFO);
-}
-
 static void slim_info_lp_release(int fire_short)
 {
     int count = slim_info_lp_count;
@@ -700,16 +689,12 @@ static int handle_slim_info_longpress(struct event * event)
             return 0;
         }
 
-        /* Press-only path: double-press INFO → last setting; single → deferred short. */
-        if (slim_info_pending_short)
-        {
-            slim_info_pending_short = 0;
-            gui_open_last_menu_selection();
-            return 0;
-        }
-        slim_info_pending_short = 1;
-        delayed_call(450, slim_info_deferred_short, 0);
-        return 0;
+        /* Press-only path (EOS M: no INFO release event): pass INFO straight through to its
+         * Settings → INFO Button action (Quick Menu by default).  V10: the double-press INFO
+         * shortcut to the last setting is gone; it held every single press back 450 ms, which
+         * made the Quick Menu feel slow to open.  On the touchscreen a double tap or a two-finger
+         * tap still opens the last setting. */
+        return 1;
     }
 
 #ifdef BGMT_UNPRESS_INFO

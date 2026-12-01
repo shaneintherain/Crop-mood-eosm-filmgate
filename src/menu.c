@@ -216,6 +216,35 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
 #else
 #define junkie_mode 0   /* let the compiler optimize out this code */
 #endif
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+/* V10: in movie Live View the ML menu and the Quick Menu sit on Canon dialog 99 (the one ML
+ * already used while recording H.264), not 93.  Canon draws 93 ("Darker / Brighter") on a layer ML
+ * cannot paint: it showed for 1-3 frames as the menu opened and closed (Atomos slow-motion
+ * captures).  With no dialog at all Canon's Live View kept the main dial (it changed the shutter)
+ * and the arrows.  97 closed the menu at once.  The mode is latched while the menu is open. */
+static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened; -1 = closed */
+
+/* On dialog 99 Canon keeps drawing into the overlay while the menu is open (its ISO box and
+ * exposure meter along the bottom when a value changes: IMG_2014).  After each menu draw a sample
+ * of the shown screen is summed; a watcher compares it and redraws the menu when it changed. */
+static volatile int menu_draw_seq = 0;
+static volatile uint32_t menu_snap_sum = 0;
+static int menu_open_count = 0;
+
+static uint32_t menu_screen_sum(void)
+{
+    uint8_t * b = bmp_vram_real();
+    if (!b) return 0;
+    uint32_t h = 0;
+    for (int y = BMP_H_MINUS + 2; y < BMP_H_PLUS; y += 6)
+    {
+        uint8_t * row = b + y * BMPPITCH;
+        for (int x = BMP_W_MINUS + 2; x < BMP_W_PLUS; x += 6)
+            h = h * 31 + row[x];
+    }
+    return h;
+}
+#endif
 //~ static CONFIG_INT("menu.set", set_action, 2);
 //~ static CONFIG_INT("menu.start.my", start_in_my_menu, 0);
 
@@ -5847,6 +5876,13 @@ menu_redraw_do()
                     if (ext_monitor_hdmi && hdmi_code != 2)
                         slim_menu_margins_fill(UI_BG);
 #endif
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+                    if (lv && menu_dialog_latched == 99)
+                    {
+                        menu_snap_sum = menu_screen_sum();
+                        menu_draw_seq++;
+                    }
+#endif
                 }
                 //~ bmp_idle_clear();
             }
@@ -5895,10 +5931,19 @@ void menu_benchmark()
 }
 
 #ifdef CONFIG_EOSM
-/* GUIMODE_ML_MENU uses lv; in 3x3 lv can flicker and switch Canon to mode 2/99. */
+/* GUIMODE_ML_MENU uses lv; in 3x3 lv can flicker and switch Canon to mode 2/99.
+ *
+ * V10: in movie Live View, dialog 99 (see menu_dialog_latched). */
 static int ml_menu_canon_guimode(void)
 {
     if (RECORDING_H264) return 99;
+#ifdef CONFIG_SLIM_MENUS
+    if (lv && is_movie_mode())
+    {
+        if (menu_dialog_latched >= 0) return menu_dialog_latched;
+        return 99;
+    }
+#endif
     if (gui_menu_shown() && is_movie_mode()) return 93;
     return GUIMODE_ML_MENU;
 }
@@ -7146,15 +7191,101 @@ static void menu_hold_canon_off(int ms, int black)
     }
 }
 
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+/* Dialog 99: a moment after the menu appears, Canon clears parts of the overlay and draws its own
+ * exposure strip into it (shutter, aperture, exposure scale, ISO along the bottom): the picture
+ * showed through the menu for ~2 frames, then the strip stayed under the build line until the next
+ * redraw (Atomos capture IMG_2010).  Is the menu's black background still there?  (Corners, and
+ * the empty band along the bottom where Canon's strip goes.) */
+static int menu_bg_intact(int band_always)
+{
+    uint8_t * b = bmp_vram_real();
+    if (!b) return 1;
+    static const short pts[][2] = { { 4, 4 }, { 715, 4 }, { 4, 475 }, { 715, 475 } };
+    for (int i = 0; i < COUNT(pts); i++)
+        if (b[pts[i][0] + pts[i][1] * BMPPITCH] != COLOR_BLACK)
+            return 0;
+    if (!band_always && menu_quick_screen_is_active()) return 1;   /* its cells may reach the bottom band */
+    for (int y = 452; y <= 470; y += 6)
+        for (int x = 40; x <= 420; x += 2)
+            if (b[x + y * BMPPITCH] != COLOR_BLACK)
+                return 0;
+    return 1;
+}
+
+static int menu_flood_no_hold = 0;      /* the wait below already covered the opening */
+
+/* Watch the shown screen for as long as the menu is open on dialog 99: when it no longer matches
+ * the last menu drawn (Canon drew into it), redraw the menu.  Two checks 20 ms apart must agree
+ * (a draw being copied to the screen is not Canon); after a redraw, wait 60 ms.  If the same
+ * mismatch keeps coming back (8 redraws within 2 s), stop watching for this opening. */
+static void menu_watch_canon_dialog(void)
+{
+    int session = menu_open_count;
+    int suspect = 0, recent = 0, window_t = 0, t = 0;
+    while (menu_shown && lv && session == menu_open_count && menu_dialog_latched == 99 && !RECORDING_H264)
+    {
+        msleep(20); t += 20;
+        if (menu_lv_transparent_mode) { suspect = 0; continue; }
+        int seq = menu_draw_seq;
+        if (!seq) continue;                     /* nothing drawn yet */
+        uint32_t sum = menu_screen_sum();
+        if (seq != menu_draw_seq || sum == menu_snap_sum) { suspect = 0; continue; }
+        if (++suspect < 2) continue;
+        suspect = 0;
+        if (t - window_t > 2000) { window_t = t; recent = 0; }
+        if (++recent > 8) return;
+        menu_redraw_full();
+        msleep(60); t += 60;
+    }
+}
+
+/* Dialog 99, before the menu is drawn: hold the black screen while Canon clears it and draws its
+ * exposure strip (IMG_2012: that landed just after the menu appeared, and the picture showed
+ * through the menu for ~4 frames).  Black is refilled within 10 ms each time Canon touches it.
+ * IMG_2013: no more picture, but waiting for Canon's *last* touch (up to 0.7 s) plus the usual
+ * 0.3 s HDMI hold left the screen black ~0.9 s (main menu) to ~2 s (Quick Menu).  Now: the menu
+ * is drawn 60 ms after Canon's *first* touch, or once Canon is in mode 99 for 150 ms with no
+ * touch, 400 ms at most; the flood then redraws at once (no extra hold). */
+static void menu_wait_canon_dialog(void)
+{
+    int t_mode = -1, first = -1;
+    for (int t = 0; t < 400; t += 10)
+    {
+        if (!lv) return;
+        if (t_mode < 0 && (int)CURRENT_GUI_MODE == 99) t_mode = t;
+        if (!menu_bg_intact(1))
+        {
+            BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+            if (first < 0) first = t;
+        }
+        if (first >= 0 && t - first >= 60) return;
+        /* Quick Menu: 50 ms (it felt a little slow to open; the main menu is fine at 150 ms).
+         * MENUDLG.LOG (test builds): Canon reached 99 after 20-30 ms and touched the screen once
+         * in 11 openings; the first draw reached the screen ~0.2 s after the request. */
+        if (first < 0 && t_mode >= 0 && t - t_mode >= (menu_quick_screen_is_active() ? 50 : 150)) return;
+        msleep(10);
+    }
+}
+#endif
+
 // pump a few redraws quickly, to mask Canon's back menu
 void menu_redraw_flood()
 {
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    int no_hold = menu_flood_no_hold;
+    menu_flood_no_hold = 0;
+#else
+    int no_hold = 0;
+#endif
     if (!lv) msleep(100);
-    else if (EXT_MONITOR_CONNECTED) menu_hold_canon_off(300, 0);
+    else if (EXT_MONITOR_CONNECTED && !no_hold) menu_hold_canon_off(300, 0);
     /* Keep Canon's front buffer masked for the complete transition.  Enabling
      * it here exposed one Canon exposure-compensation frame immediately
      * before Quick Panel/grid became visible. */
-    for (int i = 0; i < 3; i++)
+    /* after the dialog-99 wait, menu_open() draws once and the watcher repairs: three more full
+     * redraws queued behind it only kept the menu task busy (Quick Menu felt slow to open) */
+    for (int i = 0; i < (no_hold ? 0 : 3); i++)
     {
         if (redraw_flood_stop) break;
         if (!menu_shown) break;
@@ -7163,7 +7294,15 @@ void menu_redraw_flood()
         msleep(10);
     }
     menu_hold_canon_off(20, 0);
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
     redraw_flood_stop = 1;
+    if (lv && menu_dialog_latched == 99 && !RECORDING_H264)
+    {
+        menu_watch_canon_dialog();
+    }
+#else
+    redraw_flood_stop = 1;
+#endif
 }
 
 static void start_redraw_flood()
@@ -7178,7 +7317,17 @@ static void piggyback_canon_menu()
 {
 #ifdef GUIMODE_ML_MENU
 #ifdef CONFIG_EOSM
+#ifdef CONFIG_SLIM_MENUS
+    menu_dialog_latched = -1;
+    menu_open_count++;
+    menu_draw_seq = 0;
+#endif
     int new_gui_mode = ml_menu_canon_guimode();
+#ifdef CONFIG_SLIM_MENUS
+    /* keep the same dialog until the menu closes (a change in the menu applies next time) */
+    if (lv && is_movie_mode() && !RECORDING_H264)
+        menu_dialog_latched = new_gui_mode;
+#endif
 #else
     int new_gui_mode = GUIMODE_ML_MENU;
 #endif
@@ -7193,6 +7342,10 @@ static void piggyback_canon_menu()
          * flash through when Quick Panel/grid opened from Live View. */
         if (lv)
             canon_gui_disable_front_buffer(0);
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+        int wait_dialog = lv && new_gui_mode == 99 && !RECORDING_H264;
+        if (!wait_dialog)
+#endif
         start_redraw_flood();
         /* Live View: paint the overlay black instead of switching it off.  Switching it off
          * showed the bare picture for ~0.15 s (no frame bars; over HDMI also the purple / green
@@ -7204,6 +7357,14 @@ static void piggyback_canon_menu()
             bmp_on();
         }
         SetGUIRequestMode(new_gui_mode);
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+        if (wait_dialog)
+        {
+            menu_wait_canon_dialog();
+            menu_flood_no_hold = 1;
+            start_redraw_flood();
+        }
+#endif
         // bmp will be enabled after first redraw
     }
 #endif
@@ -7326,6 +7487,9 @@ static void menu_close()
     menu_lv_transparent_mode = 0;
     
     close_canon_menu();
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    menu_dialog_latched = -1;
+#endif
 #if defined(CONFIG_SLIM_MENUS) && defined(CONFIG_KILL_FLICKER)
     /* x5 movie presets with Global Draw on: hand the screen straight back to the Live View
      * frame (black outside, frame line, picture inside) instead of clearing it and letting
