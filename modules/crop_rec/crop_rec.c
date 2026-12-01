@@ -7394,10 +7394,6 @@ static void slim_zoom_x5(int * fresh)
 }
 
 /* when closing ML menu, check whether we need to refresh the LiveView */
-#ifdef CONFIG_EOSM
-#warning "crop_rec: CONFIG_EOSM is defined in this build"
-#endif
-
 /* A photo is being taken (full shutter press in movie mode): Canon's job state is non-zero.
  * slim_photo_recent(ms): during one, or less than 'ms' after it ended.  Each change is written to
  * ML/LOGS/SHUTTER.LOG (test builds: to see what happens before a full press freezes the camera). */

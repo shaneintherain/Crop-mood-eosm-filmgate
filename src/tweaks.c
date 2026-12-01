@@ -3014,6 +3014,10 @@ static void preview_contrast_n_saturation_step()
     int preview_peaking_force_normal_image =
         halfshutter_pressed ||                                  /* show normal image on half-hutter press */
         get_ms_clock() < peaking_hs_last_press + 500;     /* and keep it at least 500ms (avoids flicker with fast toggling) */
+    /* The DIGIC display filter works on the whole LCD picture, ML's drawing included: during the
+     * start-up splash, Edge Detect drew FILMGATE as outlines (V9 report).  Off until it is gone. */
+    extern int boot_logo_is_active(void);
+    int preview_peaking_paused = boot_logo_is_active();
 #endif
     
 #ifdef FEATURE_LV_SATURATION
@@ -3034,9 +3038,9 @@ static void preview_contrast_n_saturation_step()
         desired_saturation = 0;
     
     #ifdef FEATURE_DIGIC_FOCUS_PEAKING
-    if (preview_peaking == 2 && !preview_peaking_force_normal_image)
+    if (preview_peaking == 2 && !preview_peaking_force_normal_image && !preview_peaking_paused)
         desired_saturation = 0;
-    else if (preview_peaking == 3 && !preview_peaking_force_normal_image)
+    else if (preview_peaking == 3 && !preview_peaking_force_normal_image && !preview_peaking_paused)
         desired_saturation = 0x40;
     #endif
 
@@ -3085,7 +3089,7 @@ static void preview_contrast_n_saturation_step()
     }
 
     #ifdef FEATURE_DIGIC_FOCUS_PEAKING
-    if ((preview_peaking == 2 || preview_peaking == 3) && !preview_peaking_force_normal_image)
+    if ((preview_peaking == 2 || preview_peaking == 3) && !preview_peaking_force_normal_image && !preview_peaking_paused)
         desired_contrast = contrast_values_at_brigthness_2[4];
     #endif
 
@@ -3121,7 +3125,7 @@ static void preview_contrast_n_saturation_step()
     
     int current_filter_value = (int) shamem_read(filter_register);
     int desired_filter_value = 
-        gui_menu_shown() && !menu_active_but_hidden() ? 0 :
+        (gui_menu_shown() && !menu_active_but_hidden()) || preview_peaking_paused ? 0 :
         preview_peaking == 1 || (preview_peaking > 1 && preview_peaking_force_normal_image) ? 0x4d4 :
         preview_peaking == 2 || preview_peaking == 3 ? 0x4c0 :
         preview_peaking;
