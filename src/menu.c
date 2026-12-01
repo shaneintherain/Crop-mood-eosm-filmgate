@@ -217,30 +217,16 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
 #define junkie_mode 0   /* let the compiler optimize out this code */
 #endif
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-/* EXPERIMENT (V10, branch menu-no-dialog): which Canon dialog the main ML menu sits on in movie
- * Live View.  Canon draws that dialog on a layer ML cannot paint (93 = "Darker / Brighter", which
- * shows for 1-3 frames as the menu opens and closes), but without any dialog (0) Canon's Live View
- * keeps the main dial (it changes the shutter, and the menu never sees the wheel).  Settings >
- * "Menu dialog (test)" picks one, so several can be compared in one build.  The Quick Menu uses the
- * same one (with none, its arrows and wheel went to Canon too). */
-/* 97 (old "Test B") closed the menu at once and left no way back: removed, and the setting renamed
- * so a card still set to it starts on Test A. */
-static CONFIG_INT("menu.canon.dialog.test2", menu_dialog_test, 1);
-static const int menu_dialog_test_modes[] = { 93, 99, 0 };
+/* V10: in movie Live View the ML menu and the Quick Menu sit on Canon dialog 99 (the one ML
+ * already used while recording H.264), not 93.  Canon draws 93 ("Darker / Brighter") on a layer ML
+ * cannot paint: it showed for 1-3 frames as the menu opened and closed (Atomos slow-motion
+ * captures).  With no dialog at all Canon's Live View kept the main dial (it changed the shutter)
+ * and the arrows.  97 closed the menu at once.  The mode is latched while the menu is open. */
 static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened; -1 = closed */
 
 /* On dialog 99 Canon keeps drawing into the overlay while the menu is open (its ISO box and
  * exposure meter along the bottom when a value changes: IMG_2014).  After each menu draw a sample
  * of the shown screen is summed; a watcher compares it and redraws the menu when it changed. */
-/* timings of the last opening on dialog 99, written to ML/LOGS/MENUDLG.LOG (ms after the GUI mode
- * request): to see when Canon touches the screen and why the menu takes a while to appear
- * (d0/d1: first menu draw started / on screen) */
-static struct {
-    int valid, t_mode, first, last, touches, exit_t, reason;
-    int req_ms, d0, d1;
-    int g_n, g_t[8];
-} mdlg;
-
 static volatile int menu_draw_seq = 0;
 static volatile uint32_t menu_snap_sum = 0;
 static int menu_open_count = 0;
@@ -679,24 +665,8 @@ static struct menu_entry custom_menu_placeholders[CUSTOM_MENU_MAX_ITEMS] = {
 };
 #endif
 
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-static struct menu_entry menu_dialog_test_menu[] = {
-    {
-        .name = "Menu dialog (test)",
-        .priv = &menu_dialog_test,
-        .max = 2,
-        .choices = CHOICES("V9 (93)", "Test A (99)", "None"),
-        .help = "TEST: Canon screen under the ML menu in movie Live View.",
-        .help2 = "Takes effect the next time the menu opens.",
-    },
-};
-#endif
-
 void customize_menu_init()
 {
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-    menu_add("Settings", menu_dialog_test_menu, COUNT(menu_dialog_test_menu));
-#endif
 #ifndef CONFIG_SLIM_MENUS
     menu_add("Prefs", customize_menu, COUNT(customize_menu));
 #endif
@@ -5800,9 +5770,6 @@ menu_redraw_do()
                 //~ bmp_idle_copy(0); // no need, drawing is fullscreen anyway
                 bmp_draw_to_idle(1);
             }
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-            if (mdlg.valid && mdlg.d0 < 0) mdlg.d0 = get_ms_clock() - mdlg.req_ms;
-#endif
             
             /*
             int z = zebra_should_run();
@@ -5914,7 +5881,6 @@ menu_redraw_do()
                     {
                         menu_snap_sum = menu_screen_sum();
                         menu_draw_seq++;
-                        if (mdlg.valid && mdlg.d1 < 0) mdlg.d1 = get_ms_clock() - mdlg.req_ms;
                     }
 #endif
                 }
@@ -5967,13 +5933,7 @@ void menu_benchmark()
 #ifdef CONFIG_EOSM
 /* GUIMODE_ML_MENU uses lv; in 3x3 lv can flicker and switch Canon to mode 2/99.
  *
- * EXPERIMENT (V10, branch menu-no-dialog): in movie Live View the ML menu and the Quick Menu use
- * the Canon dialog picked in Settings > "Menu dialog (test)", see menu_dialog_test (0 = none).  The menu used to sit on Canon's
- * exposure-compensation dialog (93), which Canon draws on a layer ML cannot paint: its
- * "Darker / Brighter" screen showed for 1-3 frames as the menu opened and closed (Atomos
- * slow-motion captures).  ML already swallows keys and touches while its menu is shown and
- * keeps Canon's front buffer off in Live View.  Returning 0 makes piggyback_canon_menu(),
- * close_canon_menu() and the 2 s dialog refresh do nothing. */
+ * V10: in movie Live View, dialog 99 (see menu_dialog_latched). */
 static int ml_menu_canon_guimode(void)
 {
     if (RECORDING_H264) return 99;
@@ -5981,7 +5941,7 @@ static int ml_menu_canon_guimode(void)
     if (lv && is_movie_mode())
     {
         if (menu_dialog_latched >= 0) return menu_dialog_latched;
-        return menu_dialog_test_modes[COERCE(menu_dialog_test, 0, 2)];
+        return 99;
     }
 #endif
     if (gui_menu_shown() && is_movie_mode()) return 93;
@@ -7232,7 +7192,7 @@ static void menu_hold_canon_off(int ms, int black)
 }
 
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-/* Test A (99): a moment after the menu appears, Canon clears parts of the overlay and draws its own
+/* Dialog 99: a moment after the menu appears, Canon clears parts of the overlay and draws its own
  * exposure strip into it (shutter, aperture, exposure scale, ISO along the bottom): the picture
  * showed through the menu for ~2 frames, then the strip stayed under the build line until the next
  * redraw (Atomos capture IMG_2010).  Is the menu's black background still there?  (Corners, and
@@ -7274,18 +7234,13 @@ static void menu_watch_canon_dialog(void)
         if (++suspect < 2) continue;
         suspect = 0;
         if (t - window_t > 2000) { window_t = t; recent = 0; }
-        if (++recent > 8)
-        {
-            if (mdlg.g_n < 8) mdlg.g_t[mdlg.g_n++] = -t;    /* gave up (logged as negative) */
-            return;
-        }
-        if (mdlg.g_n < 8) mdlg.g_t[mdlg.g_n++] = t;
+        if (++recent > 8) return;
         menu_redraw_full();
         msleep(60); t += 60;
     }
 }
 
-/* Test A (99), before the menu is drawn: hold the black screen while Canon clears it and draws its
+/* Dialog 99, before the menu is drawn: hold the black screen while Canon clears it and draws its
  * exposure strip (IMG_2012: that landed just after the menu appeared, and the picture showed
  * through the menu for ~4 frames).  Black is refilled within 10 ms each time Canon touches it.
  * IMG_2013: no more picture, but waiting for Canon's *last* touch (up to 0.7 s) plus the usual
@@ -7294,50 +7249,23 @@ static void menu_watch_canon_dialog(void)
  * touch, 400 ms at most; the flood then redraws at once (no extra hold). */
 static void menu_wait_canon_dialog(void)
 {
-    int req_ms = mdlg.req_ms;
-    memset(&mdlg, 0, sizeof(mdlg));
-    mdlg.req_ms = req_ms;
-    mdlg.t_mode = mdlg.first = mdlg.last = mdlg.d0 = mdlg.d1 = -1;
-    mdlg.valid = 1;
-    int t = 0;
-    for (t = 0; t < 400; t += 10)
+    int t_mode = -1, first = -1;
+    for (int t = 0; t < 400; t += 10)
     {
-        if (!lv) { mdlg.reason = 1; break; }
-        if (mdlg.t_mode < 0 && (int)CURRENT_GUI_MODE == 99) mdlg.t_mode = t;
+        if (!lv) return;
+        if (t_mode < 0 && (int)CURRENT_GUI_MODE == 99) t_mode = t;
         if (!menu_bg_intact(1))
         {
             BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
-            if (mdlg.first < 0) mdlg.first = t;
-            mdlg.last = t;
-            mdlg.touches++;
+            if (first < 0) first = t;
         }
-        if (mdlg.first >= 0 && t - mdlg.first >= 60) { mdlg.reason = 2; break; }
-        /* Quick Menu: 50 ms (the user found it a little slow to open; the main menu is fine) */
-        if (mdlg.first < 0 && mdlg.t_mode >= 0 && t - mdlg.t_mode >= (menu_quick_screen_is_active() ? 50 : 150)) { mdlg.reason = 3; break; }
+        if (first >= 0 && t - first >= 60) return;
+        /* Quick Menu: 50 ms (it felt a little slow to open; the main menu is fine at 150 ms).
+         * MENUDLG.LOG (test builds): Canon reached 99 after 20-30 ms and touched the screen once
+         * in 11 openings; the first draw reached the screen ~0.2 s after the request. */
+        if (first < 0 && t_mode >= 0 && t - t_mode >= (menu_quick_screen_is_active() ? 50 : 150)) return;
         msleep(10);
     }
-    mdlg.exit_t = t;
-    if (menu_quick_screen_is_active()) mdlg.reason += 10;   /* the log line says QUICK */
-}
-
-static void menu_dialog_log(void)
-{
-    if (!mdlg.valid) return;
-    mdlg.valid = 0;
-    char line[200];
-    int len = snprintf(line, sizeof(line),
-        "%08d %s mode99=%d first=%d touches=%d exit=%d why=%d draw=%d-%d redraws=%d:",
-        get_ms_clock(), mdlg.reason >= 10 ? "QUICK" : "MENU ",
-        mdlg.t_mode, mdlg.first, mdlg.touches, mdlg.exit_t, mdlg.reason % 10, mdlg.d0, mdlg.d1, mdlg.g_n);
-    for (int i = 0; i < mdlg.g_n && len < (int)sizeof(line) - 8; i++)
-        len += snprintf(line + len, sizeof(line) - len, " %d", mdlg.g_t[i]);
-    if (len < (int)sizeof(line) - 1) line[len++] = '\n';
-    unsigned size = 0;
-    FIO_GetFileSize("ML/LOGS/MENUDLG.LOG", &size);
-    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/MENUDLG.LOG") : FIO_CreateFileOrAppend("ML/LOGS/MENUDLG.LOG");
-    if (!f) return;
-    FIO_WriteFile(f, line, len);
-    FIO_CloseFile(f);
 }
 #endif
 
@@ -7371,7 +7299,6 @@ void menu_redraw_flood()
     if (lv && menu_dialog_latched == 99 && !RECORDING_H264)
     {
         menu_watch_canon_dialog();
-        menu_dialog_log();
     }
 #else
     redraw_flood_stop = 1;
@@ -7429,9 +7356,6 @@ static void piggyback_canon_menu()
             BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
             bmp_on();
         }
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-        mdlg.req_ms = get_ms_clock();
-#endif
         SetGUIRequestMode(new_gui_mode);
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
         if (wait_dialog)
