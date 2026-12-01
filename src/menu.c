@@ -7196,7 +7196,7 @@ static void menu_hold_canon_off(int ms, int black)
  * showed through the menu for ~2 frames, then the strip stayed under the build line until the next
  * redraw (Atomos capture IMG_2010).  Is the menu's black background still there?  (Corners, and
  * the empty band along the bottom where Canon's strip goes.) */
-static int menu_bg_intact(void)
+static int menu_bg_intact(int band_always)
 {
     uint8_t * b = bmp_vram_real();
     if (!b) return 1;
@@ -7204,7 +7204,7 @@ static int menu_bg_intact(void)
     for (int i = 0; i < COUNT(pts); i++)
         if (b[pts[i][0] + pts[i][1] * BMPPITCH] != COLOR_BLACK)
             return 0;
-    if (menu_quick_screen_is_active()) return 1;   /* its cells may reach the bottom band */
+    if (!band_always && menu_quick_screen_is_active()) return 1;   /* its cells may reach the bottom band */
     for (int y = 452; y <= 470; y += 6)
         for (int x = 40; x <= 420; x += 2)
             if (b[x + y * BMPPITCH] != COLOR_BLACK)
@@ -7222,7 +7222,7 @@ static void menu_guard_canon_dialog(int ms)
         if (!lv || !menu_shown || menu_lv_transparent_mode || redraw_flood_stop) return;
         /* no canon_gui_disable_front_buffer() here: with it (IMG_2011) the picture showed
          * through the menu for the whole 1.2 s instead of ~2 frames */
-        if (redraws < 8 && !menu_bg_intact())
+        if (redraws < 8 && !menu_bg_intact(0))
         {
             menu_redraw_full();
             redraws++;
@@ -7230,6 +7230,30 @@ static void menu_guard_canon_dialog(int ms)
             t += 30;
             continue;
         }
+        msleep(10);
+    }
+}
+#endif
+
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+/* Test A (99), before the menu is drawn: hold the black screen until Canon has cleared it and drawn
+ * its exposure strip (IMG_2012: that landed just after the menu appeared, and the picture showed
+ * through the menu for ~4 frames until the menu was redrawn).  Black is refilled within 10 ms each
+ * time Canon touches it (much faster than a menu redraw); the menu is drawn 100 ms after the last
+ * touch, or after 400 ms if Canon never touches it (max 700 ms). */
+static void menu_wait_canon_dialog(void)
+{
+    int seen = -1;
+    for (int t = 0; t < 700; t += 10)
+    {
+        if (!lv) return;
+        if (!menu_bg_intact(1))
+        {
+            BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+            seen = t;
+        }
+        if (seen >= 0 && t - seen >= 100) return;
+        if (seen < 0 && t >= 400 && (int)CURRENT_GUI_MODE == 99) return;
         msleep(10);
     }
 }
@@ -7294,6 +7318,10 @@ static void piggyback_canon_menu()
          * flash through when Quick Panel/grid opened from Live View. */
         if (lv)
             canon_gui_disable_front_buffer(0);
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+        int wait_dialog = lv && new_gui_mode == 99 && !RECORDING_H264;
+        if (!wait_dialog)
+#endif
         start_redraw_flood();
         /* Live View: paint the overlay black instead of switching it off.  Switching it off
          * showed the bare picture for ~0.15 s (no frame bars; over HDMI also the purple / green
@@ -7305,6 +7333,13 @@ static void piggyback_canon_menu()
             bmp_on();
         }
         SetGUIRequestMode(new_gui_mode);
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+        if (wait_dialog)
+        {
+            menu_wait_canon_dialog();
+            start_redraw_flood();
+        }
+#endif
         // bmp will be enabled after first redraw
     }
 #endif
