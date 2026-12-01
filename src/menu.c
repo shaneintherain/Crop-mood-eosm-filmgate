@@ -232,6 +232,15 @@ static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened;
 /* On dialog 99 Canon keeps drawing into the overlay while the menu is open (its ISO box and
  * exposure meter along the bottom when a value changes: IMG_2014).  After each menu draw a sample
  * of the shown screen is summed; a watcher compares it and redraws the menu when it changed. */
+/* timings of the last opening on dialog 99, written to ML/LOGS/MENUDLG.LOG (ms after the GUI mode
+ * request): to see when Canon touches the screen and why the menu takes a while to appear
+ * (d0/d1: first menu draw started / on screen) */
+static struct {
+    int valid, t_mode, first, last, touches, exit_t, reason;
+    int req_ms, d0, d1;
+    int g_n, g_t[8];
+} mdlg;
+
 static volatile int menu_draw_seq = 0;
 static volatile uint32_t menu_snap_sum = 0;
 static int menu_open_count = 0;
@@ -5791,6 +5800,9 @@ menu_redraw_do()
                 //~ bmp_idle_copy(0); // no need, drawing is fullscreen anyway
                 bmp_draw_to_idle(1);
             }
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+            if (mdlg.valid && mdlg.d0 < 0) mdlg.d0 = get_ms_clock() - mdlg.req_ms;
+#endif
             
             /*
             int z = zebra_should_run();
@@ -5902,6 +5914,7 @@ menu_redraw_do()
                     {
                         menu_snap_sum = menu_screen_sum();
                         menu_draw_seq++;
+                        if (mdlg.valid && mdlg.d1 < 0) mdlg.d1 = get_ms_clock() - mdlg.req_ms;
                     }
 #endif
                 }
@@ -7240,12 +7253,6 @@ static int menu_bg_intact(int band_always)
     return 1;
 }
 
-/* timings of the last opening on dialog 99, written to ML/LOGS/MENUDLG.LOG (ms after the GUI mode
- * request): to see when Canon touches the screen and why the menu took a while to appear */
-static struct {
-    int valid, t_mode, first, last, touches, exit_t, reason;
-    int g_n, g_t[8];
-} mdlg;
 static int menu_flood_no_hold = 0;      /* the wait below already covered the opening */
 
 /* Watch the shown screen for as long as the menu is open on dialog 99: when it no longer matches
@@ -7287,8 +7294,11 @@ static void menu_watch_canon_dialog(void)
  * touch, 400 ms at most; the flood then redraws at once (no extra hold). */
 static void menu_wait_canon_dialog(void)
 {
+    int req_ms = mdlg.req_ms;
     memset(&mdlg, 0, sizeof(mdlg));
-    mdlg.valid = 1; mdlg.t_mode = mdlg.first = mdlg.last = -1;
+    mdlg.req_ms = req_ms;
+    mdlg.t_mode = mdlg.first = mdlg.last = mdlg.d0 = mdlg.d1 = -1;
+    mdlg.valid = 1;
     int t = 0;
     for (t = 0; t < 400; t += 10)
     {
@@ -7307,6 +7317,7 @@ static void menu_wait_canon_dialog(void)
         msleep(10);
     }
     mdlg.exit_t = t;
+    if (menu_quick_screen_is_active()) mdlg.reason += 10;   /* the log line says QUICK */
 }
 
 static void menu_dialog_log(void)
@@ -7315,9 +7326,9 @@ static void menu_dialog_log(void)
     mdlg.valid = 0;
     char line[200];
     int len = snprintf(line, sizeof(line),
-        "%08d %s mode99=%d first=%d last=%d touches=%d exit=%d why=%d guard=%d:",
-        get_ms_clock(), menu_quick_screen_is_active() ? "QUICK" : "MENU ",
-        mdlg.t_mode, mdlg.first, mdlg.last, mdlg.touches, mdlg.exit_t, mdlg.reason, mdlg.g_n);
+        "%08d %s mode99=%d first=%d touches=%d exit=%d why=%d draw=%d-%d redraws=%d:",
+        get_ms_clock(), mdlg.reason >= 10 ? "QUICK" : "MENU ",
+        mdlg.t_mode, mdlg.first, mdlg.touches, mdlg.exit_t, mdlg.reason % 10, mdlg.d0, mdlg.d1, mdlg.g_n);
     for (int i = 0; i < mdlg.g_n && len < (int)sizeof(line) - 8; i++)
         len += snprintf(line + len, sizeof(line) - len, " %d", mdlg.g_t[i]);
     if (len < (int)sizeof(line) - 1) line[len++] = '\n';
@@ -7344,7 +7355,9 @@ void menu_redraw_flood()
     /* Keep Canon's front buffer masked for the complete transition.  Enabling
      * it here exposed one Canon exposure-compensation frame immediately
      * before Quick Panel/grid became visible. */
-    for (int i = 0; i < 3; i++)
+    /* after the dialog-99 wait, menu_open() draws once and the watcher repairs: three more full
+     * redraws queued behind it only kept the menu task busy (Quick Menu felt slow to open) */
+    for (int i = 0; i < (no_hold ? 0 : 3); i++)
     {
         if (redraw_flood_stop) break;
         if (!menu_shown) break;
@@ -7416,6 +7429,9 @@ static void piggyback_canon_menu()
             BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
             bmp_on();
         }
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+        mdlg.req_ms = get_ms_clock();
+#endif
         SetGUIRequestMode(new_gui_mode);
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
         if (wait_dialog)
