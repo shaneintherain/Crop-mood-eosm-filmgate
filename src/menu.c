@@ -216,6 +216,17 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
 #else
 #define junkie_mode 0   /* let the compiler optimize out this code */
 #endif
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+/* EXPERIMENT (V10, branch menu-no-dialog): which Canon dialog the main ML menu sits on in movie
+ * Live View.  Canon draws that dialog on a layer ML cannot paint (93 = "Darker / Brighter", which
+ * shows for 1-3 frames as the menu opens and closes), but without any dialog (0) Canon's Live View
+ * keeps the main dial (it changes the shutter, and the menu never sees the wheel).  Settings >
+ * "Menu dialog (test)" picks one, so several can be compared in one build.  The Quick Menu always
+ * opens with none. */
+static CONFIG_INT("menu.canon.dialog.test", menu_dialog_test, 1);
+static const int menu_dialog_test_modes[] = { 93, 99, 97, 0 };
+static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened; -1 = closed */
+#endif
 //~ static CONFIG_INT("menu.set", set_action, 2);
 //~ static CONFIG_INT("menu.start.my", start_in_my_menu, 0);
 
@@ -636,8 +647,24 @@ static struct menu_entry custom_menu_placeholders[CUSTOM_MENU_MAX_ITEMS] = {
 };
 #endif
 
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+static struct menu_entry menu_dialog_test_menu[] = {
+    {
+        .name = "Menu dialog (test)",
+        .priv = &menu_dialog_test,
+        .max = 3,
+        .choices = CHOICES("V9 (93)", "Test A (99)", "Test B (97)", "None"),
+        .help = "TEST: Canon screen under the ML menu in movie Live View.",
+        .help2 = "Takes effect the next time the menu opens.",
+    },
+};
+#endif
+
 void customize_menu_init()
 {
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    menu_add("Settings", menu_dialog_test_menu, COUNT(menu_dialog_test_menu));
+#endif
 #ifndef CONFIG_SLIM_MENUS
     menu_add("Prefs", customize_menu, COUNT(customize_menu));
 #endif
@@ -5897,8 +5924,9 @@ void menu_benchmark()
 #ifdef CONFIG_EOSM
 /* GUIMODE_ML_MENU uses lv; in 3x3 lv can flicker and switch Canon to mode 2/99.
  *
- * EXPERIMENT (V10, branch menu-no-dialog): in movie Live View, open the ML menu / Quick Menu
- * without any Canon dialog underneath (GUI mode stays 0).  The menu used to sit on Canon's
+ * EXPERIMENT (V10, branch menu-no-dialog): in movie Live View, open the Quick Menu without any
+ * Canon dialog underneath (GUI mode stays 0); the main menu uses the dialog picked in Settings >
+ * "Menu dialog (test)", see menu_dialog_test.  The menu used to sit on Canon's
  * exposure-compensation dialog (93), which Canon draws on a layer ML cannot paint: its
  * "Darker / Brighter" screen showed for 1-3 frames as the menu opened and closed (Atomos
  * slow-motion captures).  ML already swallows keys and touches while its menu is shown and
@@ -5907,7 +5935,14 @@ void menu_benchmark()
 static int ml_menu_canon_guimode(void)
 {
     if (RECORDING_H264) return 99;
-    if (lv && is_movie_mode()) return 0;
+#ifdef CONFIG_SLIM_MENUS
+    if (lv && is_movie_mode())
+    {
+        if (menu_quick_screen_is_active()) return 0;
+        if (menu_dialog_latched >= 0) return menu_dialog_latched;
+        return menu_dialog_test_modes[COERCE(menu_dialog_test, 0, 3)];
+    }
+#endif
     if (gui_menu_shown() && is_movie_mode()) return 93;
     return GUIMODE_ML_MENU;
 }
@@ -7187,7 +7222,15 @@ static void piggyback_canon_menu()
 {
 #ifdef GUIMODE_ML_MENU
 #ifdef CONFIG_EOSM
+#ifdef CONFIG_SLIM_MENUS
+    menu_dialog_latched = -1;
+#endif
     int new_gui_mode = ml_menu_canon_guimode();
+#ifdef CONFIG_SLIM_MENUS
+    /* keep the same dialog until the menu closes (a change in the menu applies next time) */
+    if (lv && is_movie_mode() && !RECORDING_H264 && !menu_quick_screen_is_active())
+        menu_dialog_latched = new_gui_mode;
+#endif
 #else
     int new_gui_mode = GUIMODE_ML_MENU;
 #endif
@@ -7335,6 +7378,9 @@ static void menu_close()
     menu_lv_transparent_mode = 0;
     
     close_canon_menu();
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    menu_dialog_latched = -1;
+#endif
 #if defined(CONFIG_SLIM_MENUS) && defined(CONFIG_KILL_FLICKER)
     /* x5 movie presets with Global Draw on: hand the screen straight back to the Live View
      * frame (black outside, frame line, picture inside) instead of clearing it and letting
