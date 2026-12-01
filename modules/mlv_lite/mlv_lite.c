@@ -220,7 +220,8 @@ static CONFIG_INT("raw.small.hacks", small_hacks,
 #endif
 );
 static CONFIG_INT("raw.killgd", kill_gd, 0);
-/* V10: red border round the screen while recording (easy to see on an external monitor) */
+/* V10: red border round the screen while recording (easy to see on an external monitor);
+ * Settings > REC Border */
 static CONFIG_INT("raw.rec.border", rec_border, 1);
 /* V10: clip names.  0 = date/time (M01-1234.MLV); 1..8 = camera A..H, reel and clip
  * (A001C001.MLV): the reel counts up on each new (empty) card, the clip within the reel. */
@@ -5816,7 +5817,7 @@ static unsigned int raw_rec_init()
             small_hacks = 2;
         menu_add("Settings", slim_small_hacks_menu, COUNT(slim_small_hacks_menu));
         menu_add("Movie", slim_kill_gd_menu, COUNT(slim_kill_gd_menu));
-        menu_add("Overlay", slim_rec_border_menu, COUNT(slim_rec_border_menu));     /* Monitoring */
+        menu_add("Settings", slim_rec_border_menu, COUNT(slim_rec_border_menu));
         menu_add("Settings", slim_clip_names_menu, COUNT(slim_clip_names_menu));
     }
 
