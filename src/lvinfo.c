@@ -732,6 +732,14 @@ void lvinfo_align_and_display(struct lvinfo_item * items[], int count, int bar_x
     /* a film frame that fills the screen (CROP MOOD 3x3 3:2) puts its white frame line on the corner
      * pixel this samples: the bar came out white, with cream text.  Use the black of the other modes. */
     if (bg == COLOR_WHITE) bg = COLOR_BLACK;
+#ifdef CONFIG_SLIM_MENUS
+    /* Focus Assist > Edge Detect lifts the whole Live View picture to grey, including the black
+     * behind see-through bars: keep the bars solid black then */
+    {
+        extern int preview_peaking;
+        if (preview_peaking == 2 && bg == COLOR_BG_DARK) bg = COLOR_BLACK;
+    }
+#endif
     if (font_jost_info)    /* Jost, if its font file was loaded at boot; otherwise the stock font */
         default_font = FONT(font_jost_info | FONT_ALIGN_CENTER, COLOR_CREAM, bg);
     else
