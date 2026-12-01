@@ -223,8 +223,10 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
  * keeps the main dial (it changes the shutter, and the menu never sees the wheel).  Settings >
  * "Menu dialog (test)" picks one, so several can be compared in one build.  The Quick Menu always
  * opens with none. */
-static CONFIG_INT("menu.canon.dialog.test", menu_dialog_test, 1);
-static const int menu_dialog_test_modes[] = { 93, 99, 97, 0 };
+/* 97 (old "Test B") closed the menu at once and left no way back: removed, and the setting renamed
+ * so a card still set to it starts on Test A. */
+static CONFIG_INT("menu.canon.dialog.test2", menu_dialog_test, 1);
+static const int menu_dialog_test_modes[] = { 93, 99, 0 };
 static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened; -1 = closed */
 #endif
 //~ static CONFIG_INT("menu.set", set_action, 2);
@@ -652,8 +654,8 @@ static struct menu_entry menu_dialog_test_menu[] = {
     {
         .name = "Menu dialog (test)",
         .priv = &menu_dialog_test,
-        .max = 3,
-        .choices = CHOICES("V9 (93)", "Test A (99)", "Test B (97)", "None"),
+        .max = 2,
+        .choices = CHOICES("V9 (93)", "Test A (99)", "None"),
         .help = "TEST: Canon screen under the ML menu in movie Live View.",
         .help2 = "Takes effect the next time the menu opens.",
     },
@@ -5940,7 +5942,7 @@ static int ml_menu_canon_guimode(void)
     {
         if (menu_quick_screen_is_active()) return 0;
         if (menu_dialog_latched >= 0) return menu_dialog_latched;
-        return menu_dialog_test_modes[COERCE(menu_dialog_test, 0, 3)];
+        return menu_dialog_test_modes[COERCE(menu_dialog_test, 0, 2)];
     }
 #endif
     if (gui_menu_shown() && is_movie_mode()) return 93;
