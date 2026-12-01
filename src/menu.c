@@ -7129,60 +7129,18 @@ open_canon_menu()
  * seen through for ~10 frames until the next full redraw (V9/V10 Atomos and slow-motion
  * captures).  For ms, keep it off every 10 ms (the same thing the black cover does during
  * Live View restarts).  black: also keep the screen black (menu closing). */
-/* 16 points spread over the 720x480 area: where Canon's dialog lands when it is drawn */
-static int menu_probe_point(int i, int * x, int * y)
-{
-    *x = 60 + (i % 4) * 200;
-    *y = 50 + (i / 4) * 125;
-    return i < 16;
-}
-
-static void menu_black_both(void)
-{
-    BMP_LOCK(
-        bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
-        bmp_draw_to_idle(1);
-        bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
-        bmp_draw_to_idle(0);
-    )
-}
-
-/* black: keep the screen black (menu closing): every 10 ms, if any probe point in either
- * overlay buffer is not black, paint both black again.
- * !black (menu opening): ML draws the menu into the idle buffer and copies it to the shown
- * one, so after a redraw the two match.  If Canon draws its dialog into the shown buffer they
- * differ: ask for a menu redraw at once (at most every 30 ms) instead of waiting for the next
- * scheduled one. */
 static void menu_hold_canon_off(int ms, int black)
 {
-    int last_redraw = 0;
     for (int t = 0; t < ms; t += 10)
     {
         if (!lv) { msleep(ms - t); return; }
         canon_gui_disable_front_buffer();
-        uint8_t * r = bmp_vram_real();
-        uint8_t * i2 = bmp_vram_idle();
-        if (r && i2)
+        if (black)
         {
-            int x, y, bad = 0;
-            for (int k = 0; menu_probe_point(k, &x, &y) && !bad; k++)
-            {
-                int o = x + y * BMPPITCH;
-                if (black)
-                    bad = r[o] != COLOR_BLACK || i2[o] != COLOR_BLACK;
-                else
-                    bad = r[o] != i2[o];
-            }
-            if (bad)
-            {
-                if (black)
-                    menu_black_both();
-                else if (menu_shown && get_ms_clock() - last_redraw >= 30)
-                {
-                    last_redraw = get_ms_clock();
-                    menu_redraw_full();
-                }
-            }
+            uint8_t * b = bmp_vram();
+            if (b && (b[360 + 240 * BMPPITCH] != COLOR_BLACK || b[20 + 20 * BMPPITCH] != COLOR_BLACK ||
+                      b[700 + 460 * BMPPITCH] != COLOR_BLACK))
+                BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
         }
         msleep(10);
     }
@@ -7192,7 +7150,7 @@ static void menu_hold_canon_off(int ms, int black)
 void menu_redraw_flood()
 {
     if (!lv) msleep(100);
-    else menu_hold_canon_off(EXT_MONITOR_CONNECTED ? 300 : 150, 0);
+    else if (EXT_MONITOR_CONNECTED) menu_hold_canon_off(300, 0);
     /* Keep Canon's front buffer masked for the complete transition.  Enabling
      * it here exposed one Canon exposure-compensation frame immediately
      * before Quick Panel/grid became visible. */
