@@ -7214,6 +7214,14 @@ static int menu_bg_intact(int band_always)
 
 /* watch for 'ms' after the menu opens on Canon dialog 99 and redraw the menu at once if Canon
  * scribbled over it (at most 8 redraws) */
+/* timings of the last opening on dialog 99, written to ML/LOGS/MENUDLG.LOG (ms after the GUI mode
+ * request): to see when Canon touches the screen and why the menu took a while to appear */
+static struct {
+    int valid, t_mode, first, last, touches, exit_t, reason;
+    int g_n, g_t[8];
+} mdlg;
+static int menu_flood_no_hold = 0;      /* the wait below already covered the opening */
+
 static void menu_guard_canon_dialog(int ms)
 {
     int redraws = 0;
@@ -7224,8 +7232,9 @@ static void menu_guard_canon_dialog(int ms)
          * through the menu for the whole 1.2 s instead of ~2 frames */
         if (redraws < 8 && !menu_bg_intact(0))
         {
+            mdlg.g_t[redraws] = t;
+            mdlg.g_n = ++redraws;
             menu_redraw_full();
-            redraws++;
             msleep(30);     /* let the redraw land before checking again */
             t += 30;
             continue;
@@ -7233,37 +7242,69 @@ static void menu_guard_canon_dialog(int ms)
         msleep(10);
     }
 }
-#endif
 
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-/* Test A (99), before the menu is drawn: hold the black screen until Canon has cleared it and drawn
- * its exposure strip (IMG_2012: that landed just after the menu appeared, and the picture showed
- * through the menu for ~4 frames until the menu was redrawn).  Black is refilled within 10 ms each
- * time Canon touches it (much faster than a menu redraw); the menu is drawn 100 ms after the last
- * touch, or after 400 ms if Canon never touches it (max 700 ms). */
+/* Test A (99), before the menu is drawn: hold the black screen while Canon clears it and draws its
+ * exposure strip (IMG_2012: that landed just after the menu appeared, and the picture showed
+ * through the menu for ~4 frames).  Black is refilled within 10 ms each time Canon touches it.
+ * IMG_2013: no more picture, but waiting for Canon's *last* touch (up to 0.7 s) plus the usual
+ * 0.3 s HDMI hold left the screen black ~0.9 s (main menu) to ~2 s (Quick Menu).  Now: the menu
+ * is drawn 60 ms after Canon's *first* touch, or once Canon is in mode 99 for 150 ms with no
+ * touch, 400 ms at most; the flood then redraws at once (no extra hold). */
 static void menu_wait_canon_dialog(void)
 {
-    int seen = -1;
-    for (int t = 0; t < 700; t += 10)
+    memset(&mdlg, 0, sizeof(mdlg));
+    mdlg.valid = 1; mdlg.t_mode = mdlg.first = mdlg.last = -1;
+    int t = 0;
+    for (t = 0; t < 400; t += 10)
     {
-        if (!lv) return;
+        if (!lv) { mdlg.reason = 1; break; }
+        if (mdlg.t_mode < 0 && (int)CURRENT_GUI_MODE == 99) mdlg.t_mode = t;
         if (!menu_bg_intact(1))
         {
             BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
-            seen = t;
+            if (mdlg.first < 0) mdlg.first = t;
+            mdlg.last = t;
+            mdlg.touches++;
         }
-        if (seen >= 0 && t - seen >= 100) return;
-        if (seen < 0 && t >= 400 && (int)CURRENT_GUI_MODE == 99) return;
+        if (mdlg.first >= 0 && t - mdlg.first >= 60) { mdlg.reason = 2; break; }
+        if (mdlg.first < 0 && mdlg.t_mode >= 0 && t - mdlg.t_mode >= 150) { mdlg.reason = 3; break; }
         msleep(10);
     }
+    mdlg.exit_t = t;
+}
+
+static void menu_dialog_log(void)
+{
+    if (!mdlg.valid) return;
+    mdlg.valid = 0;
+    char line[200];
+    int len = snprintf(line, sizeof(line),
+        "%08d %s mode99=%d first=%d last=%d touches=%d exit=%d why=%d guard=%d:",
+        get_ms_clock(), menu_quick_screen_is_active() ? "QUICK" : "MENU ",
+        mdlg.t_mode, mdlg.first, mdlg.last, mdlg.touches, mdlg.exit_t, mdlg.reason, mdlg.g_n);
+    for (int i = 0; i < mdlg.g_n && len < (int)sizeof(line) - 8; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %d", mdlg.g_t[i]);
+    if (len < (int)sizeof(line) - 1) line[len++] = '\n';
+    unsigned size = 0;
+    FIO_GetFileSize("ML/LOGS/MENUDLG.LOG", &size);
+    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/MENUDLG.LOG") : FIO_CreateFileOrAppend("ML/LOGS/MENUDLG.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, line, len);
+    FIO_CloseFile(f);
 }
 #endif
 
 // pump a few redraws quickly, to mask Canon's back menu
 void menu_redraw_flood()
 {
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    int no_hold = menu_flood_no_hold;
+    menu_flood_no_hold = 0;
+#else
+    int no_hold = 0;
+#endif
     if (!lv) msleep(100);
-    else if (EXT_MONITOR_CONNECTED) menu_hold_canon_off(300, 0);
+    else if (EXT_MONITOR_CONNECTED && !no_hold) menu_hold_canon_off(300, 0);
     /* Keep Canon's front buffer masked for the complete transition.  Enabling
      * it here exposed one Canon exposure-compensation frame immediately
      * before Quick Panel/grid became visible. */
@@ -7278,7 +7319,10 @@ void menu_redraw_flood()
     menu_hold_canon_off(20, 0);
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
     if (lv && menu_dialog_latched == 99 && !RECORDING_H264)
+    {
         menu_guard_canon_dialog(1200);
+        menu_dialog_log();
+    }
 #endif
     redraw_flood_stop = 1;
 }
@@ -7337,6 +7381,7 @@ static void piggyback_canon_menu()
         if (wait_dialog)
         {
             menu_wait_canon_dialog();
+            menu_flood_no_hold = 1;
             start_redraw_flood();
         }
 #endif
