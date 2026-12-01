@@ -221,8 +221,8 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
  * Live View.  Canon draws that dialog on a layer ML cannot paint (93 = "Darker / Brighter", which
  * shows for 1-3 frames as the menu opens and closes), but without any dialog (0) Canon's Live View
  * keeps the main dial (it changes the shutter, and the menu never sees the wheel).  Settings >
- * "Menu dialog (test)" picks one, so several can be compared in one build.  The Quick Menu always
- * opens with none. */
+ * "Menu dialog (test)" picks one, so several can be compared in one build.  The Quick Menu uses the
+ * same one (with none, its arrows and wheel went to Canon too). */
 /* 97 (old "Test B") closed the menu at once and left no way back: removed, and the setting renamed
  * so a card still set to it starts on Test A. */
 static CONFIG_INT("menu.canon.dialog.test2", menu_dialog_test, 1);
@@ -5926,9 +5926,8 @@ void menu_benchmark()
 #ifdef CONFIG_EOSM
 /* GUIMODE_ML_MENU uses lv; in 3x3 lv can flicker and switch Canon to mode 2/99.
  *
- * EXPERIMENT (V10, branch menu-no-dialog): in movie Live View, open the Quick Menu without any
- * Canon dialog underneath (GUI mode stays 0); the main menu uses the dialog picked in Settings >
- * "Menu dialog (test)", see menu_dialog_test.  The menu used to sit on Canon's
+ * EXPERIMENT (V10, branch menu-no-dialog): in movie Live View the ML menu and the Quick Menu use
+ * the Canon dialog picked in Settings > "Menu dialog (test)", see menu_dialog_test (0 = none).  The menu used to sit on Canon's
  * exposure-compensation dialog (93), which Canon draws on a layer ML cannot paint: its
  * "Darker / Brighter" screen showed for 1-3 frames as the menu opened and closed (Atomos
  * slow-motion captures).  ML already swallows keys and touches while its menu is shown and
@@ -5940,7 +5939,6 @@ static int ml_menu_canon_guimode(void)
 #ifdef CONFIG_SLIM_MENUS
     if (lv && is_movie_mode())
     {
-        if (menu_quick_screen_is_active()) return 0;
         if (menu_dialog_latched >= 0) return menu_dialog_latched;
         return menu_dialog_test_modes[COERCE(menu_dialog_test, 0, 2)];
     }
@@ -7206,6 +7204,7 @@ static int menu_bg_intact(void)
     for (int i = 0; i < COUNT(pts); i++)
         if (b[pts[i][0] + pts[i][1] * BMPPITCH] != COLOR_BLACK)
             return 0;
+    if (menu_quick_screen_is_active()) return 1;   /* its cells may reach the bottom band */
     for (int y = 452; y <= 470; y += 6)
         for (int x = 40; x <= 420; x += 2)
             if (b[x + y * BMPPITCH] != COLOR_BLACK)
@@ -7221,7 +7220,8 @@ static void menu_guard_canon_dialog(int ms)
     for (int t = 0; t < ms; t += 10)
     {
         if (!lv || !menu_shown || menu_lv_transparent_mode || redraw_flood_stop) return;
-        canon_gui_disable_front_buffer();
+        /* no canon_gui_disable_front_buffer() here: with it (IMG_2011) the picture showed
+         * through the menu for the whole 1.2 s instead of ~2 frames */
         if (redraws < 8 && !menu_bg_intact())
         {
             menu_redraw_full();
@@ -7277,7 +7277,7 @@ static void piggyback_canon_menu()
     int new_gui_mode = ml_menu_canon_guimode();
 #ifdef CONFIG_SLIM_MENUS
     /* keep the same dialog until the menu closes (a change in the menu applies next time) */
-    if (lv && is_movie_mode() && !RECORDING_H264 && !menu_quick_screen_is_active())
+    if (lv && is_movie_mode() && !RECORDING_H264)
         menu_dialog_latched = new_gui_mode;
 #endif
 #else
