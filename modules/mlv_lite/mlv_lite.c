@@ -3911,15 +3911,25 @@ static char* get_next_raw_movie_file_name()
             reel = (reel_last >= 1 && reel_last < 999) ? reel_last + 1 : 1;    /* new card: next reel */
             clip = 0;
         }
+        /* no %c here: Canon's snprintf does not handle it (the first test build named the clip
+         * "AAAA...A", 82 letters, no extension, and every clip overwrote it) */
+        char cam_str[2] = { cam, 0 };
+        int ok = 0;
         for (int tries = 0; tries < 100; tries++)
         {
             if (++clip > 999) { reel = reel % 999 + 1; clip = 1; }
-            snprintf(filename, sizeof(filename), "%s/%c%03dC%03d.MLV", get_cf_dcim_dir(), cam, reel, clip);
+            snprintf(filename, sizeof(filename), "%s/%s%03dC%03d.MLV", get_cf_dcim_dir(), cam_str, reel, clip);
             uint32_t size;
-            if (FIO_GetFileSize(filename, &size) != 0 || size == 0) break;
+            if (FIO_GetFileSize(filename, &size) != 0 || size == 0) { ok = 1; break; }
         }
-        reel_last = reel;
-        return filename;
+        /* safety: the name must end in "X999C999.MLV"; otherwise fall back to the date name */
+        int len = strlen(filename);
+        if (ok && len >= 12 && filename[len - 12] == cam && filename[len - 8] == 'C' &&
+            !strcmp(filename + len - 4, ".MLV") && (len == 12 || filename[len - 13] == '/'))
+        {
+            reel_last = reel;
+            return filename;
+        }
     }
 
     struct tm now;
