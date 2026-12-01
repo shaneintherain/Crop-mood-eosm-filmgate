@@ -7192,6 +7192,49 @@ static void menu_hold_canon_off(int ms, int black)
     }
 }
 
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+/* Test A (99): a moment after the menu appears, Canon clears parts of the overlay and draws its own
+ * exposure strip into it (shutter, aperture, exposure scale, ISO along the bottom): the picture
+ * showed through the menu for ~2 frames, then the strip stayed under the build line until the next
+ * redraw (Atomos capture IMG_2010).  Is the menu's black background still there?  (Corners, and
+ * the empty band along the bottom where Canon's strip goes.) */
+static int menu_bg_intact(void)
+{
+    uint8_t * b = bmp_vram_real();
+    if (!b) return 1;
+    static const short pts[][2] = { { 4, 4 }, { 715, 4 }, { 4, 475 }, { 715, 475 } };
+    for (int i = 0; i < COUNT(pts); i++)
+        if (b[pts[i][0] + pts[i][1] * BMPPITCH] != COLOR_BLACK)
+            return 0;
+    for (int y = 452; y <= 470; y += 6)
+        for (int x = 40; x <= 420; x += 2)
+            if (b[x + y * BMPPITCH] != COLOR_BLACK)
+                return 0;
+    return 1;
+}
+
+/* watch for 'ms' after the menu opens on Canon dialog 99 and redraw the menu at once if Canon
+ * scribbled over it (at most 8 redraws) */
+static void menu_guard_canon_dialog(int ms)
+{
+    int redraws = 0;
+    for (int t = 0; t < ms; t += 10)
+    {
+        if (!lv || !menu_shown || menu_lv_transparent_mode || redraw_flood_stop) return;
+        canon_gui_disable_front_buffer();
+        if (redraws < 8 && !menu_bg_intact())
+        {
+            menu_redraw_full();
+            redraws++;
+            msleep(30);     /* let the redraw land before checking again */
+            t += 30;
+            continue;
+        }
+        msleep(10);
+    }
+}
+#endif
+
 // pump a few redraws quickly, to mask Canon's back menu
 void menu_redraw_flood()
 {
@@ -7209,6 +7252,10 @@ void menu_redraw_flood()
         msleep(10);
     }
     menu_hold_canon_off(20, 0);
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    if (lv && menu_dialog_latched == 99 && !RECORDING_H264)
+        menu_guard_canon_dialog(1200);
+#endif
     redraw_flood_stop = 1;
 }
 
