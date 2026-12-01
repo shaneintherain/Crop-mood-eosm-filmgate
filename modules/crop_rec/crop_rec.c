@@ -7239,6 +7239,12 @@ static void slim_cover_task(void *unused)
     while (slim_cover_on && (lv || slim_cover_lv_restart) && !gui_menu_shown() && !RECORDING &&
            !ml_shutdown_requested && !sensor_cleaning && get_ms_clock() - t0 < SLIM_COVER_MAX_MS)
     {
+        /* Keep Canon from copying its own screen (the x5 box, a cleared background) over the
+         * cover: it re-enables that copy while it restarts Live View, which still flashed the
+         * bare picture with the x5 box for 1-2 frames after a 1x3 <-> 1:1 switch even with both
+         * buffers painted (V10 slow-motion test).  In movie Live View ML keeps it off anyway. */
+        canon_gui_disable_front_buffer();
+
         int now = get_ms_clock();
         if (now - last_fill >= 100 || !slim_cover_intact())
         {
