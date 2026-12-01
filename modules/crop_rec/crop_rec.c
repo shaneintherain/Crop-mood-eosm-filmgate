@@ -7395,29 +7395,13 @@ static void slim_zoom_x5(int * fresh)
 
 /* when closing ML menu, check whether we need to refresh the LiveView */
 /* A photo is being taken (full shutter press in movie mode): Canon's job state is non-zero.
- * slim_photo_recent(ms): during one, or less than 'ms' after it ended.  Each change is written to
- * ML/LOGS/SHUTTER.LOG (test builds: to see what happens before a full press freezes the camera). */
+ * slim_photo_recent(ms): during one, or less than 'ms' after it ended.  (V9: the "preset missing"
+ * watchdog fired during the capture and froze the camera, "PtpDps: stack overflow".) */
 static int slim_photo_last_ms = -100000;
-static void slim_photo_log(const char * what)
-{
-    char line[128];
-    int len = snprintf(line, sizeof(line), "%08d %s job=%x lv=%d patch=%d zoom=%d rec=%d\n",
-        get_ms_clock(), what, lens_info.job_state, lv, patch_active, lv_dispsize, RECORDING);
-    unsigned size = 0;
-    FIO_GetFileSize("ML/LOGS/SHUTTER.LOG", &size);
-    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/SHUTTER.LOG") : FIO_CreateFileOrAppend("ML/LOGS/SHUTTER.LOG");
-    if (!f) return;
-    FIO_WriteFile(f, line, len);
-    FIO_CloseFile(f);
-}
 static void slim_photo_track(void)
 {
-    static int last_job = 0, last_lv = -1, last_patch = -1;
     if (lens_info.job_state)
         slim_photo_last_ms = get_ms_clock();
-    if ((int)lens_info.job_state != last_job || (last_job && (lv != last_lv || patch_active != last_patch)))
-        slim_photo_log(lens_info.job_state ? "PHOTO" : "idle ");
-    last_job = lens_info.job_state; last_lv = lv; last_patch = patch_active;
 }
 static int slim_photo_recent(int ms)
 {

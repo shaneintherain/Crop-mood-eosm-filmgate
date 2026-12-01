@@ -3018,6 +3018,10 @@ static void preview_contrast_n_saturation_step()
      * start-up splash, Edge Detect drew FILMGATE as outlines (V9 report).  Off until it is gone. */
     extern int boot_logo_is_active(void);
     int preview_peaking_paused = boot_logo_is_active();
+    /* Edge Detect is LCD only: over HDMI the edge filter does not reach the picture (only the
+     * black-and-white and contrast parts did, a different look).  Show the normal picture there. */
+    if (preview_peaking == 2 && EXT_MONITOR_CONNECTED)
+        preview_peaking_paused = 1;
 #endif
     
 #ifdef FEATURE_LV_SATURATION

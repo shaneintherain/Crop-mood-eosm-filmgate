@@ -3282,10 +3282,10 @@ struct menu_entry zebra_menus[] = {
         .min            = 0,
         .max            = FOCUS_ASSIST_EDGE_DETECT,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect"),
+        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "DIGIC preview assistance; does not affect the recording.",
-        .help2 = "Sharper Image is subtle; Edge Detect is monochrome.",
+        .help2 = "Edge Detect: grey with bright edges, LCD only; half-press shows the picture.",
         .depends_on = DEP_LIVEVIEW,
     },
 #else

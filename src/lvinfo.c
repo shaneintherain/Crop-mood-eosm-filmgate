@@ -737,7 +737,7 @@ void lvinfo_align_and_display(struct lvinfo_item * items[], int count, int bar_x
      * behind see-through bars: keep the bars solid black then */
     {
         extern int preview_peaking;
-        if (preview_peaking == 2 && bg == COLOR_BG_DARK) bg = COLOR_BLACK;
+        if (preview_peaking == 2 && bg == COLOR_BG_DARK && !EXT_MONITOR_CONNECTED) bg = COLOR_BLACK;
     }
 #endif
     if (font_jost_info)    /* Jost, if its font file was loaded at boot; otherwise the stock font */
