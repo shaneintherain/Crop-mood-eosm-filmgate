@@ -228,6 +228,27 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
 static CONFIG_INT("menu.canon.dialog.test2", menu_dialog_test, 1);
 static const int menu_dialog_test_modes[] = { 93, 99, 0 };
 static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened; -1 = closed */
+
+/* On dialog 99 Canon keeps drawing into the overlay while the menu is open (its ISO box and
+ * exposure meter along the bottom when a value changes: IMG_2014).  After each menu draw a sample
+ * of the shown screen is summed; a watcher compares it and redraws the menu when it changed. */
+static volatile int menu_draw_seq = 0;
+static volatile uint32_t menu_snap_sum = 0;
+static int menu_open_count = 0;
+
+static uint32_t menu_screen_sum(void)
+{
+    uint8_t * b = bmp_vram_real();
+    if (!b) return 0;
+    uint32_t h = 0;
+    for (int y = BMP_H_MINUS + 2; y < BMP_H_PLUS; y += 6)
+    {
+        uint8_t * row = b + y * BMPPITCH;
+        for (int x = BMP_W_MINUS + 2; x < BMP_W_PLUS; x += 6)
+            h = h * 31 + row[x];
+    }
+    return h;
+}
 #endif
 //~ static CONFIG_INT("menu.set", set_action, 2);
 //~ static CONFIG_INT("menu.start.my", start_in_my_menu, 0);
@@ -5876,6 +5897,13 @@ menu_redraw_do()
                     if (ext_monitor_hdmi && hdmi_code != 2)
                         slim_menu_margins_fill(UI_BG);
 #endif
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+                    if (lv && menu_dialog_latched == 99)
+                    {
+                        menu_snap_sum = menu_screen_sum();
+                        menu_draw_seq++;
+                    }
+#endif
                 }
                 //~ bmp_idle_clear();
             }
@@ -7212,8 +7240,6 @@ static int menu_bg_intact(int band_always)
     return 1;
 }
 
-/* watch for 'ms' after the menu opens on Canon dialog 99 and redraw the menu at once if Canon
- * scribbled over it (at most 8 redraws) */
 /* timings of the last opening on dialog 99, written to ML/LOGS/MENUDLG.LOG (ms after the GUI mode
  * request): to see when Canon touches the screen and why the menu took a while to appear */
 static struct {
@@ -7222,24 +7248,33 @@ static struct {
 } mdlg;
 static int menu_flood_no_hold = 0;      /* the wait below already covered the opening */
 
-static void menu_guard_canon_dialog(int ms)
+/* Watch the shown screen for as long as the menu is open on dialog 99: when it no longer matches
+ * the last menu drawn (Canon drew into it), redraw the menu.  Two checks 20 ms apart must agree
+ * (a draw being copied to the screen is not Canon); after a redraw, wait 60 ms.  If the same
+ * mismatch keeps coming back (8 redraws within 2 s), stop watching for this opening. */
+static void menu_watch_canon_dialog(void)
 {
-    int redraws = 0;
-    for (int t = 0; t < ms; t += 10)
+    int session = menu_open_count;
+    int suspect = 0, recent = 0, window_t = 0, t = 0;
+    while (menu_shown && lv && session == menu_open_count && menu_dialog_latched == 99 && !RECORDING_H264)
     {
-        if (!lv || !menu_shown || menu_lv_transparent_mode || redraw_flood_stop) return;
-        /* no canon_gui_disable_front_buffer() here: with it (IMG_2011) the picture showed
-         * through the menu for the whole 1.2 s instead of ~2 frames */
-        if (redraws < 8 && !menu_bg_intact(0))
+        msleep(20); t += 20;
+        if (menu_lv_transparent_mode) { suspect = 0; continue; }
+        int seq = menu_draw_seq;
+        if (!seq) continue;                     /* nothing drawn yet */
+        uint32_t sum = menu_screen_sum();
+        if (seq != menu_draw_seq || sum == menu_snap_sum) { suspect = 0; continue; }
+        if (++suspect < 2) continue;
+        suspect = 0;
+        if (t - window_t > 2000) { window_t = t; recent = 0; }
+        if (++recent > 8)
         {
-            mdlg.g_t[redraws] = t;
-            mdlg.g_n = ++redraws;
-            menu_redraw_full();
-            msleep(30);     /* let the redraw land before checking again */
-            t += 30;
-            continue;
+            if (mdlg.g_n < 8) mdlg.g_t[mdlg.g_n++] = -t;    /* gave up (logged as negative) */
+            return;
         }
-        msleep(10);
+        if (mdlg.g_n < 8) mdlg.g_t[mdlg.g_n++] = t;
+        menu_redraw_full();
+        msleep(60); t += 60;
     }
 }
 
@@ -7267,7 +7302,8 @@ static void menu_wait_canon_dialog(void)
             mdlg.touches++;
         }
         if (mdlg.first >= 0 && t - mdlg.first >= 60) { mdlg.reason = 2; break; }
-        if (mdlg.first < 0 && mdlg.t_mode >= 0 && t - mdlg.t_mode >= 150) { mdlg.reason = 3; break; }
+        /* Quick Menu: 50 ms (the user found it a little slow to open; the main menu is fine) */
+        if (mdlg.first < 0 && mdlg.t_mode >= 0 && t - mdlg.t_mode >= (menu_quick_screen_is_active() ? 50 : 150)) { mdlg.reason = 3; break; }
         msleep(10);
     }
     mdlg.exit_t = t;
@@ -7318,13 +7354,15 @@ void menu_redraw_flood()
     }
     menu_hold_canon_off(20, 0);
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    redraw_flood_stop = 1;
     if (lv && menu_dialog_latched == 99 && !RECORDING_H264)
     {
-        menu_guard_canon_dialog(1200);
+        menu_watch_canon_dialog();
         menu_dialog_log();
     }
-#endif
+#else
     redraw_flood_stop = 1;
+#endif
 }
 
 static void start_redraw_flood()
@@ -7341,6 +7379,8 @@ static void piggyback_canon_menu()
 #ifdef CONFIG_EOSM
 #ifdef CONFIG_SLIM_MENUS
     menu_dialog_latched = -1;
+    menu_open_count++;
+    menu_draw_seq = 0;
 #endif
     int new_gui_mode = ml_menu_canon_guimode();
 #ifdef CONFIG_SLIM_MENUS
