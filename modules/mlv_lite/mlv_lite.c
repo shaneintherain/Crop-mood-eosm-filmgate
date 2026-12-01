@@ -2508,7 +2508,7 @@ static void rec_border_step(void)
 {
     static int drawn = 0;
     static int last = 0;
-    int want = rec_border && RAW_IS_RECORDING && lv && !gui_menu_shown() && DISPLAY_IS_ON;
+    int want = rec_border && RAW_IS_RECORDING && lv && !gui_menu_shown() && display_is_on();
     int r[4][4];
     rec_border_rects(r);
     if (want)
