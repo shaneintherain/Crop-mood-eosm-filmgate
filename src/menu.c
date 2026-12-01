@@ -5895,10 +5895,19 @@ void menu_benchmark()
 }
 
 #ifdef CONFIG_EOSM
-/* GUIMODE_ML_MENU uses lv; in 3x3 lv can flicker and switch Canon to mode 2/99. */
+/* GUIMODE_ML_MENU uses lv; in 3x3 lv can flicker and switch Canon to mode 2/99.
+ *
+ * EXPERIMENT (V10, branch menu-no-dialog): in movie Live View, open the ML menu / Quick Menu
+ * without any Canon dialog underneath (GUI mode stays 0).  The menu used to sit on Canon's
+ * exposure-compensation dialog (93), which Canon draws on a layer ML cannot paint: its
+ * "Darker / Brighter" screen showed for 1-3 frames as the menu opened and closed (Atomos
+ * slow-motion captures).  ML already swallows keys and touches while its menu is shown and
+ * keeps Canon's front buffer off in Live View.  Returning 0 makes piggyback_canon_menu(),
+ * close_canon_menu() and the 2 s dialog refresh do nothing. */
 static int ml_menu_canon_guimode(void)
 {
     if (RECORDING_H264) return 99;
+    if (lv && is_movie_mode()) return 0;
     if (gui_menu_shown() && is_movie_mode()) return 93;
     return GUIMODE_ML_MENU;
 }
