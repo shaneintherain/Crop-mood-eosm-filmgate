@@ -7394,8 +7394,24 @@ static void slim_zoom_x5(int * fresh)
 }
 
 /* when closing ML menu, check whether we need to refresh the LiveView */
+/* A photo is being taken (full shutter press in movie mode): Canon's job state is non-zero.
+ * slim_photo_recent(ms): during one, or less than 'ms' after it ended.  (V9: the "preset missing"
+ * watchdog fired during the capture and froze the camera, "PtpDps: stack overflow".) */
+static int slim_photo_last_ms = -100000;
+static void slim_photo_track(void)
+{
+    if (lens_info.job_state)
+        slim_photo_last_ms = get_ms_clock();
+}
+static int slim_photo_recent(int ms)
+{
+    return lens_info.job_state || get_ms_clock() - slim_photo_last_ms < ms;
+}
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    slim_photo_track();
+
     /* Powering down: Canon stops Live View and runs the sensor cleaning.  Do none of the Live View
      * handling below then (it could see Live View "come back" and start a zoom / restart, racing
      * Canon's shutdown: the camera sometimes hung on the sensor cleaning screen). */
@@ -7584,7 +7600,11 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         static int missing_since = 0;
         static int last_try = 0;
         int now = get_ms_clock();
-        if (CROP_PRESET_MENU && is_movie_mode() && !patch_active && !RECORDING && lv_dispsize != 10)
+        /* never while Canon is taking a photo (full shutter press in movie mode), nor for 5 s after:
+         * the preset is off then by design, and a zoom step into Canon's capture may hang it (V9
+         * report: a full press froze the camera, "PtpDps: stack overflow") */
+        if (CROP_PRESET_MENU && is_movie_mode() && !patch_active && !RECORDING && lv_dispsize != 10 &&
+            !slim_photo_recent(5000))
         {
             if (!missing_since)
                 missing_since = now;
@@ -7615,7 +7635,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         {
             lv_check_pending = 0;
 
-            if (!lv_check_is_healthy() && lv_dispsize == 5)
+            if (!lv_check_is_healthy() && lv_dispsize == 5 && !slim_photo_recent(5000))
             {
                 /* same recovery the old record-stop code ran every time; under the cover, so the
                  * x1 picture and Canon's x5 screen are not seen */
