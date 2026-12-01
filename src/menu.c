@@ -7123,11 +7123,34 @@ open_canon_menu()
     //~ }
 }
 
+/* Canon turns its front buffer back on while it switches GUI mode (opening or closing the
+ * ML menu / Quick Menu on top of its exposure-compensation dialog), and then copies that
+ * dialog over ML's screen: the "Darker / Brighter" screen for ~2 frames, and the Quick Menu
+ * seen through for ~10 frames until the next full redraw (V9/V10 Atomos and slow-motion
+ * captures).  For ms, keep it off every 10 ms (the same thing the black cover does during
+ * Live View restarts).  black: also keep the screen black (menu closing). */
+static void menu_hold_canon_off(int ms, int black)
+{
+    for (int t = 0; t < ms; t += 10)
+    {
+        if (!lv) { msleep(ms - t); return; }
+        canon_gui_disable_front_buffer();
+        if (black)
+        {
+            uint8_t * b = bmp_vram();
+            if (b && (b[360 + 240 * BMPPITCH] != COLOR_BLACK || b[20 + 20 * BMPPITCH] != COLOR_BLACK ||
+                      b[700 + 460 * BMPPITCH] != COLOR_BLACK))
+                BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+        }
+        msleep(10);
+    }
+}
+
 // pump a few redraws quickly, to mask Canon's back menu
 void menu_redraw_flood()
 {
     if (!lv) msleep(100);
-    else if (EXT_MONITOR_CONNECTED) msleep(300);
+    else if (EXT_MONITOR_CONNECTED) menu_hold_canon_off(300, 0);
     /* Keep Canon's front buffer masked for the complete transition.  Enabling
      * it here exposed one Canon exposure-compensation frame immediately
      * before Quick Panel/grid became visible. */
@@ -7135,10 +7158,11 @@ void menu_redraw_flood()
     {
         if (redraw_flood_stop) break;
         if (!menu_shown) break;
+        if (lv) canon_gui_disable_front_buffer();
         menu_redraw_full();
         msleep(10);
     }
-    msleep(20);
+    menu_hold_canon_off(20, 0);
     redraw_flood_stop = 1;
 }
 
@@ -7200,7 +7224,10 @@ static void close_canon_menu()
         bmp_on();
     }
     SetGUIRequestMode(0);
-    msleep(100);
+    if (lv)
+        menu_hold_canon_off(100, 1);
+    else
+        msleep(100);
     // bitmap will be re-enabled in the caller
 #endif
 }
