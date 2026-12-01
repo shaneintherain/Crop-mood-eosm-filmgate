@@ -7187,17 +7187,33 @@ extern int boot_logo_is_active(void);
 extern int get_global_draw_setting();
 extern int ml_shutdown_requested;
 
+/* Black over everything, in BOTH overlay buffers.  Canon keeps two and switches which one is
+ * shown while it restarts Live View; painting only the shown one let the other (with Canon's x5
+ * box and the bare picture) show for 1-2 frames after a 1x3 <-> 1:1 switch (V10 slow-motion
+ * test).  The second one is ML's idle buffer, which ML redraws from scratch before using. */
 static void slim_cover_black(void)
 {
-    BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
+    BMP_LOCK(
+        bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
+        bmp_draw_to_idle(1);
+        bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
+        bmp_draw_to_idle(0);
+    )
 }
 
 /* Is the black cover still all there?  A few points spread over the whole 960x540 layer
  * (corners, edges incl. the HDMI margins, centre).  Canon wipes the overlay while it restarts
  * Live View; this notices it within one 10 ms tick instead of at the next full repaint. */
+static int slim_cover_intact_in(uint8_t * b);
+
 static int slim_cover_intact(void)
 {
-    uint8_t * b = bmp_vram();
+    /* both overlay buffers: Canon may switch to the other one at any moment */
+    return slim_cover_intact_in(bmp_vram_real()) && slim_cover_intact_in(bmp_vram_idle());
+}
+
+static int slim_cover_intact_in(uint8_t * b)
+{
     if (!b) return 0;
     static const short pts[][2] = {
         { BMP_W_MINUS + 2, BMP_H_MINUS + 2 }, { BMP_W_PLUS - 3, BMP_H_MINUS + 2 },
