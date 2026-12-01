@@ -220,6 +220,12 @@ static CONFIG_INT("raw.small.hacks", small_hacks,
 #endif
 );
 static CONFIG_INT("raw.killgd", kill_gd, 0);
+/* V10: red border round the screen while recording (easy to see on an external monitor) */
+static CONFIG_INT("raw.rec.border", rec_border, 1);
+/* V10: clip names.  0 = date/time (M01-1234.MLV); 1..8 = camera A..H, reel and clip
+ * (A001C001.MLV): the reel counts up on each new (empty) card, the clip within the reel. */
+static CONFIG_INT("raw.clip.names", clip_names, 0);
+static CONFIG_INT("raw.reel.last", reel_last, 0);
 
 static CONFIG_INT("raw.h264.proxy", h264_proxy_menu, 0);
 static CONFIG_INT("raw.sync_beep", sync_beep, 1);
@@ -2480,6 +2486,55 @@ static LVINFO_UPDATE_FUNC(recording_status)
     if (prev_color == 19) item->color_fg = COLOR_BLACK;   /* dark text on amber */
 }
 
+/* Red border round the whole screen while recording (Settings: REC Border).  Repainted every
+ * 250 ms (other drawing may cover it); when recording stops, what belongs under it is put back. */
+#define REC_BORDER_W 4
+static void rec_border_rects(int r[4][4])
+{
+    int hdmi = ext_monitor_hdmi;
+    int x0 = hdmi ? BMP_W_MINUS : 0, y0 = hdmi ? BMP_H_MINUS : 0;
+    int x1 = hdmi ? BMP_W_PLUS : 720, y1 = hdmi ? BMP_H_PLUS : 480;
+    int t = REC_BORDER_W;
+    int rr[4][4] = {
+        { x0, y0, x1 - x0, t },             /* top */
+        { x0, y1 - t, x1 - x0, t },         /* bottom */
+        { x0, y0 + t, t, y1 - y0 - 2 * t }, /* left */
+        { x1 - t, y0 + t, t, y1 - y0 - 2 * t }, /* right */
+    };
+    memcpy(r, rr, sizeof(rr));
+}
+
+static void rec_border_step(void)
+{
+    static int drawn = 0;
+    static int last = 0;
+    int want = rec_border && RAW_IS_RECORDING && lv && !gui_menu_shown() && DISPLAY_IS_ON;
+    int r[4][4];
+    rec_border_rects(r);
+    if (want)
+    {
+        if (!drawn || should_run_polling_action(250, &last))
+        {
+            BMP_LOCK(
+                for (int i = 0; i < 4; i++)
+                    bmp_fill(COLOR_RED, r[i][0], r[i][1], r[i][2], r[i][3]);
+            )
+            drawn = 1;
+        }
+    }
+    else if (drawn)
+    {
+        drawn = 0;
+        if (lv && !gui_menu_shown())
+        {
+            BMP_LOCK(
+                for (int i = 0; i < 4; i++)
+                    status_area_restore(r[i][0], r[i][1], r[i][2], r[i][3]);
+            )
+        }
+    }
+}
+
 /* Display the 'Recording...' icon and status */
 static REQUIRES(ShootTask)
 void show_recording_status()
@@ -2703,6 +2758,7 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
     }
     film_frame_settle_redraw();
     kill_gd_bars_restore();
+    rec_border_step();
     
     /* update status messages */
     show_recording_status();
@@ -3806,9 +3862,64 @@ static const char* get_cf_dcim_dir()
     return dcim_dir;
 }
 
+/* Highest reel / clip already on the card for camera letter 'cam' (files named like A001C001.MLV
+ * in the movie folder).  Returns 0 when there is none: a new card, so a new reel. */
+static int three_digits(const char * p)
+{
+    for (int i = 0; i < 3; i++)
+        if (p[i] < '0' || p[i] > '9') return -1;
+    return (p[0] - '0') * 100 + (p[1] - '0') * 10 + (p[2] - '0');
+}
+
+static int reel_clip_scan(char cam, int * reel_out, int * clip_out)
+{
+    char dir[FIO_MAX_PATH_LENGTH];
+    snprintf(dir, sizeof(dir), "%s/", get_cf_dcim_dir());
+    struct fio_file file;
+    struct fio_dirent * d = FIO_FindFirstEx(dir, &file);
+    int best_reel = 0, best_clip = 0;
+    if (!IS_ERROR(d))
+    {
+        do
+        {
+            const char * n = file.name;
+            if (file.mode & ATTR_DIRECTORY) continue;
+            if (strlen(n) != 12 || n[0] != cam || n[4] != 'C' || strcmp(n + 8, ".MLV")) continue;
+            int r = three_digits(n + 1), c = three_digits(n + 5);
+            if (r <= 0 || c < 0) continue;
+            if (r > best_reel || (r == best_reel && c > best_clip)) { best_reel = r; best_clip = c; }
+        }
+        while (FIO_FindNextEx(d, &file) == 0);
+        FIO_FindClose(d);
+    }
+    *reel_out = best_reel;
+    *clip_out = best_clip;
+    return best_reel > 0;
+}
+
 static char* get_next_raw_movie_file_name()
 {
     static char filename[100];
+
+    if (clip_names >= 1 && clip_names <= 8 && !use_h264_proxy())
+    {
+        char cam = 'A' + clip_names - 1;
+        int reel, clip;
+        if (!reel_clip_scan(cam, &reel, &clip))
+        {
+            reel = (reel_last >= 1 && reel_last < 999) ? reel_last + 1 : 1;    /* new card: next reel */
+            clip = 0;
+        }
+        for (int tries = 0; tries < 100; tries++)
+        {
+            if (++clip > 999) { reel = reel % 999 + 1; clip = 1; }
+            snprintf(filename, sizeof(filename), "%s/%c%03dC%03d.MLV", get_cf_dcim_dir(), cam, reel, clip);
+            uint32_t size;
+            if (FIO_GetFileSize(filename, &size) != 0 || size == 0) break;
+        }
+        reel_last = reel;
+        return filename;
+    }
 
     struct tm now;
     LoadCalendarFromRTC(&now);
@@ -4979,6 +5090,35 @@ static struct menu_entry slim_small_hacks_menu[] =
 };
 
 /* Movie panel (EOS M slim): Kill Global Draw — same as RAW video submenu. */
+static struct menu_entry slim_rec_border_menu[] =
+{
+    {
+        .name      = "REC Border",
+        .priv      = &rec_border,
+        .max       = 1,
+        .choices   = CHOICES("OFF", "ON"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .icon_type = IT_BOOL,
+        .help      = "Red border round the screen while recording.",
+        .help2     = "Easy to see on an external monitor.",
+    },
+};
+
+static struct menu_entry slim_clip_names_menu[] =
+{
+    {
+        .name      = "Clip Names",
+        .priv      = &clip_names,
+        .max       = 8,
+        .choices   = CHOICES("Date (M01-1234)", "A001C001", "B001C001", "C001C001", "D001C001",
+                             "E001C001", "F001C001", "G001C001", "H001C001"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .icon_type = IT_DICE,
+        .help      = "Date: day and time.  Reel/clip: camera letter, reel, clip.",
+        .help2     = "The reel goes up by one on each new (empty) card.",
+    },
+};
+
 static struct menu_entry slim_kill_gd_menu[] =
 {
     {
@@ -5580,6 +5720,9 @@ static const struct setting_range raw_settings[] = {
     SETTING(h264_proxy_menu,     0, 1, 0),
     SETTING(sync_beep,           0, 1, 1),
     SETTING(output_format,       0, 5, 3),
+    SETTING(rec_border,          0, 1, 1),
+    SETTING(clip_names,          0, 8, 0),
+    SETTING(reel_last,           0, 999, 0),
 };
 
 static void raw_settings_load(void)
@@ -5673,6 +5816,8 @@ static unsigned int raw_rec_init()
             small_hacks = 2;
         menu_add("Settings", slim_small_hacks_menu, COUNT(slim_small_hacks_menu));
         menu_add("Movie", slim_kill_gd_menu, COUNT(slim_kill_gd_menu));
+        menu_add("Overlay", slim_rec_border_menu, COUNT(slim_rec_border_menu));     /* Monitoring */
+        menu_add("Settings", slim_clip_names_menu, COUNT(slim_clip_names_menu));
     }
 
     lvinfo_add_items (info_items, COUNT(info_items));
@@ -5745,4 +5890,7 @@ MODULE_CONFIGS_START()
     MODULE_CONFIG(sync_beep)
     MODULE_CONFIG(output_format)
     MODULE_CONFIG(h264_proxy_menu)
+    MODULE_CONFIG(rec_border)
+    MODULE_CONFIG(clip_names)
+    MODULE_CONFIG(reel_last)
 MODULE_CONFIGS_END()
