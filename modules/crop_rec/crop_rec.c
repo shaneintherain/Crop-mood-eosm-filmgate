@@ -554,6 +554,10 @@ static unsigned int photo_keypress_cbr(unsigned int key)
                 return 0;
             }
         }
+
+        /* x10 (SET): Canon's arrows open its own settings screens there; swallow them */
+        if (lv_dispsize == 10 && key >= MODULE_KEY_PRESS_UP && key <= MODULE_KEY_UNPRESS_UDLR)
+            return 0;
         
         if (lv_dispsize != 10)
         {
@@ -8409,6 +8413,11 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
                     return 0;
                 }
             }
+
+            /* x10 (SET): Canon's arrows open its own settings screens there (V10 test); swallow them */
+            if (lv_dispsize == 10 && !RECORDING &&
+                key >= MODULE_KEY_PRESS_UP && key <= MODULE_KEY_UNPRESS_UDLR)
+                return 0;
 
             /* EOS M idle movie LV + ML overlays: Up/Down Settings remaps only. */
             if (is_EOSM && !RECORDING && lv_dispsize != 10 && lv_disp_mode == 0)

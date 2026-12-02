@@ -2257,39 +2257,49 @@ draw_zebra_and_focus( int Z, int F );
 
 #ifdef CONFIG_SLIM_MENUS
 /* V10 Focus Boxes (Focus Assist > Focus Boxes): the film frame is cut into a grid of square cells
- * (about 24 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
+ * (about 20 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
  * scored from the Live View picture (how sharply its edges change brightness), and each cell
- * that is in focus gets a small white box, bigger the sharper.  Drawn
+ * that is in focus gets a white box whose size shows how sharp it is: a dot just in focus, a
+ * big box for the sharpest (like the Varicam LT).  At most FB_MAXBOX, the sharpest first.  Drawn
  * on ML's overlay, so it shows over HDMI too.  While recording, a lighter pass every 500 ms. */
-#define FB_MAXC 24
-#define FB_MAXR 16
+#define FB_MAXC 20
+#define FB_MAXR 14
+#define FB_MAXBOX 30
 
-/* Boxes are shown per group of 2x2 cells (about 12 across), at most FB_MAXBOX at a time, the
- * sharpest first: one box per cell covered the picture (V10 test 3). */
-#define FB_MAXGC ((FB_MAXC + 1) / 2)
-#define FB_MAXGR ((FB_MAXR + 1) / 2)
-#define FB_MAXBOX 16
-
-static uint8_t fb_half[FB_MAXGR][FB_MAXGC]; /* half-size of the box drawn in each group (0 = none) */
+static uint8_t fb_lvl[FB_MAXR][FB_MAXC];    /* box size level drawn in each cell (0 = none, 1 = dot .. 4) */
 static int fb_valid = 0;
 static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;
 
-static void fb_box(int gc, int gr, int half, int color)
+static int fb_half_of(int lvl)
 {
-    int span_c = MIN(2, fb_cols - 2 * gc), span_r = MIN(2, fb_rows - 2 * gr);
-    int cx = fb_x0 + 2 * gc * fb_cell + span_c * fb_cell / 2;
-    int cy = fb_y0 + 2 * gr * fb_cell + span_r * fb_cell / 2;
-    bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
+    switch (lvl)
+    {
+        case 1:  return 1;                                  /* a dot: just in focus */
+        case 2:  return MAX(fb_cell / 6, 3);
+        case 3:  return MAX(fb_cell * 2 / 7, 5);
+        default: return MAX(fb_cell * 2 / 5, 7);            /* the sharpest */
+    }
+}
+
+static void fb_box(int col, int row, int lvl, int color)
+{
+    int cx = fb_x0 + col * fb_cell + fb_cell / 2;
+    int cy = fb_y0 + row * fb_cell + fb_cell / 2;
+    int half = fb_half_of(lvl);
+    if (lvl == 1)
+        bmp_fill(color, cx - 1, cy - 1, 3, 3);
+    else
+        bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
 }
 
 static void focus_boxes_clear(int erase)
 {
     if (!fb_valid) return;
     if (erase)
-        for (int r = 0; r < (fb_rows + 1) / 2; r++)
-            for (int c = 0; c < (fb_cols + 1) / 2; c++)
-                if (fb_half[r][c])
-                    fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
+        for (int r = 0; r < fb_rows; r++)
+            for (int c = 0; c < fb_cols; c++)
+                if (fb_lvl[r][c])
+                    fb_box(c, r, fb_lvl[r][c], COLOR_EMPTY);
     fb_valid = 0;
 }
 
@@ -2328,11 +2338,12 @@ static void fb_log_skip(int why)
  * low everywhere: no boxes when nothing is sharp (V10 test 2 compared each cell with the sharpest
  * one, so some boxes always showed).  Only changes that go the edge's way count, so noise scores
  * low too, and changes smaller than FB_C_MIN are ignored. */
-#define FB_C_MIN    20      /* brightness change (0..255) over three steps that counts as an edge */
-#define FB_N_MIN    6       /* edges needed in a cell to judge it */
-#define FB_ON       56      /* score (percent) from which a group is in focus (V10 test 3: sharp 55-75, blurred 38-50) */
-#define FB_OFF      52      /* a box already shown stays down to this score */
-#define FB_TOP      72      /* score at which the box is biggest */
+#define FB_C_MIN    14      /* brightness change (0..255) over three steps that counts as an edge (was 20: fainter detail now counts) */
+#define FB_N_MIN    8       /* edges needed in a cell to judge it */
+#define FB_ON       54      /* score (percent) from which a cell is in focus: a dot (V10 test 5: sharp 55-90, blurred 37-50) */
+#define FB_HYST     3       /* a box changes size only 3 points past the step, and stays down to FB_ON - 3 */
+#define FB_SURE     70      /* sure enough on its own; below this a cell also needs a neighbour scoring FB_ON - 3 */
+static const uint8_t fb_steps[4] = { FB_ON, 60, 67, 75 };  /* dot, small, medium, big */
 
 /* one edge test: p0..p3 are four pixels a step apart */
 static inline void fb_edge(int p0, int p1, int p2, int p3, uint32_t * sum_big, uint32_t * sum_all, int * n)
@@ -2439,8 +2450,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int w = x2 - x1, h = y2 - y1;
     if (w < 40 || h < 30) { fb_log_skip(2); focus_boxes_clear(1); return; }
 
-    /* about 24 cells across the frame, whatever its size (S8 gets as many as A35) */
-    int cols = 24;
+    /* about 20 cells across the frame, whatever its size (S8 gets as many as A35) */
+    int cols = FB_MAXC;
     int cell = w / cols;
     int rows = h / MAX(cell, 1);
     if (rows > FB_MAXR) { rows = FB_MAXR; cell = h / rows; cols = MIN(w / cell, FB_MAXC); }
@@ -2486,48 +2497,48 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
 
-    /* each group of 2x2 cells: the second best of its scores (two cells agreeing), or the only one */
-    int grows = (rows + 1) / 2, gcols = (cols + 1) / 2;
-    static uint8_t gs[FB_MAXGR][FB_MAXGC];
-    for (int gr = 0; gr < grows; gr++)
+    /* each cell's size level from its own score (no comparison with the rest of the frame), with a
+     * little hysteresis so a box does not flicker between two sizes */
+    int thr = FB_ON;
+    if (!fb_valid) memset(fb_lvl, 0, sizeof(fb_lvl));
+    static uint8_t lvl[FB_MAXR][FB_MAXC];
+    for (int r = 0; r < rows; r++)
     {
-        for (int gc = 0; gc < gcols; gc++)
+        for (int c = 0; c < cols; c++)
         {
-            int b1 = 0, b2 = 0;
-            for (int r = 2 * gr; r < MIN(2 * gr + 2, rows); r++)
-                for (int c = 2 * gc; c < MIN(2 * gc + 2, cols); c++)
-                {
-                    int v = rat[r][c];
-                    if (v > b1) { b2 = b1; b1 = v; } else if (v > b2) b2 = v;
-                }
-            gs[gr][gc] = b2 ? b2 : b1;
+            int v = rat[r][c], old = fb_lvl[r][c], L = 0;
+            while (L < 4 && v >= fb_steps[L]) L++;
+            if (old && L == old - 1 && v >= fb_steps[old - 1] - FB_HYST) L = old;  /* going down: 3 below the step */
+            if (L == old + 1 && v < fb_steps[old] + FB_HYST && old) L = old;      /* going up: 3 above the step */
+            if (L && v < FB_SURE)
+            {
+                /* a neighbour must agree (one sharp cell alone is often noise or a glint) */
+                int ok = 0;
+                for (int rr = MAX(r - 1, 0); rr <= MIN(r + 1, rows - 1) && !ok; rr++)
+                    for (int cc = MAX(c - 1, 0); cc <= MIN(c + 1, cols - 1); cc++)
+                        if ((rr != r || cc != c) && rat[rr][cc] >= FB_ON - FB_HYST) { ok = 1; break; }
+                if (!ok) L = 0;
+            }
+            lvl[r][c] = L;
         }
     }
 
-    /* boxes on the groups that are sharp in themselves (no comparison with the rest of the frame),
-     * the sharpest FB_MAXBOX of them; a box already shown stays down to FB_OFF and wins ties */
-    int thr = FB_ON;
-    static uint8_t want[FB_MAXGR][FB_MAXGC];
+    /* at most FB_MAXBOX boxes, the sharpest first (a box already shown wins ties) */
+    static uint8_t want[FB_MAXR][FB_MAXC];
     memset(want, 0, sizeof(want));
-    if (!fb_valid) memset(fb_half, 0, sizeof(fb_half));
     for (int k = 0; k < FB_MAXBOX; k++)
     {
         int pick_r = -1, pick_c = -1, pick_v = 0;
-        for (int gr = 0; gr < grows; gr++)
-            for (int gc = 0; gc < gcols; gc++)
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
             {
-                if (want[gr][gc]) continue;
-                int v = gs[gr][gc];
-                int shown = fb_valid && fb_half[gr][gc];
-                if (!(v >= FB_ON || (shown && v >= FB_OFF))) continue;
-                int rank = v + (shown ? 3 : 0);
-                if (rank > pick_v) { pick_v = rank; pick_r = gr; pick_c = gc; }
+                if (want[r][c] || !lvl[r][c]) continue;
+                int rank = rat[r][c] + (fb_lvl[r][c] ? FB_HYST : 0);
+                if (rank > pick_v) { pick_v = rank; pick_r = r; pick_c = c; }
             }
         if (pick_r < 0) break;
         want[pick_r][pick_c] = 1;
     }
-    int max_half = MAX(cell * 2 / 5, 4);    /* group is 2 cells wide: the box is 1/4 to 2/5 of it */
-    int min_half = MAX(cell / 4, 3);
 
     if (!RECORDING && fb_log_ok())
     {
@@ -2552,21 +2563,19 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     }
 
     fb_x0 = gx0; fb_y0 = gy0; fb_cell = cell; fb_cols = cols; fb_rows = rows;
-    for (int r = 0; r < grows; r++)
+    for (int r = 0; r < rows; r++)
     {
-        for (int c = 0; c < gcols; c++)
+        for (int c = 0; c < cols; c++)
         {
-            int half = 0;
-            if (want[r][c])
-                half = min_half + (max_half - min_half) * COERCE(gs[r][c] - FB_OFF, 0, FB_TOP - FB_OFF) / (FB_TOP - FB_OFF);
-            if (half != fb_half[r][c])
+            int L = want[r][c] ? lvl[r][c] : 0;
+            if (L != fb_lvl[r][c])
             {
-                if (fb_half[r][c]) fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
-                if (half) fb_box(c, r, half, COLOR_WHITE);
-                fb_half[r][c] = half;
+                if (fb_lvl[r][c]) fb_box(c, r, fb_lvl[r][c], COLOR_EMPTY);
+                if (L) fb_box(c, r, L, COLOR_WHITE);
+                fb_lvl[r][c] = L;
             }
-            else if (half)
-                fb_box(c, r, half, COLOR_WHITE);    /* repaint: other drawing may have covered it */
+            else if (L)
+                fb_box(c, r, L, COLOR_WHITE);       /* repaint: other drawing may have covered it */
         }
     }
     fb_valid = 1;
