@@ -224,6 +224,13 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
  * and the arrows.  97 closed the menu at once.  The mode is latched while the menu is open. */
 static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened; -1 = closed */
 
+/* V10: which Canon dialog the menus sit on.  Tested on the camera (user, Atomos), all with the wheel
+ * and arrows working: 93 = Darker / Brighter flash; 97 = closed the menu at once; 99 = Canon's
+ * exposure meter (ISO box / scale) peeked into the menus when a value changed, on a layer ML cannot
+ * paint; 95, 96, 98 also showed it; 90-102 others: more or fewer flashes.  101: one flash, no meter
+ * even when flying through ISO values in the main menu and the Quick Menu. */
+#define MENU_DIALOG_LV 101
+
 /* On dialog 99 Canon keeps drawing into the overlay while the menu is open (its ISO box and
  * exposure meter along the bottom when a value changes: IMG_2014).  After each menu draw a sample
  * of the shown screen is summed; a watcher compares it and redraws the menu when it changed. */
@@ -5877,7 +5884,7 @@ menu_redraw_do()
                         slim_menu_margins_fill(UI_BG);
 #endif
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-                    if (lv && menu_dialog_latched == 99)
+                    if (lv && menu_dialog_latched >= 90)
                     {
                         menu_snap_sum = menu_screen_sum();
                         menu_draw_seq++;
@@ -5941,7 +5948,7 @@ static int ml_menu_canon_guimode(void)
     if (lv && is_movie_mode())
     {
         if (menu_dialog_latched >= 0) return menu_dialog_latched;
-        return 99;
+        return MENU_DIALOG_LV;
     }
 #endif
     if (gui_menu_shown() && is_movie_mode()) return 93;
@@ -7223,7 +7230,7 @@ static void menu_watch_canon_dialog(void)
 {
     int session = menu_open_count;
     int suspect = 0, recent = 0, window_t = 0, t = 0;
-    while (menu_shown && lv && session == menu_open_count && menu_dialog_latched == 99 && !RECORDING_H264)
+    while (menu_shown && lv && session == menu_open_count && menu_dialog_latched >= 90 && !RECORDING_H264)
     {
         msleep(20); t += 20;
         if (menu_lv_transparent_mode) { suspect = 0; continue; }
@@ -7253,7 +7260,7 @@ static void menu_wait_canon_dialog(void)
     for (int t = 0; t < 400; t += 10)
     {
         if (!lv) return;
-        if (t_mode < 0 && (int)CURRENT_GUI_MODE == 99) t_mode = t;
+        if (t_mode < 0 && (int)CURRENT_GUI_MODE == menu_dialog_latched) t_mode = t;
         if (!menu_bg_intact(1))
         {
             BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
@@ -7296,7 +7303,7 @@ void menu_redraw_flood()
     menu_hold_canon_off(20, 0);
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
     redraw_flood_stop = 1;
-    if (lv && menu_dialog_latched == 99 && !RECORDING_H264)
+    if (lv && menu_dialog_latched >= 90 && !RECORDING_H264)
     {
         menu_watch_canon_dialog();
     }
@@ -7343,7 +7350,7 @@ static void piggyback_canon_menu()
         if (lv)
             canon_gui_disable_front_buffer(0);
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-        int wait_dialog = lv && new_gui_mode == 99 && !RECORDING_H264;
+        int wait_dialog = lv && new_gui_mode >= 90 && !RECORDING_H264;
         if (!wait_dialog)
 #endif
         start_redraw_flood();
@@ -7430,7 +7437,7 @@ static void close_canon_menu()
      * the bare picture (and over HDMI the purple / green strips) for ~0.1 s after the menu
      * closed (Atomos capture, V9).  Canon's front buffer is still off here. */
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-    if (lv && CURRENT_GUI_MODE == 99 && !RECORDING_H264)
+    if (lv && CURRENT_GUI_MODE >= 90 && menu_dialog_latched >= 90 && !RECORDING_H264)
     {
         /* keep Canon's layer off through the switch (see idle_kill_flicker_hold) */
 #ifdef CONFIG_KILL_FLICKER
