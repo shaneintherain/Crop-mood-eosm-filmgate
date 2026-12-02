@@ -346,7 +346,9 @@ enum slim_focus_assist_mode
     FOCUS_ASSIST_OFF = 0,
     FOCUS_ASSIST_SHARPER_IMAGE,
     FOCUS_ASSIST_EDGE_DETECT,
+    FOCUS_ASSIST_BOXES,         /* V10: orange boxes on the sharp parts of the frame */
 };
+static int focus_boxes = 0;
 
 /* Keep the menu's plain-language order independent from the original DIGIC
  * register values. The dot-overlay Focus Peaking was removed (not useful);
@@ -354,8 +356,9 @@ enum slim_focus_assist_mode
 static void slim_focus_assist_apply_mode(void)
 {
     if (focus_assist_mode < FOCUS_ASSIST_OFF ||
-        focus_assist_mode > FOCUS_ASSIST_EDGE_DETECT)
+        focus_assist_mode > FOCUS_ASSIST_BOXES)
         focus_assist_mode = FOCUS_ASSIST_OFF;
+    focus_boxes = (focus_assist_mode == FOCUS_ASSIST_BOXES);
 
     /* The dot overlay is never enabled in slim builds. */
     focus_peaking = 0;
@@ -371,8 +374,8 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     if (!value) return;
 
     int mode = *value + delta;
-    while (mode < FOCUS_ASSIST_OFF) mode += FOCUS_ASSIST_EDGE_DETECT + 1;
-    while (mode > FOCUS_ASSIST_EDGE_DETECT) mode -= FOCUS_ASSIST_EDGE_DETECT + 1;
+    while (mode < FOCUS_ASSIST_OFF) mode += FOCUS_ASSIST_BOXES + 1;
+    while (mode > FOCUS_ASSIST_BOXES) mode -= FOCUS_ASSIST_BOXES + 1;
     *value = focus_assist_mode = mode;
     slim_focus_assist_apply_mode();
 }
@@ -2250,6 +2253,143 @@ static void focus_found_pixel_playback(int x, int y, int e, int thr, uint8_t * c
 
 // returns how the focus peaking threshold changed
 static int FAST
+draw_zebra_and_focus( int Z, int F );
+
+#ifdef CONFIG_SLIM_MENUS
+/* V10 Focus Boxes (Focus Assist > Focus Boxes): the film frame is cut into a grid of square cells
+ * (about 16 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
+ * scored from the Live View picture (sum of squared differences between neighbouring pixels'
+ * brightness), and the cells near the top score get a small orange box, bigger the sharper.  Drawn
+ * on ML's overlay, so it shows over HDMI too.  Off while recording (spare processing is tight). */
+#define FB_MAXC 24
+#define FB_MAXR 16
+#define FB_ABS_MIN 40           /* mean squared step below this = no real detail (noise, blur) */
+static uint8_t fb_half[FB_MAXR][FB_MAXC];   /* half-size of the box drawn in each cell (0 = none) */
+static int fb_valid = 0;
+static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;
+
+static void fb_box(int col, int row, int half, int color)
+{
+    int cx = fb_x0 + col * fb_cell + fb_cell / 2;
+    int cy = fb_y0 + row * fb_cell + fb_cell / 2;
+    bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
+    if (half > 3)
+        bmp_draw_rect(color, cx - half + 1, cy - half + 1, 2 * half - 2, 2 * half - 2);
+}
+
+static void focus_boxes_clear(int erase)
+{
+    if (!fb_valid) return;
+    if (erase)
+        for (int r = 0; r < fb_rows; r++)
+            for (int c = 0; c < fb_cols; c++)
+                if (fb_half[r][c])
+                    fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
+    fb_valid = 0;
+}
+
+static void focus_boxes_step(void)
+{
+    static int was_menu = 0;
+    if (gui_menu_shown()) { was_menu = 1; focus_boxes_clear(0); return; }
+    if (!focus_boxes || RECORDING || !lv || !zebra_should_run())
+    {
+        focus_boxes_clear(was_menu ? 0 : 1);
+        was_menu = 0;
+        return;
+    }
+    if (was_menu) { focus_boxes_clear(0); was_menu = 0; }   /* the screen was repainted */
+
+    /* the picture area: the film frame, else the whole Live View area */
+    int x1, y1, x2, y2;
+    if (!film_canvas_current_rect(&x1, &y1, &x2, &y2))
+    {
+        x1 = os.x0; y1 = os.y0; x2 = os.x_max - 1; y2 = os.y_max - 1;
+    }
+    x1 += 4; y1 += 4; x2 -= 4; y2 -= 4;
+    int w = x2 - x1, h = y2 - y1;
+    if (w < 40 || h < 30) { focus_boxes_clear(1); return; }
+
+    int cols = 16;
+    int cell = w / cols;
+    int rows = h / MAX(cell, 1);
+    if (rows > FB_MAXR) { rows = FB_MAXR; cell = h / rows; cols = MIN(w / cell, FB_MAXC); }
+    if (cell < 10) { cell = 10; cols = MIN(w / cell, FB_MAXC); rows = MIN(h / cell, FB_MAXR); }
+    if (cols < 1 || rows < 1) { focus_boxes_clear(1); return; }
+    int gx0 = x1 + (w - cols * cell) / 2;
+    int gy0 = y1 + (h - rows * cell) / 2;
+
+    /* a new grid (other frame or size): forget the old boxes (erase them first) */
+    if (fb_valid && (gx0 != fb_x0 || gy0 != fb_y0 || cell != fb_cell || cols != fb_cols || rows != fb_rows))
+        focus_boxes_clear(1);
+
+    struct vram_info * vr = get_yuv422_vram();
+    if (!vr || !vr->vram) return;
+    uint8_t * lvb = (uint8_t *) vr->vram;
+    int pitch = vr->pitch;
+    int lw = vr->width, lh = vr->height;
+
+    static uint32_t score[FB_MAXR][FB_MAXC];
+    uint32_t best = 0;
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            int bx = gx0 + c * cell, by = gy0 + r * cell;
+            int lx0 = BM2LV_X(bx), lx1 = BM2LV_X(bx + cell - 1);
+            int ly0 = BM2LV_Y(by), ly1 = BM2LV_Y(by + cell - 1);
+            lx0 = COERCE(lx0, 0, lw - 2); lx1 = COERCE(lx1, 0, lw - 2);
+            ly0 = COERCE(ly0, 0, lh - 2); ly1 = COERCE(ly1, 0, lh - 2);
+            int stepx = MAX((lx1 - lx0) / 24, 1);
+            int stepy = MAX((ly1 - ly0) / 24, 1);
+            uint32_t sum = 0, n = 0;
+            for (int y = ly0; y < ly1; y += stepy)
+            {
+                uint8_t * row = lvb + y * pitch;
+                for (int x = lx0; x < lx1; x += stepx)
+                {
+                    int p  = row[x * 2 + 1];                /* UYVY: luma at the odd bytes */
+                    int dx = row[x * 2 + 3] - p;            /* next pixel */
+                    int dy = row[x * 2 + 1 + pitch] - p;    /* next row */
+                    sum += dx * dx + dy * dy;
+                    n++;
+                }
+            }
+            score[r][c] = n ? sum / n : 0;
+            best = MAX(best, score[r][c]);
+        }
+    }
+
+    uint32_t thr = MAX(best * 55 / 100, FB_ABS_MIN);
+    int max_half = MAX(cell * 2 / 5, 3);
+    int min_half = MAX(cell / 5, 2);
+
+    fb_x0 = gx0; fb_y0 = gy0; fb_cell = cell; fb_cols = cols; fb_rows = rows;
+    if (!fb_valid) memset(fb_half, 0, sizeof(fb_half));
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            int half = 0;
+            if (score[r][c] >= thr && best > thr)
+                half = min_half + (int)((max_half - min_half) * (score[r][c] - thr) / (best - thr));
+            else if (score[r][c] >= thr)
+                half = max_half;
+            if (half != fb_half[r][c])
+            {
+                if (fb_half[r][c]) fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
+                if (half) fb_box(c, r, half, COLOR_ORANGE);
+                fb_half[r][c] = half;
+            }
+            else if (half)
+                fb_box(c, r, half, COLOR_ORANGE);   /* repaint: other drawing may have covered it */
+        }
+    }
+    fb_valid = 1;
+}
+#endif
+
+static int FAST
 draw_zebra_and_focus( int Z, int F )
 {
     if (unlikely(!get_global_draw())) return 0;
@@ -3280,12 +3420,12 @@ struct menu_entry zebra_menus[] = {
         .priv           = &focus_assist_mode,
         .select         = slim_focus_assist_select,
         .min            = 0,
-        .max            = FOCUS_ASSIST_EDGE_DETECT,
+        .max            = FOCUS_ASSIST_BOXES,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)"),
+        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)", "Focus Boxes"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "DIGIC preview assistance; does not affect the recording.",
-        .help2 = "Edge Detect: grey with bright edges, LCD only; half-press shows the picture.",
+        .help = "Preview assistance; does not affect the recording.",
+        .help2 = "Focus Boxes: orange boxes on the sharpest parts of the frame (not while recording).",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
@@ -4921,6 +5061,15 @@ livev_hipriority_task( void* unused )
                 )
             }
         }
+
+        #ifdef CONFIG_SLIM_MENUS
+        /* Focus Boxes, ~5 times a second */
+        {
+            static int fb_aux = 0;
+            if (should_run_polling_action(200, &fb_aux) || (!focus_boxes && fb_valid))
+                BMP_LOCK( focus_boxes_step(); )
+        }
+        #endif
 
         #ifdef FEATURE_SPOTMETER
         // update spotmeter every second, not more often than that
