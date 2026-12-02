@@ -7403,15 +7403,46 @@ static int menu_black_intact_in(uint8_t * b)
     return 1;
 }
 
-static void menu_close_hold_99(int ms)
+/* Hold until Canon has left dialog 99 and has been quiet for 150 ms (at least 200 ms, at most
+ * 600 ms).  V10 Atomos test: with a fixed 200 ms hold the bare picture + Canon's strip still
+ * showed for 1-3 frames right after the hold, on format changes.  Timings go to ML/LOGS/COVER.LOG
+ * (test builds): when Canon left 99, when it drew into either buffer, why the hold ended. */
+static void menu_close_hold_99(void)
 {
-    for (int t = 0; t < ms; t += 10)
+    int t_mode0 = -1, last_touch = 0, touches = 0, t = 0;
+    int tt[6];
+    for (t = 0; t < 600; t += 10)
     {
-        if (!lv) return;
+        if (!lv) break;
         canon_gui_disable_front_buffer();
-        if (!menu_black_intact_in(bmp_vram_real()) || !menu_black_intact_in(bmp_vram_idle()))
+        if (t_mode0 < 0 && CURRENT_GUI_MODE == 0) t_mode0 = t;
+        int real_ok = menu_black_intact_in(bmp_vram_real());
+        int idle_ok = menu_black_intact_in(bmp_vram_idle());
+        if (!real_ok || !idle_ok)
+        {
+            if (touches < 6) tt[touches] = t * 10 + (!real_ok ? 1 : 0) + (!idle_ok ? 2 : 0);
+            touches++;
+            last_touch = t;
             menu_black_both();
+        }
+        if (t >= 200 && t_mode0 >= 0 && t - MAX(last_touch, t_mode0) >= 150) break;
         msleep(10);
+    }
+
+    char line[160];
+    int len = snprintf(line, sizeof(line), "%08d CLOSE99 held=%d mode0=%d touches=%d:",
+        get_ms_clock(), t, t_mode0, touches);
+    for (int i = 0; i < touches && i < 6 && len < (int)sizeof(line) - 10; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %d%s", tt[i] / 10,
+            (tt[i] % 10) == 1 ? "r" : (tt[i] % 10) == 2 ? "i" : "ri");
+    if (len < (int)sizeof(line) - 1) line[len++] = '\n';
+    unsigned size = 0;
+    FIO_GetFileSize("ML/LOGS/COVER.LOG", &size);
+    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/COVER.LOG") : FIO_CreateFileOrAppend("ML/LOGS/COVER.LOG");
+    if (f)
+    {
+        FIO_WriteFile(f, line, len);
+        FIO_CloseFile(f);
     }
 }
 #endif
@@ -7431,7 +7462,7 @@ static void close_canon_menu()
         menu_black_both();
         bmp_on();
         SetGUIRequestMode(0);
-        menu_close_hold_99(200);
+        menu_close_hold_99();
         return;
     }
 #endif
