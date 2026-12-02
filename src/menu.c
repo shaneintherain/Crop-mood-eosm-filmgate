@@ -228,6 +228,51 @@ static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened;
  * exposure meter along the bottom when a value changes: IMG_2014).  After each menu draw a sample
  * of the shown screen is summed; a watcher compares it and redraws the menu when it changed. */
 static volatile int menu_draw_seq = 0;
+static volatile int menu_drawing = 0;       /* a menu draw into the scratch buffer is under way */
+
+/* V10 (exposure meter): Canon draws its exposure meter into the OTHER overlay buffer (ML's scratch
+ * buffer) and shows that buffer for a moment, without telling (bmp_vram_info does not change):
+ * COVER.LOG showed the bottom band changing in that buffer only, in pairs ~0.2-0.45 s apart, while
+ * nothing changed in the shown one.  After each menu draw the scratch buffer's bottom band is
+ * saved; when it changes with no draw under way, it is put back at once. */
+#define MENU_BAND_Y0 436
+#define MENU_BAND_H  44
+static uint8_t * menu_band_save = 0;
+static volatile uint32_t menu_band_hash = 0;
+static volatile int menu_band_valid = 0;
+
+static uint32_t menu_band_hash_of(uint8_t * b)
+{
+    uint32_t h = 0;
+    for (int y = MENU_BAND_Y0; y < MENU_BAND_Y0 + MENU_BAND_H; y += 2)
+    {
+        uint8_t * row = b + y * BMPPITCH;
+        for (int x = 1; x < 720; x += 3)
+            h = h * 31 + row[x];
+    }
+    return h;
+}
+
+static void menu_band_save_idle(void)
+{
+    if (!menu_band_save) menu_band_save = malloc(MENU_BAND_H * 720);
+    uint8_t * b = bmp_vram_idle();
+    if (!menu_band_save || !b) { menu_band_valid = 0; return; }
+    for (int i = 0; i < MENU_BAND_H; i++)
+        memcpy(menu_band_save + i * 720, b + (MENU_BAND_Y0 + i) * BMPPITCH, 720);
+    menu_band_hash = menu_band_hash_of(b);
+    menu_band_valid = 1;
+}
+
+static int menu_band_restore_idle(void)
+{
+    uint8_t * b = bmp_vram_idle();
+    if (!menu_band_valid || !b || menu_drawing) return 0;
+    if (menu_band_hash_of(b) == menu_band_hash) return 0;
+    for (int i = 0; i < MENU_BAND_H; i++)
+        memcpy(b + (MENU_BAND_Y0 + i) * BMPPITCH, menu_band_save + i * 720, 720);
+    return 1;
+}
 static volatile uint32_t menu_snap_sum = 0;
 static int menu_open_count = 0;
 
@@ -5768,6 +5813,9 @@ menu_redraw_do()
             {
                 // draw to mirror buffer to avoid flicker
                 //~ bmp_idle_copy(0); // no need, drawing is fullscreen anyway
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+                menu_drawing = 1;
+#endif
                 bmp_draw_to_idle(1);
             }
             
@@ -5880,10 +5928,14 @@ menu_redraw_do()
                     if (lv && menu_dialog_latched == 99)
                     {
                         menu_snap_sum = menu_screen_sum();
+                        menu_band_save_idle();
                         menu_draw_seq++;
                     }
 #endif
                 }
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+                menu_drawing = 0;
+#endif
                 //~ bmp_idle_clear();
             }
             //~ update_stuff();
@@ -7227,7 +7279,7 @@ static void menu_watch_canon_dialog(void)
     /* V10 test (exposure meter peeking into the menus): once the menu is up, keep Canon's layer
      * off (Canon may switch it back on when an exposure value changes) and note when it did;
      * also note each repair redraw.  Written to ML/LOGS/COVER.LOG when the menu closes. */
-    int reen = 0, reen_t[6], rd = 0, rd_t[6];
+    int reen = 0, reen_t[6], rd = 0, rd_t[6], rest = 0, rest_t[6];
     /* where does the meter go?  Changes of the overlay address Canon shows (bmp_vram_info) and of
      * the bottom band (where the meter sits) in both buffers, when ML did not draw: logged below */
     int ev = 0; char evs[8][24];
@@ -7235,11 +7287,16 @@ static void menu_watch_canon_dialog(void)
     uint32_t last_band_r = 0, last_band_i = 0; int band_init = 0;
     while (menu_shown && lv && session == menu_open_count && menu_dialog_latched == 99 && !RECORDING_H264)
     {
-        msleep(20); t += 20;
+        msleep(10); t += 10;
         if (menu_lv_transparent_mode) { suspect = 0; continue; }
         int seq = menu_draw_seq;
         if (!seq) continue;                     /* nothing drawn yet */
         if (t_first < 0) t_first = t;
+        {
+            int fixed = 0;
+            BMP_LOCK( fixed = menu_band_restore_idle(); )
+            if (fixed) { if (rest < 6) rest_t[rest] = t; rest++; }
+        }
         {
             uint32_t v = (uint32_t) bmp_vram_raw();
             if (v != last_vram)
@@ -7291,6 +7348,9 @@ static void menu_watch_canon_dialog(void)
     len += snprintf(line + len, sizeof(line) - len, " redraws=%d", rd);
     for (int i = 0; i < rd && i < 6 && len < 150; i++)
         len += snprintf(line + len, sizeof(line) - len, " %d", rd_t[i]);
+    len += snprintf(line + len, sizeof(line) - len, " restored=%d", rest);
+    for (int i = 0; i < rest && i < 6 && len < 220; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %d", rest_t[i]);
     len += snprintf(line + len, sizeof(line) - len, " ev=%d", ev);
     for (int i = 0; i < ev && i < 8 && len < (int)sizeof(line) - 26; i++)
         len += snprintf(line + len, sizeof(line) - len, "%s", evs[i]);
