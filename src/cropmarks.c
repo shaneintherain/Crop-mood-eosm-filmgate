@@ -669,19 +669,11 @@ int film_canvas_ready(void)
     return 1;
 }
 
-int film_canvas_paint(int fill_outside)
+/* Paint the film frame for an explicit rectangle (picture area x1..x2, y1..y2, inclusive):
+ * black outside (when fill_outside), transparent inside, the frame line just outside. */
+int film_canvas_paint_rect(int x1, int y1, int x2, int y2, int fill_outside)
 {
-    if (cropmarks_x == -1 || cropmarks_y == -1) return 0;
-    /* Only paint the frame the crop marks are actually showing: the mirror must be built
-     * for this very frame (not stale, not about to be rebuilt).  Otherwise the bars painted
-     * here could disagree with the ones the crop marks keep up, and leave stray strips. */
-    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
-        return 0;
     if (!bmp_vram()) return 0;
-    int x1 = (cropmarks_x >> 16);
-    int x2 = (cropmarks_x & 0xFFFF);
-    int y1 = (cropmarks_y >> 16);
-    int y2 = (cropmarks_y & 0xFFFF);
     if (x2 <= x1 || y2 <= y1) return 0;
 
     if (fill_outside)
@@ -700,6 +692,30 @@ int film_canvas_paint(int fill_outside)
     if (FILM_LINE_W >= 2)
         bmp_draw_rect(COLOR_WHITE, x1 - 2, y1 - 2, x2 - x1 + 5, y2 - y1 + 5);
     return 1;
+}
+
+/* The picture area the movie crop marks are set to now (1), or 0 when there are none */
+int film_canvas_current_rect(int * x1, int * y1, int * x2, int * y2)
+{
+    if (cropmarks_x == -1 || cropmarks_y == -1) return 0;
+    *x1 = (cropmarks_x >> 16);
+    *x2 = (cropmarks_x & 0xFFFF);
+    *y1 = (cropmarks_y >> 16);
+    *y2 = (cropmarks_y & 0xFFFF);
+    return 1;
+}
+
+int film_canvas_paint(int fill_outside)
+{
+    if (cropmarks_x == -1 || cropmarks_y == -1) return 0;
+    /* Only paint the frame the crop marks are actually showing: the mirror must be built
+     * for this very frame (not stale, not about to be rebuilt).  Otherwise the bars painted
+     * here could disagree with the ones the crop marks keep up, and leave stray strips. */
+    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
+        return 0;
+    int x1, y1, x2, y2;
+    film_canvas_current_rect(&x1, &y1, &x2, &y2);
+    return film_canvas_paint_rect(x1, y1, x2, y2, fill_outside);
 }
 
 /* Repaint one small area of the screen exactly as the film frame shows it: black outside the

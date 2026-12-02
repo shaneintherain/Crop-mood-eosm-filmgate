@@ -29,6 +29,10 @@ void crop_set_dirty(int redraw_timeout);
  * @return 1 if done, 0 if there are no movie cropmarks (caller should clear and redraw instead)
  */
 int film_canvas_paint(int fill_outside);
+/* the same for an explicit picture area (x1..x2, y1..y2 inclusive) */
+int film_canvas_paint_rect(int x1, int y1, int x2, int y2, int fill_outside);
+/* the picture area the movie crop marks are set to now; 0 = none */
+int film_canvas_current_rect(int * x1, int * y1, int * x2, int * y2);
 /* 1: film_canvas_paint() can paint now; 0: not yet (crop marks being rebuilt); -1: no movie crop marks */
 int film_canvas_ready(void);
 int film_canvas_restore_area(int x, int y, int w, int h);
