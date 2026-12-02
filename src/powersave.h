@@ -34,4 +34,5 @@ int handle_powersave_key(struct event * event);
 void idle_kill_flicker();
 /* after an ML menu closes in LV: keep Canon's overlay (x5 arrows) off */
 void idle_kill_flicker_after_menu();
+void idle_kill_flicker_hold(int ms);
 #endif
