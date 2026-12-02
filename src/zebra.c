@@ -346,7 +346,7 @@ enum slim_focus_assist_mode
     FOCUS_ASSIST_OFF = 0,
     FOCUS_ASSIST_SHARPER_IMAGE,
     FOCUS_ASSIST_EDGE_DETECT,
-    FOCUS_ASSIST_BOXES,         /* V10: orange boxes on the sharp parts of the frame */
+    FOCUS_ASSIST_BOXES,         /* V10: white boxes on the in-focus parts of the frame */
 };
 static int focus_boxes = 0;
 
@@ -2258,8 +2258,8 @@ draw_zebra_and_focus( int Z, int F );
 #ifdef CONFIG_SLIM_MENUS
 /* V10 Focus Boxes (Focus Assist > Focus Boxes): the film frame is cut into a grid of square cells
  * (about 24 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
- * scored from the Live View picture (sum of squared differences between neighbouring pixels'
- * brightness), and the cells near the top score get a small orange box, bigger the sharper.  Drawn
+ * scored from the Live View picture (how sharply its edges change brightness), and each cell
+ * that is in focus gets a small white box, bigger the sharper.  Drawn
  * on ML's overlay, so it shows over HDMI too.  Off while recording (spare processing is tight). */
 #define FB_MAXC 24
 #define FB_MAXR 16
@@ -2319,36 +2319,63 @@ static void fb_log_skip(int why)
     fb_log(line, len);
 }
 
-/* Sharpness of one cell, contrast-independent: the energy of brightness steps between neighbours
- * (distance d) compared with steps over three times that distance.  Blur spreads an edge over
- * several pixels: the short steps shrink much more than the long ones.  A sharp edge keeps them
- * close.  So ratio = e1 / e3 says "in focus" whatever the contrast (V10 test 1 measured the energy
- * alone: high-contrast blurred edges, like the lamp shade, won over the sharp DVD). */
-static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0, int ly1, int d,
-                            uint32_t * e1_out, uint32_t * e3_out)
+/* Sharpness of one cell, contrast-independent: wherever the brightness changes by a real amount
+ * over three steps (an edge), how much of that change happens in the single biggest step.  A sharp
+ * edge makes the whole jump in one step (close to 100%); blur spreads it evenly over the three
+ * (close to 33%).  So the score says "in focus" whatever the contrast, and a blurred picture scores
+ * low everywhere: no boxes when nothing is sharp (V10 test 2 compared each cell with the sharpest
+ * one, so some boxes always showed).  Only changes that go the edge's way count, so noise scores
+ * low too, and changes smaller than FB_C_MIN are ignored. */
+#define FB_C_MIN    20      /* brightness change (0..255) over three steps that counts as an edge */
+#define FB_N_MIN    6       /* edges needed in a cell to judge it */
+#define FB_ON       52      /* score (percent) from which a cell is in focus */
+#define FB_OFF      48      /* a box already shown stays down to this score */
+#define FB_TOP      75      /* score at which the box is biggest */
+
+static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0, int ly1, int dh, int dv,
+                            int * score_out, int * n_out)
 {
-    int d3 = 3 * d;
     int stepx = MAX((lx1 - lx0) / 20, 1);
     int stepy = MAX((ly1 - ly0) / 20, 1);
-    uint32_t e1 = 0, e3 = 0, n = 0;
-    for (int y = ly0; y < ly1 - d3; y += stepy)
+    uint32_t sum_big = 0, sum_all = 0;
+    int n = 0;
+    int pv = dv * pitch;
+    for (int y = ly0; y < ly1; y += stepy)
     {
         uint8_t * row = lvb + y * pitch;
-        for (int x = lx0; x < lx1 - d3; x += stepx)
+        for (int x = lx0; x < lx1; x += stepx)
         {
-            int p = row[x * 2 + 1];                                 /* UYVY: luma at odd bytes */
-            e1 += fb_sq[ABS(row[(x + d) * 2 + 1] - p)] + fb_sq[ABS(row[x * 2 + 1 + d * pitch] - p)];
-            e3 += fb_sq[ABS(row[(x + d3) * 2 + 1] - p)] + fb_sq[ABS(row[x * 2 + 1 + d3 * pitch] - p)];
-            n++;
+            uint8_t * q = row + x * 2 + 1;                          /* UYVY: luma at odd bytes */
+            int p0 = q[0];
+            if (x + 3 * dh < lx1)
+            {
+                int p1 = q[2 * dh], p2 = q[4 * dh], p3 = q[6 * dh];
+                int s = p3 - p0;
+                if (s >= FB_C_MIN || s <= -FB_C_MIN)
+                {
+                    int a = p1 - p0, b = p2 - p1, c = p3 - p2;
+                    if (s < 0) { a = -a; b = -b; c = -c; s = -s; }
+                    int big = MAX(MAX(a, b), c);
+                    sum_big += MIN(big, s); sum_all += s; n++;
+                }
+            }
+            if (y + 3 * dv < ly1)
+            {
+                int p1 = q[pv], p2 = q[2 * pv], p3 = q[3 * pv];
+                int s = p3 - p0;
+                if (s >= FB_C_MIN || s <= -FB_C_MIN)
+                {
+                    int a = p1 - p0, b = p2 - p1, c = p3 - p2;
+                    if (s < 0) { a = -a; b = -b; c = -c; s = -s; }
+                    int big = MAX(MAX(a, b), c);
+                    sum_big += MIN(big, s); sum_all += s; n++;
+                }
+            }
         }
     }
-    *e1_out = n ? e1 / n : 0;
-    *e3_out = n ? e3 / n : 0;
+    *n_out = n;
+    *score_out = (n >= FB_N_MIN && sum_all) ? (int) (sum_big * 100 / sum_all) : 0;
 }
-
-#define FB_E3_MIN   120     /* not enough structure in the cell to judge (flat, or only noise) */
-#define FB_E1_MIN   30
-#define FB_R_MIN    18      /* e1/e3 in percent: below this the cell is blurred, whatever the rest */
 
 static void __attribute__((noinline)) focus_boxes_step(void)
 {
@@ -2398,9 +2425,10 @@ static void __attribute__((noinline)) focus_boxes_step(void)
      * the screen-to-buffer mapping assumes 1080, so halve it (FOCUSBX.LOG test 1) */
     int field = (ext_monitor_hdmi && lh >= 1000);
     if (field) lh /= 2;
-    int d = MAX(lw / 960, 1);       /* step between neighbours: 1 on the 720-wide LCD buffer, 2 at 1920 */
+    int d = MAX(lw / 960, 1);       /* step across: 1 on the 720-wide LCD buffer, 2 at 1920 */
+    int dv = 1;                     /* step down: 480 rows on the LCD, 540 in the HDMI field */
 
-    static uint32_t e1s[FB_MAXR][FB_MAXC];
+    static uint16_t ns[FB_MAXR][FB_MAXC];
     static uint8_t  rat[FB_MAXR][FB_MAXC];
     int best = 0;
     for (int r = 0; r < rows; r++)
@@ -2413,17 +2441,16 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             if (field) { ly0 /= 2; ly1 /= 2; }
             lx0 = COERCE(lx0, 0, lw - 1); lx1 = COERCE(lx1, 0, lw - 1);
             ly0 = COERCE(ly0, 0, lh - 1); ly1 = COERCE(ly1, 0, lh - 1);
-            uint32_t e1, e3;
-            fb_cell_measure(lvb, pitch, lx0, lx1, ly0, ly1, d, &e1, &e3);
-            int ratio = (e3 >= FB_E3_MIN && e1 >= FB_E1_MIN) ? (int) MIN(e1 * 100 / e3, 99) : 0;
-            e1s[r][c] = e1;
-            rat[r][c] = ratio;
-            best = MAX(best, ratio);
+            int score, n;
+            fb_cell_measure(lvb, pitch, lx0, lx1, ly0, ly1, d, dv, &score, &n);
+            ns[r][c] = MIN(n, 9999);
+            rat[r][c] = MIN(score, 99);
+            best = MAX(best, rat[r][c]);
         }
     }
 
-    /* boxes on the cells that are both sharp in themselves and close to the sharpest one */
-    int thr = MAX(best * 80 / 100, FB_R_MIN);
+    /* boxes on the cells that are sharp in themselves (no comparison with the other cells) */
+    int thr = FB_ON;
     int max_half = MAX(cell * 2 / 5, 3);
     int min_half = MAX(cell / 4, 2);
 
@@ -2441,7 +2468,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                     len += snprintf(buf + len, bufsz - len, "%3d", rat[r][c]);
                 len += snprintf(buf + len, bufsz - len, "   |");
                 for (int c = 0; c < cols; c++)
-                    len += snprintf(buf + len, bufsz - len, "%5d", (int) MIN(e1s[r][c], 99999));
+                    len += snprintf(buf + len, bufsz - len, "%4d", (int) ns[r][c]);
                 buf[len++] = '\n';
             }
             fb_log(buf, len);
@@ -2456,18 +2483,18 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         for (int c = 0; c < cols; c++)
         {
             int half = 0;
-            /* a little hysteresis: a box already shown stays until the cell drops below 85% of thr */
-            int on = rat[r][c] >= thr || (fb_half[r][c] && rat[r][c] >= thr * 85 / 100 && rat[r][c] >= FB_R_MIN);
+            /* a little hysteresis: a box already shown stays down to FB_OFF */
+            int on = rat[r][c] >= thr || (fb_half[r][c] && rat[r][c] >= FB_OFF);
             if (on)
-                half = (best > thr) ? min_half + (max_half - min_half) * MAX(rat[r][c] - thr, 0) / (best - thr) : max_half;
+                half = min_half + (max_half - min_half) * COERCE(rat[r][c] - FB_OFF, 0, FB_TOP - FB_OFF) / (FB_TOP - FB_OFF);
             if (half != fb_half[r][c])
             {
                 if (fb_half[r][c]) fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
-                if (half) fb_box(c, r, half, COLOR_ORANGE);
+                if (half) fb_box(c, r, half, COLOR_WHITE);
                 fb_half[r][c] = half;
             }
             else if (half)
-                fb_box(c, r, half, COLOR_ORANGE);   /* repaint: other drawing may have covered it */
+                fb_box(c, r, half, COLOR_WHITE);    /* repaint: other drawing may have covered it */
         }
     }
     fb_valid = 1;
@@ -3510,7 +3537,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)", "Focus Boxes"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "Focus Boxes: orange boxes on the sharpest parts of the frame (not while recording).",
+        .help2 = "Focus Boxes: white boxes on the parts of the frame in focus (not while recording).",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
