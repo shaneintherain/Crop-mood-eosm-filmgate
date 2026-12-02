@@ -7578,9 +7578,24 @@ static void menu_close()
     menu_lv_transparent_mode = 0;
     
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-    if (menu_dialog_latched >= 90 && menu_dialog_latched != 99 &&
-        get_ms_clock() - menu_dialog_open_ms < 800)
-        menu_dialog_test = 0;   /* that dialog closed the menu at once: back to 99 */
+    if (menu_dialog_latched >= 90 && menu_dialog_latched != 99)
+    {
+        /* every opening on a test dialog goes to ML/LOGS/COVER.LOG: which dialog, how long open */
+        int open_ms = get_ms_clock() - menu_dialog_open_ms;
+        int reset = open_ms < 800;
+        char line[80];
+        int len = snprintf(line, sizeof(line), "%08d DIALOG %d open=%d%s\n", get_ms_clock(),
+            menu_dialog_latched, open_ms, reset ? " -> back to 99" : "");
+        unsigned size = 0;
+        FIO_GetFileSize("ML/LOGS/COVER.LOG", &size);
+        FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/COVER.LOG") : FIO_CreateFileOrAppend("ML/LOGS/COVER.LOG");
+        if (f) { FIO_WriteFile(f, line, len); FIO_CloseFile(f); }
+        if (reset)
+        {
+            menu_dialog_test = 0;   /* that dialog closed the menu at once: back to 99 */
+            NotifyBox(4000, "Dialog %d closed the menu: back to 99", menu_dialog_latched);
+        }
+    }
 #endif
     close_canon_menu();
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
