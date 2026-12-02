@@ -2291,6 +2291,42 @@ static void focus_boxes_clear(int erase)
 /* squares of 0..255 (a table: GCC for ARMv5 failed on dx * dx here, "insn does not satisfy its constraints") */
 static uint16_t fb_sq[256];
 
+/* TEST: what the boxes are computed from.  Every 3 s (at most 6 times per power-on) write the
+ * Live View buffer geometry, the grid, every cell's score and a 96x54 sample of the brightness of
+ * the whole Live View buffer to ML/LOGS/FOCUSBX.LOG */
+static void focus_boxes_dump(struct vram_info * vr, int gx0, int gy0, int cell, int cols, int rows,
+                             uint32_t sc[FB_MAXR][FB_MAXC], uint32_t thr)
+{
+    static int dumps = 0, last = 0;
+    if (dumps >= 6 || !should_run_polling_action(3000, &last)) return;
+    dumps++;
+    int bufsz = 16384;
+    char * buf = malloc(bufsz);
+    if (!buf) return;
+    int len = snprintf(buf, bufsz, "=== %d vram=%x w=%d h=%d pitch=%d bm2lv sx=%d sy=%d tx=%d ty=%d "
+        "os=%d,%d-%d,%d grid=%d,%d cell=%d %dx%d thr=%d hdmi=%d\n",
+        get_ms_clock(), (int)vr->vram, vr->width, vr->height, vr->pitch,
+        bm2lv.sx, bm2lv.sy, bm2lv.tx, bm2lv.ty, os.x0, os.y0, os.x_max, os.y_max,
+        gx0, gy0, cell, cols, rows, (int)thr, ext_monitor_hdmi);
+    for (int r = 0; r < rows && len < bufsz - 200; r++)
+    {
+        for (int c = 0; c < cols; c++)
+            len += snprintf(buf + len, bufsz - len, "%5d", (int)MIN(sc[r][c], 99999));
+        buf[len++] = '\n';
+    }
+    len += snprintf(buf + len, bufsz - len, "LV 96x54\n");
+    for (int y = 0; y < 54 && len < bufsz - 200; y++)
+    {
+        uint8_t * row = vr->vram + (y * vr->height / 54) * vr->pitch;
+        for (int x = 0; x < 96; x++)
+            len += snprintf(buf + len, bufsz - len, "%02x", row[(x * vr->width / 96) * 2 + 1]);
+        buf[len++] = '\n';
+    }
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/FOCUSBX.LOG");
+    if (f) { FIO_WriteFile(f, buf, len); FIO_CloseFile(f); }
+    free(buf);
+}
+
 static void __attribute__((noinline)) focus_boxes_step(void)
 {
     if (!fb_sq[255])
@@ -2366,6 +2402,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     }
 
     uint32_t thr = MAX(best * 55 / 100, FB_ABS_MIN);
+    focus_boxes_dump(vr, gx0, gy0, cell, cols, rows, score, thr);
     int max_half = MAX(cell * 2 / 5, 3);
     int min_half = MAX(cell / 5, 2);
 
