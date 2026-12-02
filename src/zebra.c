@@ -2260,7 +2260,7 @@ draw_zebra_and_focus( int Z, int F );
  * (about 24 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
  * scored from the Live View picture (how sharply its edges change brightness), and each cell
  * that is in focus gets a small white box, bigger the sharper.  Drawn
- * on ML's overlay, so it shows over HDMI too.  Off while recording (spare processing is tight). */
+ * on ML's overlay, so it shows over HDMI too.  While recording, a lighter pass every 500 ms. */
 #define FB_MAXC 24
 #define FB_MAXR 16
 
@@ -2346,12 +2346,12 @@ static inline void fb_edge(int p0, int p1, int p2, int p3, uint32_t * sum_big, u
 }
 
 /* The Live View buffer is slow to read (V10 test 4: 130 ms a pass reading pixel by pixel), so each
- * cell reads 4 bands of 4 rows, a 32-bit word (2 pixels) at a time, into a local copy, and tests
+ * cell reads 4 bands of 4 rows (2 while recording), a 32-bit word (2 pixels) at a time, into a local copy, and tests
  * the edges there: across on two of the rows, down at every column. */
 #define FB_ROWPX 128
 
 static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0, int ly1, int dh, int dv,
-                            int * score_out, int * n_out)
+                            int bands, int * score_out, int * n_out)
 {
     uint32_t sum_big = 0, sum_all = 0;
     int n = 0;
@@ -2362,9 +2362,9 @@ static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0,
     if (npx < 3 * dh + 1 || hgt < 3 * dv + 1) return;
     int nw = (npx + 1) / 2;
     uint8_t L[4][FB_ROWPX];
-    for (int k = 0; k < 4; k++)
+    for (int k = 0; k < bands; k++)
     {
-        int y = ly0 + k * (hgt - 3 * dv) / 3;
+        int y = ly0 + k * (hgt - 3 * dv) / (bands - 1);
         for (int j = 0; j < 4; j++)
         {
             uint32_t * src = (uint32_t *) (lvb + (y + j * dv) * pitch + lx0 * 2);
@@ -2393,12 +2393,35 @@ static void __attribute__((noinline)) focus_boxes_step(void)
 {
     int t0 = get_ms_clock();
     static int was_menu = 0, quiet_until = 0;
+
+    /* While recording (V10 test 6): a lighter pass (2 bands per cell instead of 4) every 500 ms.
+     * No log writes to the card while recording: the time each pass takes is kept here and
+     * written to FOCUSBX.LOG once the clip stops. */
+    static int rec_was = 0, rec_last = 0, rec_n = 0, rec_sum = 0, rec_max = 0, rec_logs = 0;
+    if (RECORDING)
+    {
+        if (!rec_was) { rec_was = 1; rec_n = rec_sum = rec_max = 0; rec_last = 0; }
+        if (!should_run_polling_action(500, &rec_last)) return;
+    }
+    else if (rec_was)
+    {
+        rec_was = 0;
+        if (rec_n && rec_logs < 8)
+        {
+            rec_logs++;
+            char line[120];
+            int len = snprintf(line, sizeof(line), "=== %d REC passes=%d avg=%dms max=%dms hdmi=%d\n",
+                t0, rec_n, rec_sum / rec_n, rec_max, ext_monitor_hdmi);
+            fb_log(line, len);
+        }
+    }
+
     /* menus: no boxes, and none for 400 ms after one closes (the screen is held black, then
      * repainted: V10 test 4 drew boxes on the black) */
     if (gui_menu_shown()) { was_menu = 1; quiet_until = t0 + 400; focus_boxes_clear(0); return; }
-    if (!focus_boxes || RECORDING || !lv || !liveview_display_idle() || !get_global_draw())
+    if (!focus_boxes || !lv || !liveview_display_idle() || !get_global_draw())
     {
-        if (focus_boxes) fb_log_skip(1);
+        if (focus_boxes && !RECORDING) fb_log_skip(1);
         focus_boxes_clear(was_menu ? 0 : 1);
         was_menu = 0;
         return;
@@ -2456,7 +2479,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             lx0 = COERCE(lx0, 0, lw - 1); lx1 = COERCE(lx1, 0, lw - 1);
             ly0 = COERCE(ly0, 0, lh - 1); ly1 = COERCE(ly1, 0, lh - 1);
             int score, n;
-            fb_cell_measure(lvb, pitch, lx0, lx1, ly0, ly1, d, dv, &score, &n);
+            fb_cell_measure(lvb, pitch, lx0, lx1, ly0, ly1, d, dv, RECORDING ? 2 : 4, &score, &n);
             ns[r][c] = MIN(n, 9999);
             rat[r][c] = MIN(score, 99);
             best = MAX(best, rat[r][c]);
@@ -2506,7 +2529,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int max_half = MAX(cell * 2 / 5, 4);    /* group is 2 cells wide: the box is 1/4 to 2/5 of it */
     int min_half = MAX(cell / 4, 3);
 
-    if (fb_log_ok())
+    if (!RECORDING && fb_log_ok())
     {
         int bufsz = 8192;
         char * buf = malloc(bufsz);
@@ -2547,6 +2570,11 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
     fb_valid = 1;
+    if (RECORDING)
+    {
+        int took = get_ms_clock() - t0;
+        rec_n++; rec_sum += took; rec_max = MAX(rec_max, took);
+    }
 }
 #endif
 
@@ -3586,7 +3614,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)", "Focus Boxes"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "Focus Boxes: white boxes on the parts of the frame in focus (not while recording).",
+        .help2 = "Focus Boxes: white boxes on the parts of the frame in focus.",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
@@ -4840,6 +4868,9 @@ clearscreen_loop:
         #ifdef CONFIG_SLIM_MENUS
         /* Focus Boxes, every 100 ms (here rather than in the zebra task: that one does not run in
          * the x5 crop presets on the LCD, so the first test build drew no boxes there) */
+        /* from the saved setting: the init function runs before the config file is read, so
+         * focus_boxes set there was always 0 after a restart (V10 test 6) */
+        focus_boxes = (focus_assist_mode == FOCUS_ASSIST_BOXES);
         if (focus_boxes || fb_valid)
             BMP_LOCK( focus_boxes_step(); )
         #endif
