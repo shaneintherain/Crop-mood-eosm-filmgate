@@ -7222,21 +7222,54 @@ static int menu_flood_no_hold = 0;      /* the wait below already covered the op
 static void menu_watch_canon_dialog(void)
 {
     int session = menu_open_count;
-    int suspect = 0, recent = 0, window_t = 0, t = 0;
+    int suspect = 0, recent = 0, window_t = 0, t = 0, t_first = -1;
+    /* V10 test (exposure meter peeking into the menus): once the menu is up, keep Canon's layer
+     * off (Canon may switch it back on when an exposure value changes) and note when it did;
+     * also note each repair redraw.  Written to ML/LOGS/COVER.LOG when the menu closes. */
+    int reen = 0, reen_t[6], rd = 0, rd_t[6];
     while (menu_shown && lv && session == menu_open_count && menu_dialog_latched == 99 && !RECORDING_H264)
     {
         msleep(20); t += 20;
         if (menu_lv_transparent_mode) { suspect = 0; continue; }
         int seq = menu_draw_seq;
         if (!seq) continue;                     /* nothing drawn yet */
+        if (t_first < 0) t_first = t;
+        /* not during the opening itself: holding the layer off then (IMG_2011) kept the picture
+         * showing through the menu for the whole hold */
+        if (t - t_first >= 300 && !canon_gui_front_buffer_disabled())
+        {
+            if (reen < 6) reen_t[reen] = t;
+            reen++;
+            canon_gui_disable_front_buffer();
+        }
         uint32_t sum = menu_screen_sum();
         if (seq != menu_draw_seq || sum == menu_snap_sum) { suspect = 0; continue; }
         if (++suspect < 2) continue;
         suspect = 0;
         if (t - window_t > 2000) { window_t = t; recent = 0; }
-        if (++recent > 8) return;
+        if (++recent > 8) break;
+        if (rd < 6) rd_t[rd] = t;
+        rd++;
         menu_redraw_full();
         msleep(60); t += 60;
+    }
+
+    char line[200];
+    int len = snprintf(line, sizeof(line), "%08d MENU99 %s open=%d layer_on=%d", get_ms_clock(),
+        menu_quick_screen_is_active() ? "QUICK" : "MENU ", t, reen);
+    for (int i = 0; i < reen && i < 6 && len < 120; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %d", reen_t[i]);
+    len += snprintf(line + len, sizeof(line) - len, " redraws=%d", rd);
+    for (int i = 0; i < rd && i < 6 && len < (int)sizeof(line) - 8; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %d", rd_t[i]);
+    if (len < (int)sizeof(line) - 1) line[len++] = '\n';
+    unsigned size = 0;
+    FIO_GetFileSize("ML/LOGS/COVER.LOG", &size);
+    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/COVER.LOG") : FIO_CreateFileOrAppend("ML/LOGS/COVER.LOG");
+    if (f)
+    {
+        FIO_WriteFile(f, line, len);
+        FIO_CloseFile(f);
     }
 }
 
