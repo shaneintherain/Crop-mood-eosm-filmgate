@@ -2334,46 +2334,56 @@ static void fb_log_skip(int why)
 #define FB_OFF      52      /* a box already shown stays down to this score */
 #define FB_TOP      72      /* score at which the box is biggest */
 
+/* one edge test: p0..p3 are four pixels a step apart */
+static inline void fb_edge(int p0, int p1, int p2, int p3, uint32_t * sum_big, uint32_t * sum_all, int * n)
+{
+    int s = p3 - p0;
+    if (s < FB_C_MIN && s > -FB_C_MIN) return;
+    int a = p1 - p0, b = p2 - p1, c = p3 - p2;
+    if (s < 0) { a = -a; b = -b; c = -c; s = -s; }
+    int big = MAX(MAX(a, b), c);
+    *sum_big += MIN(big, s); *sum_all += s; (*n)++;
+}
+
+/* The Live View buffer is slow to read (V10 test 4: 130 ms a pass reading pixel by pixel), so each
+ * cell reads 4 bands of 4 rows, a 32-bit word (2 pixels) at a time, into a local copy, and tests
+ * the edges there: across on two of the rows, down at every column. */
+#define FB_ROWPX 128
+
 static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0, int ly1, int dh, int dv,
                             int * score_out, int * n_out)
 {
-    int stepx = MAX((lx1 - lx0) / 20, 1);
-    int stepy = MAX((ly1 - ly0) / 20, 1);
     uint32_t sum_big = 0, sum_all = 0;
     int n = 0;
-    int pv = dv * pitch;
-    for (int y = ly0; y < ly1; y += stepy)
+    lx0 &= ~1;                                          /* even pixel: word-aligned (UYVY, 4 bytes = 2 pixels) */
+    int npx = MIN(lx1 - lx0, FB_ROWPX);
+    int hgt = ly1 - ly0;
+    *n_out = 0; *score_out = 0;
+    if (npx < 3 * dh + 1 || hgt < 3 * dv + 1) return;
+    int nw = (npx + 1) / 2;
+    uint8_t L[4][FB_ROWPX];
+    for (int k = 0; k < 4; k++)
     {
-        uint8_t * row = lvb + y * pitch;
-        for (int x = lx0; x < lx1; x += stepx)
+        int y = ly0 + k * (hgt - 3 * dv) / 3;
+        for (int j = 0; j < 4; j++)
         {
-            uint8_t * q = row + x * 2 + 1;                          /* UYVY: luma at odd bytes */
-            int p0 = q[0];
-            if (x + 3 * dh < lx1)
+            uint32_t * src = (uint32_t *) (lvb + (y + j * dv) * pitch + lx0 * 2);
+            uint8_t * dst = L[j];
+            for (int i = 0; i < nw; i++)
             {
-                int p1 = q[2 * dh], p2 = q[4 * dh], p3 = q[6 * dh];
-                int s = p3 - p0;
-                if (s >= FB_C_MIN || s <= -FB_C_MIN)
-                {
-                    int a = p1 - p0, b = p2 - p1, c = p3 - p2;
-                    if (s < 0) { a = -a; b = -b; c = -c; s = -s; }
-                    int big = MAX(MAX(a, b), c);
-                    sum_big += MIN(big, s); sum_all += s; n++;
-                }
-            }
-            if (y + 3 * dv < ly1)
-            {
-                int p1 = q[pv], p2 = q[2 * pv], p3 = q[3 * pv];
-                int s = p3 - p0;
-                if (s >= FB_C_MIN || s <= -FB_C_MIN)
-                {
-                    int a = p1 - p0, b = p2 - p1, c = p3 - p2;
-                    if (s < 0) { a = -a; b = -b; c = -c; s = -s; }
-                    int big = MAX(MAX(a, b), c);
-                    sum_big += MIN(big, s); sum_all += s; n++;
-                }
+                uint32_t w = src[i];                    /* U Y0 V Y1 */
+                dst[2 * i]     = (w >> 8) & 0xFF;
+                dst[2 * i + 1] = w >> 24;
             }
         }
+        for (int j = 0; j < 4; j += 2)
+        {
+            uint8_t * r = L[j];
+            for (int x = 0; x + 3 * dh < npx; x += dh)
+                fb_edge(r[x], r[x + dh], r[x + 2 * dh], r[x + 3 * dh], &sum_big, &sum_all, &n);
+        }
+        for (int x = 0; x < npx; x += dh)
+            fb_edge(L[0][x], L[1][x], L[2][x], L[3][x], &sum_big, &sum_all, &n);
     }
     *n_out = n;
     *score_out = (n >= FB_N_MIN && sum_all) ? (int) (sum_big * 100 / sum_all) : 0;
@@ -2382,8 +2392,10 @@ static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0,
 static void __attribute__((noinline)) focus_boxes_step(void)
 {
     int t0 = get_ms_clock();
-    static int was_menu = 0;
-    if (gui_menu_shown()) { was_menu = 1; focus_boxes_clear(0); return; }
+    static int was_menu = 0, quiet_until = 0;
+    /* menus: no boxes, and none for 400 ms after one closes (the screen is held black, then
+     * repainted: V10 test 4 drew boxes on the black) */
+    if (gui_menu_shown()) { was_menu = 1; quiet_until = t0 + 400; focus_boxes_clear(0); return; }
     if (!focus_boxes || RECORDING || !lv || !liveview_display_idle() || !get_global_draw())
     {
         if (focus_boxes) fb_log_skip(1);
@@ -2392,6 +2404,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         return;
     }
     if (was_menu) { focus_boxes_clear(0); was_menu = 0; }   /* the screen was repainted */
+    if (t0 < quiet_until) return;
 
     /* the picture area: the film frame, else the whole Live View area */
     int x1, y1, x2, y2;
