@@ -2304,10 +2304,11 @@ static void focus_boxes_dump(struct vram_info * vr, int gx0, int gy0, int cell, 
     char * buf = malloc(bufsz);
     if (!buf) return;
     int len = snprintf(buf, bufsz, "=== %d vram=%x w=%d h=%d pitch=%d bm2lv sx=%d sy=%d tx=%d ty=%d "
-        "os=%d,%d-%d,%d grid=%d,%d cell=%d %dx%d thr=%d hdmi=%d\n",
+        "os=%d,%d-%d,%d grid=%d,%d cell=%d %dx%d thr=%d hdmi=%d (rows used: %s)\n",
         get_ms_clock(), (int)vr->vram, vr->width, vr->height, vr->pitch,
         bm2lv.sx, bm2lv.sy, bm2lv.tx, bm2lv.ty, os.x0, os.y0, os.x_max, os.y_max,
-        gx0, gy0, cell, cols, rows, (int)thr, ext_monitor_hdmi);
+        gx0, gy0, cell, cols, rows, (int)thr, ext_monitor_hdmi,
+        (ext_monitor_hdmi && vr->height >= 1000) ? "first half" : "all");
     for (int r = 0; r < rows && len < bufsz - 200; r++)
     {
         for (int c = 0; c < cols; c++)
@@ -2333,7 +2334,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         for (int i = 0; i < 256; i++) fb_sq[i] = i * i;
     static int was_menu = 0;
     if (gui_menu_shown()) { was_menu = 1; focus_boxes_clear(0); return; }
-    if (!focus_boxes || RECORDING || !lv || !zebra_should_run())
+    if (!focus_boxes || RECORDING || !lv || !liveview_display_idle() || !get_global_draw())
     {
         focus_boxes_clear(was_menu ? 0 : 1);
         was_menu = 0;
@@ -2369,6 +2370,11 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     uint8_t * lvb = (uint8_t *) vr->vram;
     int pitch = vr->pitch;
     int lw = vr->width, lh = vr->height;
+    /* HDMI 1080i: the buffer says 1920x1080, but the picture is in its first 540 rows (one field);
+     * the screen-to-buffer mapping assumes 1080, so halve it (FOCUSBX.LOG test: the boxes were
+     * computed half from the picture, half from the rows below it) */
+    int field = (ext_monitor_hdmi && lh >= 1000);
+    if (field) lh /= 2;
 
     static uint32_t score[FB_MAXR][FB_MAXC];
     uint32_t best = 0;
@@ -2379,6 +2385,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             int bx = gx0 + c * cell, by = gy0 + r * cell;
             int lx0 = BM2LV_X(bx), lx1 = BM2LV_X(bx + cell - 1);
             int ly0 = BM2LV_Y(by), ly1 = BM2LV_Y(by + cell - 1);
+            if (field) { ly0 /= 2; ly1 /= 2; }
             lx0 = COERCE(lx0, 0, lw - 2); lx1 = COERCE(lx1, 0, lw - 2);
             ly0 = COERCE(ly0, 0, lh - 2); ly1 = COERCE(ly1, 0, lh - 2);
             int stepx = MAX((lx1 - lx0) / 24, 1);
@@ -4717,6 +4724,13 @@ clearscreen_loop:
         idle_led_blink_step(k);
 
         if (!lv && !lv_paused) continue;
+
+        #ifdef CONFIG_SLIM_MENUS
+        /* Focus Boxes, every 200 ms (here rather than in the zebra task: that one does not run in
+         * the x5 crop presets on the LCD, so the first test build drew no boxes there) */
+        if ((k & 1) && (focus_boxes || fb_valid))
+            BMP_LOCK( focus_boxes_step(); )
+        #endif
         
         #ifdef FEATURE_CLEAR_OVERLAYS
         if (clearscreen == 3)
@@ -5103,15 +5117,6 @@ livev_hipriority_task( void* unused )
                 )
             }
         }
-
-        #ifdef CONFIG_SLIM_MENUS
-        /* Focus Boxes, ~5 times a second */
-        {
-            static int fb_aux = 0;
-            if (should_run_polling_action(200, &fb_aux) || (!focus_boxes && fb_valid))
-                BMP_LOCK( focus_boxes_step(); )
-        }
-        #endif
 
         #ifdef FEATURE_SPOTMETER
         // update spotmeter every second, not more often than that
