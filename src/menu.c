@@ -7280,6 +7280,11 @@ static void menu_watch_canon_dialog(void)
      * off (Canon may switch it back on when an exposure value changes) and note when it did;
      * also note each repair redraw.  Written to ML/LOGS/COVER.LOG when the menu closes. */
     int reen = 0, reen_t[6], rd = 0, rd_t[6], rest = 0, rest_t[6];
+    /* Canon's exposure feedback bar (UNAVI / scroll hack, consts.h): while it is up, Canon draws its
+     * meter into the scratch buffer, sometimes in the middle of a menu draw, which then copies it
+     * onto the screen (IMG T004: under the Quick Menu tiles for ~0.45 s, until the next redraw).
+     * Any draw that finished while the bar was up is followed by one more, a moment later. */
+    int bar_prev = 0, bar_n = 0, bar_t[6], seq_bar = 0, follow = 0, follow_due = 0, ignore_seq = -1;
     /* where does the meter go?  Changes of the overlay address Canon shows (bmp_vram_info) and of
      * the bottom band (where the meter sits) in both buffers, when ML did not draw: logged below */
     int ev = 0; char evs[8][24];
@@ -7292,6 +7297,30 @@ static void menu_watch_canon_dialog(void)
         int seq = menu_draw_seq;
         if (!seq) continue;                     /* nothing drawn yet */
         if (t_first < 0) t_first = t;
+#ifdef LV_BOTTOM_BAR_DISPLAYED
+        {
+            int bar = LV_BOTTOM_BAR_DISPLAYED ? 1 : 0;
+            if (bar != bar_prev)
+            {
+                if (bar_n < 6) bar_t[bar_n] = bar ? t : -t;
+                bar_n++;
+                if (!bar) follow_due = t + 60;      /* Canon took its bar down: clean up after it */
+                bar_prev = bar;
+            }
+            if (bar && seq != seq_bar)
+            {
+                seq_bar = seq;
+                if (seq != ignore_seq) follow_due = t + 60;     /* not for our own follow-up draw */
+            }
+            if (follow_due && t >= follow_due && !menu_drawing && follow < 40)
+            {
+                follow_due = 0;
+                follow++;
+                ignore_seq = menu_draw_seq + 1;
+                menu_redraw_full();
+            }
+        }
+#endif
         {
             int fixed = 0;
             BMP_LOCK( fixed = menu_band_restore_idle(); )
@@ -7340,7 +7369,7 @@ static void menu_watch_canon_dialog(void)
         msleep(60); t += 60;
     }
 
-    char line[400];
+    char line[480];
     int len = snprintf(line, sizeof(line), "%08d MENU99 %s open=%d layer_on=%d", get_ms_clock(),
         quick ? "QUICK" : "MENU ", t, reen);
     for (int i = 0; i < reen && i < 6 && len < 120; i++)
@@ -7348,7 +7377,10 @@ static void menu_watch_canon_dialog(void)
     len += snprintf(line + len, sizeof(line) - len, " redraws=%d", rd);
     for (int i = 0; i < rd && i < 6 && len < 150; i++)
         len += snprintf(line + len, sizeof(line) - len, " %d", rd_t[i]);
-    len += snprintf(line + len, sizeof(line) - len, " restored=%d", rest);
+    len += snprintf(line + len, sizeof(line) - len, " bar=%d", bar_n);
+    for (int i = 0; i < bar_n && i < 6 && len < 200; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %d", bar_t[i]);
+    len += snprintf(line + len, sizeof(line) - len, " follow=%d restored=%d", follow, rest);
     for (int i = 0; i < rest && i < 6 && len < 220; i++)
         len += snprintf(line + len, sizeof(line) - len, " %d", rest_t[i]);
     len += snprintf(line + len, sizeof(line) - len, " ev=%d", ev);
