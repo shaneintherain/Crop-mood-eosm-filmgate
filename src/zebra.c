@@ -2261,7 +2261,7 @@ draw_zebra_and_focus( int Z, int F );
  * scored from the Live View picture (how sharply its edges change brightness), and each cell
  * that is in focus gets a white box whose size shows how sharp it is: a dot just in focus, a
  * big box for the sharpest (like the Varicam LT).  At most FB_MAXBOX, the sharpest first.  Drawn
- * on ML's overlay, so it shows over HDMI too.  While recording, a lighter pass every 250 ms. */
+ * on ML's overlay, so it shows over HDMI too.  While recording, a lighter pass. */
 #define FB_MAXC 20
 #define FB_MAXR 14
 #define FB_MAXBOX 30
@@ -2405,15 +2405,15 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int t0 = get_ms_clock();
     static int was_menu = 0, quiet_until = 0;
 
-    /* While recording (V10 test 6): a lighter pass (2 bands per cell instead of 4) every 250 ms
-     * (500 ms in test 7 felt laggy; one pass took 19 ms on average, 29 at most).
+    /* While recording (V10 test 6): a lighter pass (2 bands per cell instead of 4), as often as
+     * in standby (V10 test 8: 500, then 250 ms felt laggy; one pass took 19 ms on average).
      * No log writes to the card while recording: the time each pass takes is kept here and
      * written to FOCUSBX.LOG once the clip stops. */
     static int rec_was = 0, rec_last = 0, rec_n = 0, rec_sum = 0, rec_max = 0, rec_logs = 0;
     if (RECORDING)
     {
         if (!rec_was) { rec_was = 1; rec_n = rec_sum = rec_max = 0; rec_last = 0; }
-        if (!should_run_polling_action(240, &rec_last)) return;
+        (void) rec_last;
     }
     else if (rec_was)
     {
@@ -2466,7 +2466,12 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         focus_boxes_clear(1);
 
     struct vram_info * vr = get_yuv422_vram();
-    if (!vr || !vr->vram || vr->width < 100 || vr->height < 100) { fb_log_skip(4); return; }
+    if (!vr || !vr->vram || vr->width < 100 || vr->height < 100 || vr->pitch < vr->width * 2) { fb_log_skip(4); return; }
+    {
+        /* a buffer that is not in the camera's RAM (being set up): do not read it */
+        uint32_t a = ((uint32_t) vr->vram) & ~0x40000000;
+        if (a < 0x100000 || a + (uint32_t) vr->pitch * vr->height > 0x20000000) { fb_log_skip(5); return; }
+    }
     uint8_t * lvb = (uint8_t *) vr->vram;
     int pitch = vr->pitch;
     int lw = vr->width, lh = vr->height;
@@ -4939,23 +4944,41 @@ TASK_CREATE( "cls_task", clearscreen_task, 0, 0x1a, 0x2000 );
 
 #ifdef CONFIG_SLIM_MENUS
 /* Focus Boxes run in their own task (V10 test 7: from the clear-screen task, which waits 100 ms
- * between rounds and does other work, they felt laggy): a pass, then 40 ms of rest, so about
- * 12-15 updates a second; every 250 ms while recording.  (Not the zebra task: that one does not
- * run in the x5 crop presets on the LCD.) */
+ * between rounds and does other work, they felt laggy): a pass, then 40 ms of rest (60 over
+ * HDMI, where a pass takes longer), so about 12-15 updates a second, recording or not (V10
+ * test 8: every 250 ms while recording was too slow).  (Not the zebra task: that one does not
+ * run in the x5 crop presets on the LCD.)
+ * V10 test 8: with this task at the same priority as the clear-screen task and starting at
+ * once, the HDMI monitor stayed black from power-on.  So it now runs at a low priority, waits
+ * until ML has finished starting, and stays off for 2 s after Live View starts or the display
+ * changes (LCD / HDMI / resolution), while Canon sets the new screen up. */
 static void focus_boxes_task(void * unused)
 {
+    extern int ml_started;
+    while (!ml_started) msleep(200);
+    int last_disp = -1, settle_until = 0, was_lv = 0;
     TASK_LOOP
     {
-        msleep(RECORDING ? 250 : 40);
+        msleep(ext_monitor_hdmi ? 60 : 40);
         /* from the saved setting: the init function runs before the config file is read, so
          * focus_boxes set there was always 0 after a restart (V10 test 6) */
         focus_boxes = (focus_assist_mode == FOCUS_ASSIST_BOXES);
         if (!focus_boxes && !fb_valid) { msleep(200); continue; }
+        int now = get_ms_clock();
+        int disp = (ext_monitor_hdmi ? 1 : 0) | (hdmi_code << 1) | (EXT_MONITOR_CONNECTED ? 0x100 : 0);
+        if (disp != last_disp || (lv && !was_lv))
+        {
+            last_disp = disp;
+            settle_until = now + 2000;
+            fb_valid = 0;                       /* the screen is being set up again: nothing to erase */
+        }
+        was_lv = lv;
         if (!lv && !lv_paused) { fb_valid = 0; continue; }  /* left Live View: the screen is redrawn */
+        if (now < settle_until) continue;
         BMP_LOCK( focus_boxes_step(); )
     }
 }
-TASK_CREATE( "fbox_task", focus_boxes_task, 0, 0x1a, 0x2000 );
+TASK_CREATE( "fbox_task", focus_boxes_task, 0, 0x1e, 0x2000 );
 #endif
 
 //~ CONFIG_INT("disable.redraw", disable_redraw, 0);
