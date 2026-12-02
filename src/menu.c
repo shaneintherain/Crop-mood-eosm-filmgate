@@ -224,15 +224,12 @@ static CONFIG_INT("menu.junkie", junkie_mode, 0);
  * and the arrows.  97 closed the menu at once.  The mode is latched while the menu is open. */
 static int menu_dialog_latched = -1;    /* the mode chosen when the menu opened; -1 = closed */
 
-/* V10 TEST (exposure meter): dialog 99 is Canon's "shooting info" screen, which draws its
- * exposure meter when a value changes, on a layer ML cannot paint.  Settings > "Menu dialog (test)"
- * tries the other Canon dialogs in the valid range (90-102; 93 = Darker / Brighter flash,
- * 97 = closed the menu at once): is there one that passes the wheel and arrows to the menu with
- * neither?  Safety: if the menu closes by itself within 0.8 s of opening on a test dialog, the
- * setting goes back to 99. */
-static CONFIG_INT("menu.canon.dialog.sweep", menu_dialog_test, 0);
-static const int menu_dialog_test_modes[] = { 99, 90, 91, 92, 94, 95, 96, 98, 100, 101, 102 };
-static int menu_dialog_open_ms = 0;
+/* V10: which Canon dialog the menus sit on.  Tested on the camera (user, Atomos), all with the wheel
+ * and arrows working: 93 = Darker / Brighter flash; 97 = closed the menu at once; 99 = Canon's
+ * exposure meter (ISO box / scale) peeked into the menus when a value changed, on a layer ML cannot
+ * paint; 95, 96, 98 also showed it; 90-102 others: more or fewer flashes.  101: one flash, no meter
+ * even when flying through ISO values in the main menu and the Quick Menu. */
+#define MENU_DIALOG_LV 101
 
 /* On dialog 99 Canon keeps drawing into the overlay while the menu is open (its ISO box and
  * exposure meter along the bottom when a value changes: IMG_2014).  After each menu draw a sample
@@ -675,24 +672,8 @@ static struct menu_entry custom_menu_placeholders[CUSTOM_MENU_MAX_ITEMS] = {
 };
 #endif
 
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-static struct menu_entry menu_dialog_test_menu[] = {
-    {
-        .name = "Menu dialog (test)",
-        .priv = &menu_dialog_test,
-        .max = 10,
-        .choices = CHOICES("99 (current)", "90", "91", "92", "94", "95", "96", "98", "100", "101", "102"),
-        .help = "TEST: Canon screen under the menus in movie Live View.",
-        .help2 = "Takes effect the next time a menu opens.",
-    },
-};
-#endif
-
 void customize_menu_init()
 {
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-    menu_add("Settings", menu_dialog_test_menu, COUNT(menu_dialog_test_menu));
-#endif
 #ifndef CONFIG_SLIM_MENUS
     menu_add("Prefs", customize_menu, COUNT(customize_menu));
 #endif
@@ -5967,7 +5948,7 @@ static int ml_menu_canon_guimode(void)
     if (lv && is_movie_mode())
     {
         if (menu_dialog_latched >= 0) return menu_dialog_latched;
-        return menu_dialog_test_modes[COERCE(menu_dialog_test, 0, COUNT(menu_dialog_test_modes) - 1)];
+        return MENU_DIALOG_LV;
     }
 #endif
     if (gui_menu_shown() && is_movie_mode()) return 93;
@@ -7370,7 +7351,6 @@ static void piggyback_canon_menu()
             canon_gui_disable_front_buffer(0);
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
         int wait_dialog = lv && new_gui_mode >= 90 && !RECORDING_H264;
-        menu_dialog_open_ms = get_ms_clock();
         if (!wait_dialog)
 #endif
         start_redraw_flood();
@@ -7577,26 +7557,6 @@ static void menu_close()
     lens_focus_stop();
     menu_lv_transparent_mode = 0;
     
-#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
-    if (menu_dialog_latched >= 90 && menu_dialog_latched != 99)
-    {
-        /* every opening on a test dialog goes to ML/LOGS/COVER.LOG: which dialog, how long open */
-        int open_ms = get_ms_clock() - menu_dialog_open_ms;
-        int reset = open_ms < 800;
-        char line[80];
-        int len = snprintf(line, sizeof(line), "%08d DIALOG %d open=%d%s\n", get_ms_clock(),
-            menu_dialog_latched, open_ms, reset ? " -> back to 99" : "");
-        unsigned size = 0;
-        FIO_GetFileSize("ML/LOGS/COVER.LOG", &size);
-        FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/COVER.LOG") : FIO_CreateFileOrAppend("ML/LOGS/COVER.LOG");
-        if (f) { FIO_WriteFile(f, line, len); FIO_CloseFile(f); }
-        if (reset)
-        {
-            menu_dialog_test = 0;   /* that dialog closed the menu at once: back to 99 */
-            NotifyBox(4000, "Dialog %d closed the menu: back to 99", menu_dialog_latched);
-        }
-    }
-#endif
     close_canon_menu();
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
     menu_dialog_latched = -1;
