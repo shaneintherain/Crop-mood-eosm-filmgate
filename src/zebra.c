@@ -2288,8 +2288,13 @@ static void focus_boxes_clear(int erase)
     fb_valid = 0;
 }
 
-static void focus_boxes_step(void)
+/* squares of 0..255 (a table: GCC for ARMv5 failed on dx * dx here, "insn does not satisfy its constraints") */
+static uint16_t fb_sq[256];
+
+static void __attribute__((noinline)) focus_boxes_step(void)
 {
+    if (!fb_sq[255])
+        for (int i = 0; i < 256; i++) fb_sq[i] = i * i;
     static int was_menu = 0;
     if (gui_menu_shown()) { was_menu = 1; focus_boxes_clear(0); return; }
     if (!focus_boxes || RECORDING || !lv || !zebra_should_run())
@@ -2349,9 +2354,9 @@ static void focus_boxes_step(void)
                 for (int x = lx0; x < lx1; x += stepx)
                 {
                     int p  = row[x * 2 + 1];                /* UYVY: luma at the odd bytes */
-                    int dx = row[x * 2 + 3] - p;            /* next pixel */
-                    int dy = row[x * 2 + 1 + pitch] - p;    /* next row */
-                    sum += dx * dx + dy * dy;
+                    int dx = ABS(row[x * 2 + 3] - p);       /* next pixel */
+                    int dy = ABS(row[x * 2 + 1 + pitch] - p);   /* next row */
+                    sum += fb_sq[dx] + fb_sq[dy];
                     n++;
                 }
             }
