@@ -7370,6 +7370,52 @@ static void piggyback_canon_menu()
 #endif
 }
 
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+/* Closing from dialog 99 (V10): as Canon leaves it, it briefly shows its OTHER overlay buffer
+ * (ML's scratch buffer), with its exposure strip drawn in it and nothing else: the bare picture
+ * flashed for 1-2 frames after the menu closed, most visibly on a format change (Atomos, V10).
+ * Keep both buffers black for the close, and repaint at once wherever Canon draws. */
+static void menu_black_both(void)
+{
+    BMP_LOCK(
+        bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
+        bmp_draw_to_idle(1);
+        bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
+        bmp_draw_to_idle(0);
+    )
+}
+
+static int menu_black_intact_in(uint8_t * b)
+{
+    if (!b) return 1;
+    static const short pts[][2] = {
+        { BMP_W_MINUS + 2, BMP_H_MINUS + 2 }, { BMP_W_PLUS - 3, BMP_H_MINUS + 2 },
+        { BMP_W_MINUS + 2, BMP_H_PLUS - 3 },  { BMP_W_PLUS - 3, BMP_H_PLUS - 3 },
+        { 20, 20 }, { 360, 240 }, { 700, 460 }, { 180, 120 }, { 540, 360 },
+    };
+    for (int i = 0; i < COUNT(pts); i++)
+        if (b[pts[i][0] + pts[i][1] * BMPPITCH] != COLOR_BLACK)
+            return 0;
+    /* the band along the bottom where Canon's exposure strip goes */
+    for (int x = 120; x <= 600; x += 4)
+        if (b[x + 462 * BMPPITCH] != COLOR_BLACK)
+            return 0;
+    return 1;
+}
+
+static void menu_close_hold_99(int ms)
+{
+    for (int t = 0; t < ms; t += 10)
+    {
+        if (!lv) return;
+        canon_gui_disable_front_buffer();
+        if (!menu_black_intact_in(bmp_vram_real()) || !menu_black_intact_in(bmp_vram_idle()))
+            menu_black_both();
+        msleep(10);
+    }
+}
+#endif
+
 static void close_canon_menu()
 {
 #ifdef GUIMODE_ML_MENU
@@ -7379,6 +7425,16 @@ static void close_canon_menu()
     /* Live View: black, not switched off, as when opening: switching the overlay off showed
      * the bare picture (and over HDMI the purple / green strips) for ~0.1 s after the menu
      * closed (Atomos capture, V9).  Canon's front buffer is still off here. */
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    if (lv && CURRENT_GUI_MODE == 99 && !RECORDING_H264)
+    {
+        menu_black_both();
+        bmp_on();
+        SetGUIRequestMode(0);
+        menu_close_hold_99(200);
+        return;
+    }
+#endif
     if (lv)
     {
         BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
