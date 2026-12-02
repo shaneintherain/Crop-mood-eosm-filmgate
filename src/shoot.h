@@ -94,6 +94,7 @@ void afframe_clr_dirty();
 void clear_lv_afframe();    /* in tweaks.c */
 void clear_lv_afframe_if_dirty();
 void move_lv_afframe(int dx, int dy);
+void move_lv_afframe_magnified(int dx, int dy);
 void center_lv_afframe();
 
 /* kelvin WB (to be moved? where?) */

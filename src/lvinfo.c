@@ -829,6 +829,9 @@ void lvinfo_align_and_display(struct lvinfo_item * items[], int count, int bar_x
 }
 
 EXCLUDES(lvinfo_sem)
+/* set by mlv_lite: repaints the REC Border, if it is showing (V10) */
+void (*rec_border_repaint_hook)(void) = 0;
+
 void lvinfo_display(int top, int bottom)
 {
     take_semaphore(lvinfo_sem, 0);
@@ -921,6 +924,10 @@ void lvinfo_display(int top, int bottom)
     }
 
     lvinfo_touch_draw_editor();
+
+    /* mlv_lite's REC Border runs round the screen edge, under the bars: repainting a bar covered
+     * its piece of the red border until the next redraw (the top edge blinked on the LCD) */
+    if (rec_border_repaint_hook) rec_border_repaint_hook();
 
     give_semaphore(lvinfo_sem);
 }

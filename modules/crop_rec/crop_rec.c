@@ -283,9 +283,11 @@ static int slim_lv_base_zoom(void)
     return is_movie_mode() ? 5 : 1;
 }
 
-/* x10 (SET): the arrows move the magnified area (V10).  Canon magnifies around the focus box, so
- * the arrows move the focus box; where it was is remembered when x10 opens and put back when it
- * closes, so the normal view (and the crop presets, which may follow it) is where it was. */
+/* x10 (SET): the arrows move the magnified area (V10).  Canon magnifies around the focus box.
+ * On the EOS M Canon itself moves it up and down (on the arrow releases, which reach Canon);
+ * left and right move it here (Canon's own left / right opened its exposure and aperture /
+ * shutter controls).  Where it was is remembered when x10 opens and put back when it closes,
+ * so the normal view (and the crop presets, which may follow it) is where it was. */
 static int slim_x10_cx = -1, slim_x10_cy = -1;
 
 static void slim_x10_remember(void)
@@ -307,34 +309,31 @@ static void slim_x10_restore(void)
     {
         get_afframe_pos(W, H, &x, &y);
         if (x != slim_x10_cx || y != slim_x10_cy)
-            move_lv_afframe(slim_x10_cx - x, slim_x10_cy - y);
+        {
+            move_lv_afframe_magnified(slim_x10_cx - x, slim_x10_cy - y);
+            msleep(50);
+        }
     }
     slim_x10_cx = slim_x10_cy = -1;
 }
 
-/* an arrow in x10: move the magnified area by about a quarter of the screen; 1 = key used */
+/* an arrow in x10; 1 = key used (kept from Canon) */
 static int slim_x10_pan(unsigned int key)
 {
     if (key < MODULE_KEY_PRESS_UP || key > MODULE_KEY_UNPRESS_UDLR)
         return 0;
-    int dx = 0, dy = 0;
+    int dx = 0;
     switch (key)
     {
-        case MODULE_KEY_PRESS_UP:         dy = -1;          break;
-        case MODULE_KEY_PRESS_DOWN:       dy =  1;          break;
-        case MODULE_KEY_PRESS_LEFT:       dx = -1;          break;
-        case MODULE_KEY_PRESS_RIGHT:      dx =  1;          break;
-        case MODULE_KEY_PRESS_UP_LEFT:    dx = -1; dy = -1; break;
-        case MODULE_KEY_PRESS_UP_RIGHT:   dx =  1; dy = -1; break;
-        case MODULE_KEY_PRESS_DOWN_LEFT:  dx = -1; dy =  1; break;
-        case MODULE_KEY_PRESS_DOWN_RIGHT: dx =  1; dy =  1; break;
-        default: return 1;                /* the release: nothing to do, but keep it from Canon */
+        case MODULE_KEY_PRESS_LEFT:       dx = -1; break;
+        case MODULE_KEY_PRESS_RIGHT:      dx =  1; break;
+        default: return 1;                /* up / down: Canon moves the area on the release */
     }
     int W = 0, H = 0;
     get_afframe_sensor_res(&W, &H);
     int step = (W > 0) ? W / 40 : 130;    /* x10 shows about a tenth of the sensor width */
     if (slim_x10_cx < 0) slim_x10_remember();
-    move_lv_afframe(dx * step, dy * step);
+    move_lv_afframe_magnified(dx * step, 0);
     return 1;
 }
 
