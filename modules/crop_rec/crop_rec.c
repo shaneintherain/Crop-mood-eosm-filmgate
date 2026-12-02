@@ -7183,6 +7183,17 @@ static int slim_canvas_pending = 0;             /* waiting under the cover for a
 static int slim_canvas_t0 = 0;
 #define SLIM_CANVAS_WAIT_MS 2000
 
+/* Format change (V10): instead of always holding the black SLIM_FILM_COVER_MS (1.3 s), lift it once
+ * Canon has been quiet for SLIM_FILM_QUIET_MS (it no longer draws into the overlay), but not before
+ * SLIM_FILM_MIN_MS.  The cover task notes each time Canon wiped or drew over the black.  Each hold
+ * is written to ML/LOGS/COVER.LOG (test builds) to see what Canon does and when. */
+#define SLIM_FILM_MIN_MS    300
+#define SLIM_FILM_QUIET_MS  250
+static volatile int slim_cover_touch_ms = 0;    /* last time Canon touched the cover */
+static volatile int slim_cover_touches = 0;
+static volatile int slim_cover_touch_t[8];      /* first few touches, ms after the cover went up */
+static volatile int slim_cover_t_start = 0;
+
 extern int boot_logo_is_active(void);
 extern int get_global_draw_setting();
 extern int ml_shutdown_requested;
@@ -7246,7 +7257,14 @@ static void slim_cover_task(void *unused)
         canon_gui_disable_front_buffer();
 
         int now = get_ms_clock();
-        if (now - last_fill >= 100 || !slim_cover_intact())
+        int intact = slim_cover_intact();
+        if (!intact)
+        {
+            if (slim_cover_touches < 8) slim_cover_touch_t[slim_cover_touches] = now - slim_cover_t_start;
+            slim_cover_touches++;
+            slim_cover_touch_ms = now;
+        }
+        if (now - last_fill >= 100 || !intact)
         {
             slim_cover_black();
             last_fill = now;
@@ -7265,6 +7283,11 @@ static void slim_cover_start(void)
     slim_cover_black();
     slim_cover_up = 1;
     slim_canvas_pending = 0;    /* this cover's own release takes over */
+    if (!slim_cover_task_alive)
+    {
+        slim_cover_t_start = slim_cover_touch_ms = get_ms_clock();
+        slim_cover_touches = 0;
+    }
     if (slim_cover_task_alive)
         return;
     /* no spare task slot (the camera must keep some for itself): no cover */
@@ -7343,6 +7366,28 @@ static void slim_cover_finish(void)
     lens_display_set_dirty();
 }
 
+static void slim_cover_log_line(char * line, int len)
+{
+    unsigned size = 0;
+    FIO_GetFileSize("ML/LOGS/COVER.LOG", &size);
+    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/COVER.LOG") : FIO_CreateFileOrAppend("ML/LOGS/COVER.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, line, len);
+    FIO_CloseFile(f);
+}
+
+static void slim_cover_log(int held, int why)
+{
+    char line[160];
+    int n = slim_cover_touches;
+    int len = snprintf(line, sizeof(line), "%08d FORMAT held=%d why=%s touches=%d:",
+        get_ms_clock(), held, why == 1 ? "quiet" : why == 2 ? "left" : "full", n);
+    for (int i = 0; i < n && i < 8 && len < (int)sizeof(line) - 8; i++)
+        len += snprintf(line + len, sizeof(line) - len, " %d", slim_cover_touch_t[i]);
+    if (len < (int)sizeof(line) - 1) line[len++] = '\n';
+    slim_cover_log_line(line, len);
+}
+
 static void slim_cover_hold_and_release(int hold_ms)
 {
     if (!slim_cover_up)
@@ -7350,12 +7395,22 @@ static void slim_cover_hold_and_release(int hold_ms)
     slim_cover_up = 0;
 
     int t = get_ms_clock();
-    while (get_ms_clock() - t < hold_ms && lv && !gui_menu_shown() && !RECORDING)
+    int film = (hold_ms == SLIM_FILM_COVER_MS);
+    int why = 0;    /* 0 = full hold, 1 = Canon quiet, 2 = left Live View / menu / recording */
+    while (get_ms_clock() - t < hold_ms)
     {
+        if (!(lv && !gui_menu_shown() && !RECORDING)) { why = 2; break; }
         if (!slim_cover_task_alive)
             slim_cover_black();     /* no task (no free slot): keep it black from here */
-        msleep(40);
+        else if (film)
+        {
+            int now = get_ms_clock();
+            if (now - t >= SLIM_FILM_MIN_MS && now - slim_cover_touch_ms >= SLIM_FILM_QUIET_MS) { why = 1; break; }
+        }
+        msleep(film ? 10 : 40);
     }
+    if (film)
+        slim_cover_log(get_ms_clock() - t, why);
 
     /* After a format change the crop marks still describe the previous frame for about half a
      * second: painting then showed the old, nearly full-width frame (over HDMI with the purple /
@@ -7467,6 +7522,12 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         {
             if (!(slim_film_marks_ready() && film_canvas_ready() != 0))
                 slim_canvas_log_timeout();
+            {
+                char line[64];
+                int len = snprintf(line, sizeof(line), "%08d CANVAS waited=%d\n",
+                    get_ms_clock(), get_ms_clock() - slim_canvas_t0);
+                slim_cover_log_line(line, len);
+            }
             slim_cover_finish();
         }
         else

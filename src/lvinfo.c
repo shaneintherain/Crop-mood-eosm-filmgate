@@ -732,6 +732,14 @@ void lvinfo_align_and_display(struct lvinfo_item * items[], int count, int bar_x
     /* a film frame that fills the screen (CROP MOOD 3x3 3:2) puts its white frame line on the corner
      * pixel this samples: the bar came out white, with cream text.  Use the black of the other modes. */
     if (bg == COLOR_WHITE) bg = COLOR_BLACK;
+    /* the REC Border (red, round the screen while recording) covers that corner pixel too: the
+     * bars came out red.  Keep the colour they had before. */
+    {
+        static int last_bg[2] = { COLOR_BG_DARK, COLOR_BG_DARK };
+        int k = (items == top_items) ? 0 : 1;
+        if (bg == COLOR_RED) bg = last_bg[k];
+        else last_bg[k] = bg;
+    }
 #ifdef CONFIG_SLIM_MENUS
     /* Focus Assist > Edge Detect lifts the whole Live View picture to grey, including the black
      * behind see-through bars: keep the bars solid black then */
