@@ -7223,10 +7223,16 @@ static void menu_watch_canon_dialog(void)
 {
     int session = menu_open_count;
     int suspect = 0, recent = 0, window_t = 0, t = 0, t_first = -1;
+    int quick = menu_quick_screen_is_active();
     /* V10 test (exposure meter peeking into the menus): once the menu is up, keep Canon's layer
      * off (Canon may switch it back on when an exposure value changes) and note when it did;
      * also note each repair redraw.  Written to ML/LOGS/COVER.LOG when the menu closes. */
     int reen = 0, reen_t[6], rd = 0, rd_t[6];
+    /* where does the meter go?  Changes of the overlay address Canon shows (bmp_vram_info) and of
+     * the bottom band (where the meter sits) in both buffers, when ML did not draw: logged below */
+    int ev = 0; char evs[8][24];
+    uint32_t last_vram = (uint32_t) bmp_vram_raw();
+    uint32_t last_band_r = 0, last_band_i = 0; int band_init = 0;
     while (menu_shown && lv && session == menu_open_count && menu_dialog_latched == 99 && !RECORDING_H264)
     {
         msleep(20); t += 20;
@@ -7234,6 +7240,29 @@ static void menu_watch_canon_dialog(void)
         int seq = menu_draw_seq;
         if (!seq) continue;                     /* nothing drawn yet */
         if (t_first < 0) t_first = t;
+        {
+            uint32_t v = (uint32_t) bmp_vram_raw();
+            if (v != last_vram)
+            {
+                if (ev < 8) snprintf(evs[ev], sizeof(evs[0]), " %d:VRAM%x", t, (int)(v >> 12) & 0xFFFFF);
+                ev++;
+                last_vram = v;
+            }
+            uint32_t hr = 0, hi = 0;
+            uint8_t * br = bmp_vram_real(); uint8_t * bi = bmp_vram_idle();
+            for (int y = 444; y < 480; y += 4)
+                for (int x = 100; x < 620; x += 4)
+                {
+                    hr = hr * 31 + br[x + y * BMPPITCH];
+                    hi = hi * 31 + bi[x + y * BMPPITCH];
+                }
+            if (band_init && seq == menu_draw_seq)
+            {
+                if (hr != last_band_r) { if (ev < 8) snprintf(evs[ev], sizeof(evs[0]), " %d:REAL", t); ev++; }
+                if (hi != last_band_i) { if (ev < 8) snprintf(evs[ev], sizeof(evs[0]), " %d:IDLE", t); ev++; }
+            }
+            last_band_r = hr; last_band_i = hi; band_init = 1;
+        }
         /* not during the opening itself: holding the layer off then (IMG_2011) kept the picture
          * showing through the menu for the whole hold */
         if (t - t_first >= 300 && !canon_gui_front_buffer_disabled())
@@ -7254,14 +7283,17 @@ static void menu_watch_canon_dialog(void)
         msleep(60); t += 60;
     }
 
-    char line[200];
+    char line[400];
     int len = snprintf(line, sizeof(line), "%08d MENU99 %s open=%d layer_on=%d", get_ms_clock(),
-        menu_quick_screen_is_active() ? "QUICK" : "MENU ", t, reen);
+        quick ? "QUICK" : "MENU ", t, reen);
     for (int i = 0; i < reen && i < 6 && len < 120; i++)
         len += snprintf(line + len, sizeof(line) - len, " %d", reen_t[i]);
     len += snprintf(line + len, sizeof(line) - len, " redraws=%d", rd);
-    for (int i = 0; i < rd && i < 6 && len < (int)sizeof(line) - 8; i++)
+    for (int i = 0; i < rd && i < 6 && len < 150; i++)
         len += snprintf(line + len, sizeof(line) - len, " %d", rd_t[i]);
+    len += snprintf(line + len, sizeof(line) - len, " ev=%d", ev);
+    for (int i = 0; i < ev && i < 8 && len < (int)sizeof(line) - 26; i++)
+        len += snprintf(line + len, sizeof(line) - len, "%s", evs[i]);
     if (len < (int)sizeof(line) - 1) line[len++] = '\n';
     unsigned size = 0;
     FIO_GetFileSize("ML/LOGS/COVER.LOG", &size);
