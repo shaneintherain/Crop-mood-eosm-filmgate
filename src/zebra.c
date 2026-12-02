@@ -2257,13 +2257,13 @@ draw_zebra_and_focus( int Z, int F );
 
 #ifdef CONFIG_SLIM_MENUS
 /* V10 Focus Boxes (Focus Assist > Focus Boxes): the film frame is cut into a grid of square cells
- * (about 16 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
+ * (about 24 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
  * scored from the Live View picture (sum of squared differences between neighbouring pixels'
  * brightness), and the cells near the top score get a small orange box, bigger the sharper.  Drawn
  * on ML's overlay, so it shows over HDMI too.  Off while recording (spare processing is tight). */
 #define FB_MAXC 24
 #define FB_MAXR 16
-#define FB_ABS_MIN 40           /* mean squared step below this = no real detail (noise, blur) */
+
 static uint8_t fb_half[FB_MAXR][FB_MAXC];   /* half-size of the box drawn in each cell (0 = none) */
 static int fb_valid = 0;
 static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;
@@ -2291,42 +2291,64 @@ static void focus_boxes_clear(int erase)
 /* squares of 0..255 (a table: GCC for ARMv5 failed on dx * dx here, "insn does not satisfy its constraints") */
 static uint16_t fb_sq[256];
 
-/* TEST: what the boxes are computed from.  Every 3 s (at most 6 times per power-on) write the
- * Live View buffer geometry, the grid, every cell's score and a 96x54 sample of the brightness of
- * the whole Live View buffer to ML/LOGS/FOCUSBX.LOG */
-static void focus_boxes_dump(struct vram_info * vr, int gx0, int gy0, int cell, int cols, int rows,
-                             uint32_t sc[FB_MAXR][FB_MAXC], uint32_t thr)
+/* TEST log ML/LOGS/FOCUSBX.LOG: every 3 s, at most 8 times per power-on, either why nothing was
+ * computed (SKIP ...) or the grid with each cell's fine-detail energy and sharpness ratio. */
+static int fb_log_ok(void)
 {
-    static int dumps = 0, last = 0;
-    if (dumps >= 6 || !should_run_polling_action(3000, &last)) return;
-    dumps++;
-    int bufsz = 16384;
-    char * buf = malloc(bufsz);
-    if (!buf) return;
-    int len = snprintf(buf, bufsz, "=== %d vram=%x w=%d h=%d pitch=%d bm2lv sx=%d sy=%d tx=%d ty=%d "
-        "os=%d,%d-%d,%d grid=%d,%d cell=%d %dx%d thr=%d hdmi=%d (rows used: %s)\n",
-        get_ms_clock(), (int)vr->vram, vr->width, vr->height, vr->pitch,
-        bm2lv.sx, bm2lv.sy, bm2lv.tx, bm2lv.ty, os.x0, os.y0, os.x_max, os.y_max,
-        gx0, gy0, cell, cols, rows, (int)thr, ext_monitor_hdmi,
-        (ext_monitor_hdmi && vr->height >= 1000) ? "first half" : "all");
-    for (int r = 0; r < rows && len < bufsz - 200; r++)
-    {
-        for (int c = 0; c < cols; c++)
-            len += snprintf(buf + len, bufsz - len, "%5d", (int)MIN(sc[r][c], 99999));
-        buf[len++] = '\n';
-    }
-    len += snprintf(buf + len, bufsz - len, "LV 96x54\n");
-    for (int y = 0; y < 54 && len < bufsz - 200; y++)
-    {
-        uint8_t * row = vr->vram + (y * vr->height / 54) * vr->pitch;
-        for (int x = 0; x < 96; x++)
-            len += snprintf(buf + len, bufsz - len, "%02x", row[(x * vr->width / 96) * 2 + 1]);
-        buf[len++] = '\n';
-    }
-    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/FOCUSBX.LOG");
-    if (f) { FIO_WriteFile(f, buf, len); FIO_CloseFile(f); }
-    free(buf);
+    static int lines = 0, last = 0;
+    if (lines >= 8 || !should_run_polling_action(3000, &last)) return 0;
+    lines++;
+    return 1;
 }
+
+static void fb_log(const char * buf, int len)
+{
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/FOCUSBX.LOG");
+    if (f) { FIO_WriteFile(f, (void *) buf, len); FIO_CloseFile(f); }
+}
+
+static void fb_log_skip(int why)
+{
+    if (!fb_log_ok()) return;
+    char line[200];
+    struct vram_info * vr = get_yuv422_vram();
+    int len = snprintf(line, sizeof(line),
+        "=== %d SKIP why=%d lv=%d idle=%d gd=%d menu=%d rec=%d hdmi=%d vram=%x %dx%d\n",
+        get_ms_clock(), why, lv, liveview_display_idle(), get_global_draw(), gui_menu_shown(),
+        RECORDING, ext_monitor_hdmi, vr ? (int) vr->vram : 0, vr ? vr->width : 0, vr ? vr->height : 0);
+    fb_log(line, len);
+}
+
+/* Sharpness of one cell, contrast-independent: the energy of brightness steps between neighbours
+ * (distance d) compared with steps over three times that distance.  Blur spreads an edge over
+ * several pixels: the short steps shrink much more than the long ones.  A sharp edge keeps them
+ * close.  So ratio = e1 / e3 says "in focus" whatever the contrast (V10 test 1 measured the energy
+ * alone: high-contrast blurred edges, like the lamp shade, won over the sharp DVD). */
+static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0, int ly1, int d,
+                            uint32_t * e1_out, uint32_t * e3_out)
+{
+    int d3 = 3 * d;
+    int stepx = MAX((lx1 - lx0) / 20, 1);
+    int stepy = MAX((ly1 - ly0) / 20, 1);
+    uint32_t e1 = 0, e3 = 0, n = 0;
+    for (int y = ly0; y < ly1 - d3; y += stepy)
+    {
+        uint8_t * row = lvb + y * pitch;
+        for (int x = lx0; x < lx1 - d3; x += stepx)
+        {
+            int p = row[x * 2 + 1];                                 /* UYVY: luma at odd bytes */
+            e1 += fb_sq[ABS(row[(x + d) * 2 + 1] - p)] + fb_sq[ABS(row[x * 2 + 1 + d * pitch] - p)];
+            e3 += fb_sq[ABS(row[(x + d3) * 2 + 1] - p)] + fb_sq[ABS(row[x * 2 + 1 + d3 * pitch] - p)];
+            n++;
+        }
+    }
+    *e1_out = n ? e1 / n : 0;
+    *e3_out = n ? e3 / n : 0;
+}
+
+#define FB_E3_MIN   120     /* not enough structure in the cell to judge (flat, or only noise) */
+#define FB_E1_MIN   30
+#define FB_R_MIN    18      /* e1/e3 in percent: below this the cell is blurred, whatever the rest */
 
 static void __attribute__((noinline)) focus_boxes_step(void)
 {
@@ -2336,6 +2358,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     if (gui_menu_shown()) { was_menu = 1; focus_boxes_clear(0); return; }
     if (!focus_boxes || RECORDING || !lv || !liveview_display_idle() || !get_global_draw())
     {
+        if (focus_boxes) fb_log_skip(1);
         focus_boxes_clear(was_menu ? 0 : 1);
         was_menu = 0;
         return;
@@ -2350,14 +2373,15 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     }
     x1 += 4; y1 += 4; x2 -= 4; y2 -= 4;
     int w = x2 - x1, h = y2 - y1;
-    if (w < 40 || h < 30) { focus_boxes_clear(1); return; }
+    if (w < 40 || h < 30) { fb_log_skip(2); focus_boxes_clear(1); return; }
 
-    int cols = 16;
+    /* about 24 cells across the frame, whatever its size (S8 gets as many as A35) */
+    int cols = 24;
     int cell = w / cols;
     int rows = h / MAX(cell, 1);
     if (rows > FB_MAXR) { rows = FB_MAXR; cell = h / rows; cols = MIN(w / cell, FB_MAXC); }
-    if (cell < 10) { cell = 10; cols = MIN(w / cell, FB_MAXC); rows = MIN(h / cell, FB_MAXR); }
-    if (cols < 1 || rows < 1) { focus_boxes_clear(1); return; }
+    if (cell < 8) { cell = 8; cols = MIN(w / cell, FB_MAXC); rows = MIN(h / cell, FB_MAXR); }
+    if (cols < 1 || rows < 1) { fb_log_skip(3); focus_boxes_clear(1); return; }
     int gx0 = x1 + (w - cols * cell) / 2;
     int gy0 = y1 + (h - rows * cell) / 2;
 
@@ -2366,18 +2390,19 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         focus_boxes_clear(1);
 
     struct vram_info * vr = get_yuv422_vram();
-    if (!vr || !vr->vram) return;
+    if (!vr || !vr->vram || vr->width < 100 || vr->height < 100) { fb_log_skip(4); return; }
     uint8_t * lvb = (uint8_t *) vr->vram;
     int pitch = vr->pitch;
     int lw = vr->width, lh = vr->height;
     /* HDMI 1080i: the buffer says 1920x1080, but the picture is in its first 540 rows (one field);
-     * the screen-to-buffer mapping assumes 1080, so halve it (FOCUSBX.LOG test: the boxes were
-     * computed half from the picture, half from the rows below it) */
+     * the screen-to-buffer mapping assumes 1080, so halve it (FOCUSBX.LOG test 1) */
     int field = (ext_monitor_hdmi && lh >= 1000);
     if (field) lh /= 2;
+    int d = MAX(lw / 960, 1);       /* step between neighbours: 1 on the 720-wide LCD buffer, 2 at 1920 */
 
-    static uint32_t score[FB_MAXR][FB_MAXC];
-    uint32_t best = 0;
+    static uint32_t e1s[FB_MAXR][FB_MAXC];
+    static uint8_t  rat[FB_MAXR][FB_MAXC];
+    int best = 0;
     for (int r = 0; r < rows; r++)
     {
         for (int c = 0; c < cols; c++)
@@ -2386,32 +2411,43 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             int lx0 = BM2LV_X(bx), lx1 = BM2LV_X(bx + cell - 1);
             int ly0 = BM2LV_Y(by), ly1 = BM2LV_Y(by + cell - 1);
             if (field) { ly0 /= 2; ly1 /= 2; }
-            lx0 = COERCE(lx0, 0, lw - 2); lx1 = COERCE(lx1, 0, lw - 2);
-            ly0 = COERCE(ly0, 0, lh - 2); ly1 = COERCE(ly1, 0, lh - 2);
-            int stepx = MAX((lx1 - lx0) / 24, 1);
-            int stepy = MAX((ly1 - ly0) / 24, 1);
-            uint32_t sum = 0, n = 0;
-            for (int y = ly0; y < ly1; y += stepy)
-            {
-                uint8_t * row = lvb + y * pitch;
-                for (int x = lx0; x < lx1; x += stepx)
-                {
-                    int p  = row[x * 2 + 1];                /* UYVY: luma at the odd bytes */
-                    int dx = ABS(row[x * 2 + 3] - p);       /* next pixel */
-                    int dy = ABS(row[x * 2 + 1 + pitch] - p);   /* next row */
-                    sum += fb_sq[dx] + fb_sq[dy];
-                    n++;
-                }
-            }
-            score[r][c] = n ? sum / n : 0;
-            best = MAX(best, score[r][c]);
+            lx0 = COERCE(lx0, 0, lw - 1); lx1 = COERCE(lx1, 0, lw - 1);
+            ly0 = COERCE(ly0, 0, lh - 1); ly1 = COERCE(ly1, 0, lh - 1);
+            uint32_t e1, e3;
+            fb_cell_measure(lvb, pitch, lx0, lx1, ly0, ly1, d, &e1, &e3);
+            int ratio = (e3 >= FB_E3_MIN && e1 >= FB_E1_MIN) ? (int) MIN(e1 * 100 / e3, 99) : 0;
+            e1s[r][c] = e1;
+            rat[r][c] = ratio;
+            best = MAX(best, ratio);
         }
     }
 
-    uint32_t thr = MAX(best * 55 / 100, FB_ABS_MIN);
-    focus_boxes_dump(vr, gx0, gy0, cell, cols, rows, score, thr);
+    /* boxes on the cells that are both sharp in themselves and close to the sharpest one */
+    int thr = MAX(best * 80 / 100, FB_R_MIN);
     int max_half = MAX(cell * 2 / 5, 3);
-    int min_half = MAX(cell / 5, 2);
+    int min_half = MAX(cell / 4, 2);
+
+    if (fb_log_ok())
+    {
+        int bufsz = 8192;
+        char * buf = malloc(bufsz);
+        if (buf)
+        {
+            int len = snprintf(buf, bufsz, "=== %d vram=%dx%d pitch=%d field=%d d=%d grid=%d,%d cell=%d %dx%d best=%d thr=%d\n",
+                get_ms_clock(), vr->width, vr->height, pitch, field, d, gx0, gy0, cell, cols, rows, best, thr);
+            for (int r = 0; r < rows && len < bufsz - 300; r++)
+            {
+                for (int c = 0; c < cols; c++)
+                    len += snprintf(buf + len, bufsz - len, "%3d", rat[r][c]);
+                len += snprintf(buf + len, bufsz - len, "   |");
+                for (int c = 0; c < cols; c++)
+                    len += snprintf(buf + len, bufsz - len, "%5d", (int) MIN(e1s[r][c], 99999));
+                buf[len++] = '\n';
+            }
+            fb_log(buf, len);
+            free(buf);
+        }
+    }
 
     fb_x0 = gx0; fb_y0 = gy0; fb_cell = cell; fb_cols = cols; fb_rows = rows;
     if (!fb_valid) memset(fb_half, 0, sizeof(fb_half));
@@ -2420,10 +2456,10 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         for (int c = 0; c < cols; c++)
         {
             int half = 0;
-            if (score[r][c] >= thr && best > thr)
-                half = min_half + (int)((max_half - min_half) * (score[r][c] - thr) / (best - thr));
-            else if (score[r][c] >= thr)
-                half = max_half;
+            /* a little hysteresis: a box already shown stays until the cell drops below 85% of thr */
+            int on = rat[r][c] >= thr || (fb_half[r][c] && rat[r][c] >= thr * 85 / 100 && rat[r][c] >= FB_R_MIN);
+            if (on)
+                half = (best > thr) ? min_half + (max_half - min_half) * MAX(rat[r][c] - thr, 0) / (best - thr) : max_half;
             if (half != fb_half[r][c])
             {
                 if (fb_half[r][c]) fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
