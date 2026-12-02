@@ -2264,32 +2264,34 @@ draw_zebra_and_focus( int Z, int F );
 #define FB_MAXC 24
 #define FB_MAXR 16
 
-static uint8_t fb_half[FB_MAXR][FB_MAXC];   /* half-size of the box drawn in each cell (0 = none) */
+/* Boxes are shown per group of 2x2 cells (about 12 across), at most FB_MAXBOX at a time, the
+ * sharpest first: one box per cell covered the picture (V10 test 3). */
+#define FB_MAXGC ((FB_MAXC + 1) / 2)
+#define FB_MAXGR ((FB_MAXR + 1) / 2)
+#define FB_MAXBOX 16
+
+static uint8_t fb_half[FB_MAXGR][FB_MAXGC]; /* half-size of the box drawn in each group (0 = none) */
 static int fb_valid = 0;
 static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;
 
-static void fb_box(int col, int row, int half, int color)
+static void fb_box(int gc, int gr, int half, int color)
 {
-    int cx = fb_x0 + col * fb_cell + fb_cell / 2;
-    int cy = fb_y0 + row * fb_cell + fb_cell / 2;
+    int span_c = MIN(2, fb_cols - 2 * gc), span_r = MIN(2, fb_rows - 2 * gr);
+    int cx = fb_x0 + 2 * gc * fb_cell + span_c * fb_cell / 2;
+    int cy = fb_y0 + 2 * gr * fb_cell + span_r * fb_cell / 2;
     bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
-    if (half > 3)
-        bmp_draw_rect(color, cx - half + 1, cy - half + 1, 2 * half - 2, 2 * half - 2);
 }
 
 static void focus_boxes_clear(int erase)
 {
     if (!fb_valid) return;
     if (erase)
-        for (int r = 0; r < fb_rows; r++)
-            for (int c = 0; c < fb_cols; c++)
+        for (int r = 0; r < (fb_rows + 1) / 2; r++)
+            for (int c = 0; c < (fb_cols + 1) / 2; c++)
                 if (fb_half[r][c])
                     fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
     fb_valid = 0;
 }
-
-/* squares of 0..255 (a table: GCC for ARMv5 failed on dx * dx here, "insn does not satisfy its constraints") */
-static uint16_t fb_sq[256];
 
 /* TEST log ML/LOGS/FOCUSBX.LOG: every 3 s, at most 8 times per power-on, either why nothing was
  * computed (SKIP ...) or the grid with each cell's fine-detail energy and sharpness ratio. */
@@ -2328,9 +2330,9 @@ static void fb_log_skip(int why)
  * low too, and changes smaller than FB_C_MIN are ignored. */
 #define FB_C_MIN    20      /* brightness change (0..255) over three steps that counts as an edge */
 #define FB_N_MIN    6       /* edges needed in a cell to judge it */
-#define FB_ON       52      /* score (percent) from which a cell is in focus */
-#define FB_OFF      48      /* a box already shown stays down to this score */
-#define FB_TOP      75      /* score at which the box is biggest */
+#define FB_ON       56      /* score (percent) from which a group is in focus (V10 test 3: sharp 55-75, blurred 38-50) */
+#define FB_OFF      52      /* a box already shown stays down to this score */
+#define FB_TOP      72      /* score at which the box is biggest */
 
 static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0, int ly1, int dh, int dv,
                             int * score_out, int * n_out)
@@ -2379,8 +2381,7 @@ static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0,
 
 static void __attribute__((noinline)) focus_boxes_step(void)
 {
-    if (!fb_sq[255])
-        for (int i = 0; i < 256; i++) fb_sq[i] = i * i;
+    int t0 = get_ms_clock();
     static int was_menu = 0;
     if (gui_menu_shown()) { was_menu = 1; focus_boxes_clear(0); return; }
     if (!focus_boxes || RECORDING || !lv || !liveview_display_idle() || !get_global_draw())
@@ -2449,10 +2450,48 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
 
-    /* boxes on the cells that are sharp in themselves (no comparison with the other cells) */
+    /* each group of 2x2 cells: the second best of its scores (two cells agreeing), or the only one */
+    int grows = (rows + 1) / 2, gcols = (cols + 1) / 2;
+    static uint8_t gs[FB_MAXGR][FB_MAXGC];
+    for (int gr = 0; gr < grows; gr++)
+    {
+        for (int gc = 0; gc < gcols; gc++)
+        {
+            int b1 = 0, b2 = 0;
+            for (int r = 2 * gr; r < MIN(2 * gr + 2, rows); r++)
+                for (int c = 2 * gc; c < MIN(2 * gc + 2, cols); c++)
+                {
+                    int v = rat[r][c];
+                    if (v > b1) { b2 = b1; b1 = v; } else if (v > b2) b2 = v;
+                }
+            gs[gr][gc] = b2 ? b2 : b1;
+        }
+    }
+
+    /* boxes on the groups that are sharp in themselves (no comparison with the rest of the frame),
+     * the sharpest FB_MAXBOX of them; a box already shown stays down to FB_OFF and wins ties */
     int thr = FB_ON;
-    int max_half = MAX(cell * 2 / 5, 3);
-    int min_half = MAX(cell / 4, 2);
+    static uint8_t want[FB_MAXGR][FB_MAXGC];
+    memset(want, 0, sizeof(want));
+    if (!fb_valid) memset(fb_half, 0, sizeof(fb_half));
+    for (int k = 0; k < FB_MAXBOX; k++)
+    {
+        int pick_r = -1, pick_c = -1, pick_v = 0;
+        for (int gr = 0; gr < grows; gr++)
+            for (int gc = 0; gc < gcols; gc++)
+            {
+                if (want[gr][gc]) continue;
+                int v = gs[gr][gc];
+                int shown = fb_valid && fb_half[gr][gc];
+                if (!(v >= FB_ON || (shown && v >= FB_OFF))) continue;
+                int rank = v + (shown ? 3 : 0);
+                if (rank > pick_v) { pick_v = rank; pick_r = gr; pick_c = gc; }
+            }
+        if (pick_r < 0) break;
+        want[pick_r][pick_c] = 1;
+    }
+    int max_half = MAX(cell * 2 / 5, 4);    /* group is 2 cells wide: the box is 1/4 to 2/5 of it */
+    int min_half = MAX(cell / 4, 3);
 
     if (fb_log_ok())
     {
@@ -2460,8 +2499,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         char * buf = malloc(bufsz);
         if (buf)
         {
-            int len = snprintf(buf, bufsz, "=== %d vram=%dx%d pitch=%d field=%d d=%d grid=%d,%d cell=%d %dx%d best=%d thr=%d\n",
-                get_ms_clock(), vr->width, vr->height, pitch, field, d, gx0, gy0, cell, cols, rows, best, thr);
+            int len = snprintf(buf, bufsz, "=== %d vram=%dx%d pitch=%d field=%d d=%d grid=%d,%d cell=%d %dx%d best=%d thr=%d took=%dms\n",
+                get_ms_clock(), vr->width, vr->height, pitch, field, d, gx0, gy0, cell, cols, rows, best, thr, get_ms_clock() - t0);
             for (int r = 0; r < rows && len < bufsz - 300; r++)
             {
                 for (int c = 0; c < cols; c++)
@@ -2477,16 +2516,13 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     }
 
     fb_x0 = gx0; fb_y0 = gy0; fb_cell = cell; fb_cols = cols; fb_rows = rows;
-    if (!fb_valid) memset(fb_half, 0, sizeof(fb_half));
-    for (int r = 0; r < rows; r++)
+    for (int r = 0; r < grows; r++)
     {
-        for (int c = 0; c < cols; c++)
+        for (int c = 0; c < gcols; c++)
         {
             int half = 0;
-            /* a little hysteresis: a box already shown stays down to FB_OFF */
-            int on = rat[r][c] >= thr || (fb_half[r][c] && rat[r][c] >= FB_OFF);
-            if (on)
-                half = min_half + (max_half - min_half) * COERCE(rat[r][c] - FB_OFF, 0, FB_TOP - FB_OFF) / (FB_TOP - FB_OFF);
+            if (want[r][c])
+                half = min_half + (max_half - min_half) * COERCE(gs[r][c] - FB_OFF, 0, FB_TOP - FB_OFF) / (FB_TOP - FB_OFF);
             if (half != fb_half[r][c])
             {
                 if (fb_half[r][c]) fb_box(c, r, fb_half[r][c], COLOR_EMPTY);
@@ -4789,9 +4825,9 @@ clearscreen_loop:
         if (!lv && !lv_paused) continue;
 
         #ifdef CONFIG_SLIM_MENUS
-        /* Focus Boxes, every 200 ms (here rather than in the zebra task: that one does not run in
+        /* Focus Boxes, every 100 ms (here rather than in the zebra task: that one does not run in
          * the x5 crop presets on the LCD, so the first test build drew no boxes there) */
-        if ((k & 1) && (focus_boxes || fb_valid))
+        if (focus_boxes || fb_valid)
             BMP_LOCK( focus_boxes_step(); )
         #endif
         
