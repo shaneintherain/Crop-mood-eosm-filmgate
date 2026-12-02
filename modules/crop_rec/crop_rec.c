@@ -7366,6 +7366,78 @@ static void slim_cover_finish(void)
     lens_display_set_dirty();
 }
 
+static void slim_cover_log_line(char * line, int len);
+
+/* V10 (test): after a format change, paint the new frame straight away from the format tables
+ * (mlv_lite_film_rect_direct) instead of waiting 0.3-0.6 s for the crop marks to follow.  Only
+ * when the readout stays the same.  When the crop marks catch up, their frame is compared with
+ * the one painted (COVER.LOG: DIRECT ... then MATCH or DIFF); on a difference theirs is painted. */
+static int slim_direct_t = 0;           /* painted directly at this time, check pending (0 = none) */
+static int slim_direct_r[4];
+
+static int slim_canvas_direct(void)
+{
+    int x1, y1, x2, y2;
+    if (!slim_canvas_wanted() || RECORDING)
+        return 0;
+    if (!mlv_lite_film_rect_direct(&x1, &y1, &x2, &y2))
+        return 0;
+
+    int waited = get_ms_clock() - slim_canvas_t0;
+    slim_canvas_pending = 0;
+    slim_cover_on = 0;
+    int n = 0;
+    while (slim_cover_task_alive && n++ < 50)
+        msleep(20);
+    if (!lv || gui_menu_shown())
+        return 1;
+    BMP_LOCK( film_canvas_paint_rect(x1, y1, x2, y2, 1); )
+    afframe_set_dirty();
+    menu_set_dirty();
+    lens_display_set_dirty();
+    /* no crop_set_dirty(): the crop marks still describe the previous frame; they redraw by
+     * themselves once mlv_lite moves them */
+
+    slim_direct_t = get_ms_clock() | 1;
+    slim_direct_r[0] = x1; slim_direct_r[1] = y1; slim_direct_r[2] = x2; slim_direct_r[3] = y2;
+    char line[96];
+    int len = snprintf(line, sizeof(line), "%08d DIRECT after=%d rect=%d,%d-%d,%d\n",
+        get_ms_clock(), waited, x1, y1, x2, y2);
+    slim_cover_log_line(line, len);
+    return 1;
+}
+
+static void slim_canvas_direct_check(void)
+{
+    if (!slim_direct_t) return;
+    int age = get_ms_clock() - slim_direct_t;
+    if (!lv || gui_menu_shown() || RECORDING) { slim_direct_t = 0; return; }
+    if (!(slim_film_marks_ready() && film_canvas_ready() == 1))
+    {
+        if (age > 3000)
+        {
+            char line[64];
+            int len = snprintf(line, sizeof(line), "%08d DIRECT no marks after 3 s\n", get_ms_clock());
+            slim_cover_log_line(line, len);
+            slim_direct_t = 0;
+        }
+        return;
+    }
+    slim_direct_t = 0;
+    int r[4];
+    film_canvas_current_rect(&r[0], &r[1], &r[2], &r[3]);
+    int same = r[0] == slim_direct_r[0] && r[1] == slim_direct_r[1] && r[2] == slim_direct_r[2] && r[3] == slim_direct_r[3];
+    char line[112];
+    int len = snprintf(line, sizeof(line), "%08d %s after=%d marks=%d,%d-%d,%d\n",
+        get_ms_clock(), same ? "MATCH" : "DIFF ", age, r[0], r[1], r[2], r[3]);
+    slim_cover_log_line(line, len);
+    if (!same)
+    {
+        BMP_LOCK( film_canvas_paint(1); )
+        crop_set_dirty(1);
+    }
+}
+
 static void slim_cover_log_line(char * line, int len)
 {
     unsigned size = 0;
@@ -7510,12 +7582,18 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         }
     }
 
+    slim_canvas_direct_check();
+
     if (slim_canvas_pending)
     {
         if (!lv || gui_menu_shown() || RECORDING)
         {
             slim_canvas_pending = 0;
             slim_cover_on = 0;
+        }
+        else if (!(slim_film_marks_ready() && film_canvas_ready() != 0) && slim_canvas_direct())
+        {
+            /* painted from the format tables (V10 test) */
         }
         else if ((slim_film_marks_ready() && film_canvas_ready() != 0) ||
                  get_ms_clock() - slim_canvas_t0 > SLIM_CANVAS_WAIT_MS)

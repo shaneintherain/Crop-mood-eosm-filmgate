@@ -7432,6 +7432,10 @@ static void close_canon_menu()
 #if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
     if (lv && CURRENT_GUI_MODE == 99 && !RECORDING_H264)
     {
+        /* keep Canon's layer off through the switch (see idle_kill_flicker_hold) */
+#ifdef CONFIG_KILL_FLICKER
+        idle_kill_flicker_hold(1000);
+#endif
         menu_black_both();
         bmp_on();
         SetGUIRequestMode(0);

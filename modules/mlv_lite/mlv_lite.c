@@ -720,12 +720,8 @@ static int film_frame_possible(void)
 /* raw rows the recorded window sits higher than the centred frame at 48 fps (958-row readout), negative = up */
 #define FILM_48FPS_UP_ROWS_958 (-39)
 
-static int film_frame_rect(int * x, int * y, int * w, int * h)
+static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, int * w, int * h)
 {
-    if (!film_frame_possible())
-        return 0;
-
-    int f = film_display_format();
 
     /* readout width and LCD scale numerator / denominator, from the shared table */
     const struct film_readout * ro = &film_readouts[film_frames[f].readout];
@@ -777,11 +773,54 @@ static int film_frame_rect(int * x, int * y, int * w, int * h)
     return 1;
 }
 
+static int film_frame_rect(int * x, int * y, int * w, int * h)
+{
+    if (!film_frame_possible())
+        return 0;
+    return film_frame_rect_res(film_display_format(), res_x, res_y, x, y, w, h);
+}
+
 /* The frame refresh_cropmarks() last handed to the crop marks (same clamping), kept so Kill Global Draw
  * can draw the same black bars when the picture is not a Film Format one (anamorphic, other presets) */
 static int cm_valid = 0;
 static int cm_x, cm_y, cm_w, cm_h;
 static int cm_res_w, cm_res_h;      /* the recorded size the crop marks were placed for */
+static int cm_frame = 0;            /* the film frame they were placed for (0 = none) */
+
+/* crop_rec (V10): the frame for the film frame selected now, straight from the format tables, without
+ * waiting 0.3-0.6 s for the raw buffer and the crop marks to follow a format change.  The recorded
+ * size is the frame's size (height aligned as the recorder aligns it); the readout geometry
+ * (raw_info, max_res) is the current one, so this is only done when the new frame uses the same
+ * readout as the frame the crop marks were last placed for (no Live View restart in between).
+ * Picture area x1..x2, y1..y2, clamped like set_movie_cropmarks().  0 = not possible. */
+static int film_align_res_y(int rx, int ry, int max_y);
+static int film_format_effective(void);
+int mlv_lite_film_rect_direct(int * x1, int * y1, int * x2, int * y2)
+{
+    if (!film_frame_possible() || !cm_valid || cm_frame <= 0 || cm_frame >= COUNT(film_frames))
+        return 0;
+    int f = film_display_format();
+    if (f <= 0 || f >= COUNT(film_frames) || film_frames[f].readout != film_frames[cm_frame].readout)
+        return 0;
+    /* the recorded size exactly as refresh_raw_settings() will set it */
+    int e = film_format_effective();
+    if (e <= 0 || e >= COUNT(film_frames) || !film_frame_sampling_ok(e) || !max_res_x || !max_res_y)
+        return 0;
+    int fw = film_frames[e].w, fh = film_frames[e].h;
+    if (fw > max_res_x) { fh = fh * max_res_x / fw; fw = max_res_x; }
+    int rx = fw & ~7;
+    int ry = film_align_res_y(rx, fh, max_res_y);
+    int x, y, w, h;
+    if (!film_frame_rect_res(f, rx, ry, &x, &y, &w, &h))
+        return 0;
+    x = COERCE(x, os.x0 + 1, os.x_max - 1);
+    y = COERCE(y, os.y0 + 2, os.y_max - 2);
+    w = COERCE(w, 0, os.x_max - 2 - x);
+    h = COERCE(h, 0, os.y_max - 4 - y);
+    *x1 = x; *x2 = x + w;
+    *y1 = y; *y2 = y + h;
+    return 1;
+}
 
 /* crop_rec: after a format change, the frame is painted only once the crop marks are placed
  * for the new recorded size (until then they still describe the previous frame) */
@@ -847,6 +886,7 @@ static void refresh_cropmarks()
         cm_h = COERCE(h, 0, os.y_max - 4 - cm_y);
         cm_res_w = res_x;
         cm_res_h = res_y;
+        cm_frame = film_frame_possible() ? film_display_format() : 0;
         cm_valid = 1;
     }
 }

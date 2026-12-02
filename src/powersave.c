@@ -436,6 +436,19 @@ void idle_kill_flicker()
 #define KILL_FLICKER_HOLD_MS 1500
 static volatile int kill_flicker_hold_until = 0;
 
+/* V10: only (re)arm the hold that keeps Canon's overlay layer off, without touching the screen.
+ * Used by close_canon_menu() BEFORE it leaves dialog 99: until Canon has left it, CURRENT_GUI_MODE
+ * is still 99, so liveview_canon_ui_open() said "Canon is showing a screen of its own" and the
+ * step below switched Canon's layer back on: its Live View screen (exposure strip, x5 box) over
+ * the bare picture flashed for ~3 frames as the menu closed (Atomos, V10). */
+void idle_kill_flicker_hold(int ms)
+{
+    int until = get_ms_clock() + ms;
+    if ((int)(until - kill_flicker_hold_until) > 0)
+        kill_flicker_hold_until = until;
+    canon_gui_disable_front_buffer();
+}
+
 void idle_kill_flicker_after_menu()
 {
     extern int kill_canon_gui_mode;
