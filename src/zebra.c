@@ -114,6 +114,10 @@ static int zebra_color_word_row(int c, int y);
 static void spotmeter_step();
 static int zebra_rgb_color(int underexposed, int clipR, int clipG, int clipB, int y);
 static int zebra_rgb_solid_color(int underexposed, int clipR, int clipG, int clipB);
+#ifdef CONFIG_SLIM_MENUS
+static int zebra_slim_wanted(void);
+static void zebra_slim_draw(void);
+#endif
 
 //~ static void defish_draw_play();
 
@@ -798,9 +802,9 @@ hist_build()
         hist_build_raw();
     }
 #if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_WAVEFORM)
-    else if (monitoring_enabled(waveform_draw) && can_use_raw_overlays())
+    else if ((monitoring_enabled(waveform_draw) || zebra_slim_wanted()) && can_use_raw_overlays())
     {
-        waveform_build_raw_slim();
+        waveform_build_raw_slim();   /* the shared RAW scan (waveform and/or zebras) */
     }
 #endif
     #endif
@@ -1265,6 +1269,101 @@ static void FAST draw_zebras_raw_lv_cells(uint8_t * bvram, uint8_t * bvram_mirro
                     *bp = *mp = c;
                 }
             }
+        }
+    }
+}
+#endif
+
+#ifdef CONFIG_SLIM_MENUS
+/* Slim RAW zebras from the shared monitoring scan (V10 test 2).  The
+ * histogram / waveform scan already reads the RAW frame on a 4 px grid; each
+ * sample now also marks one 4x4 px zebra cell (8x4 while recording, when the
+ * scan is coarser).  No second pass over the RAW frame, and the cells are
+ * drawn at the monitoring refresh (about 10 a second, 4 while recording),
+ * redrawing only what differs from the screen. */
+#define ZM_W ((BMP_W_PLUS - BMP_W_MINUS) / 4)
+#define ZM_H ((BMP_H_PLUS - BMP_H_MINUS) / 4 + 1)
+static uint8_t * zmask;          /* per cell: 8 under, 4 R, 2 G, 1 B clipped */
+static int zm_valid;             /* the mask was filled by the last scan */
+static int zm_x_step;            /* scan x step: 4 or 8 px */
+static int zm_noise_bin;
+static int zm_under;
+
+static int zebra_slim_wanted(void)
+{
+    return lv && monitoring_enabled(zebra_draw) && RAW_ZEBRA_ENABLE &&
+           can_use_raw_overlays() && lv_luma_is_accurate() &&
+           (zebra_rec || NOT_RECORDING) &&
+           !slim_hide_zebras_during_dual_iso_recording() &&
+           !WF_FULL_ACTIVE && !gui_menu_shown();
+}
+
+int zebra_slim_scan_begin(int x_step, int y_step)
+{
+    zm_valid = 0;
+    if (!zebra_slim_wanted() || y_step != 4) return 0;
+    if (!zmask) zmask = malloc(ZM_W * ZM_H);
+    if (!zmask) return 0;
+    memset(zmask, 0, ZM_W * ZM_H);
+    zm_x_step = x_step;
+    zm_under = (zebra_draw == ZEBRA_MODE_OVER_UNDER);
+    /* the noise floor, as the histogram defines it */
+    zm_noise_bin = COERCE((1200 - raw_info.dynamic_range) * (HIST_WIDTH - 1) / 1200,
+                          0, HIST_WIDTH - 1);
+    zm_valid = 1;
+    return 1;
+}
+
+void zebra_slim_scan_pixel(int bmp_x, int bmp_y, int ev_r, int ev_g, int ev_b, int dark)
+{
+    int cx = (bmp_x - BMP_W_MINUS) >> 2;
+    int cy = (bmp_y - BMP_H_MINUS) >> 2;
+    if (cx < 0 || cy < 0 || cy >= ZM_H || cx >= ZM_W) return;
+    int top = HIST_WIDTH - 1;
+    int code = (ev_r == top ? 4 : 0) | (ev_g == top ? 2 : 0) | (ev_b == top ? 1 : 0);
+    if (!code && zm_under && (dark || ev_g <= zm_noise_bin)) code = 8;
+    zmask[cy * ZM_W + cx] = code;
+    if (zm_x_step == 8 && cx + 1 < ZM_W)
+        zmask[cy * ZM_W + cx + 1] = code;
+}
+
+static void zebra_slim_draw(void)
+{
+    if (!zm_valid || !zmask) return;
+    if (!zebra_slim_wanted()) return;
+    uint8_t * const bvram = bmp_vram_real();
+    uint8_t * const mirror = get_bvram_mirror();
+    if (!bvram || !mirror) return;
+
+    /* whole cells inside the film frame's picture area only */
+    int x1 = os.x0, x2 = os.x_max - 1, y1 = os.y0, y2 = os.y_max - 1;
+    int fx1, fy1, fx2, fy2;
+    if (film_canvas_current_rect(&fx1, &fy1, &fx2, &fy2) && fx2 > fx1 && fy2 > fy1)
+    {
+        x1 = fx1; x2 = fx2; y1 = fy1; y2 = fy2;
+    }
+    int cx0 = (x1 - BMP_W_MINUS + 3) >> 2;
+    int cx1 = (x2 + 1 - BMP_W_MINUS) >> 2;      /* exclusive */
+    int ya = MAX(y1, BMP_H_MINUS), yb = MIN(y2, BMP_H_PLUS - 1);
+    cx0 = MAX(cx0, 0); cx1 = MIN(cx1, ZM_W);
+
+    for (int y = ya; y <= yb; y++)
+    {
+        int cy = (y - BMP_H_MINUS) >> 2;
+        if (cy >= ZM_H) break;
+        const uint8_t * mrow = zmask + cy * ZM_W;
+        uint32_t * brow = (uint32_t *)(bvram  + BM_R(y) + BMP_W_MINUS);
+        uint32_t * irow = (uint32_t *)(mirror + BM_R(y) + BMP_W_MINUS);
+        for (int cx = cx0; cx < cx1; cx++)
+        {
+            int code = mrow[cx];
+            uint32_t c = code ? zebra_rgb_solid_color(code & 8, code & 4, code & 2, code & 1) : 0;
+            uint32_t * bp = brow + cx;
+            uint32_t * mp = irow + cx;
+            if (*bp == c && *mp == c) continue;                       /* already right */
+            if (*bp != 0 && *bp != *mp) { little_cleanup(bp, mp); continue; }  /* another overlay */
+            if (*mp & 0x80808080) continue;                           /* frame / mask */
+            *bp = *mp = c;
         }
     }
 }
@@ -1912,6 +2011,12 @@ static void draw_zebras( int Z )
     if (zd)
     {
         #ifdef FEATURE_RAW_ZEBRAS
+#ifdef CONFIG_SLIM_MENUS
+        /* Slim Live View: RAW zebras come from the shared monitoring scan
+         * (zebra_slim_draw, in the overlay task), not from a pass of their own. */
+        if (lv && RAW_ZEBRA_ENABLE && can_use_raw_overlays())
+            return;
+#endif
         if (RAW_ZEBRA_ENABLE && can_use_raw_overlays())
         {
             if (raw_overlay_calibration_ready())
@@ -5190,9 +5295,12 @@ void draw_histogram_and_waveform(int allow_play)
 #if defined(FEATURE_VECTORSCOPE)
         || vectorscope_should_draw()
 #endif
+#ifdef CONFIG_SLIM_MENUS
+        || zebra_slim_wanted()
+#endif
         )
     {
-        hist_build(); /* also updates waveform and vectorscope */
+        hist_build(); /* also updates waveform and vectorscope (and Slim RAW zebras) */
     }
 #endif
     
@@ -5200,6 +5308,11 @@ void draw_histogram_and_waveform(int allow_play)
     if (!get_global_draw()) return;
     if (!liveview_display_idle() && !(PLAY_OR_QR_MODE && allow_play) && !gui_menu_shown()) return;
     if (is_zoom_mode_so_no_zebras()) return;
+
+#ifdef CONFIG_SLIM_MENUS
+    /* zebras first, so the graphs end up on top of them */
+    BMP_LOCK( zebra_slim_draw(); )
+#endif
 
     int screen_layout = get_screen_layout();
     int hist_scale = histogram_touch_scale();
@@ -5792,8 +5905,7 @@ livev_hipriority_task( void* unused )
                 BMP_LOCK(
                     if (lv)
                         draw_zebra_and_focus(
-                            /* zebras: every 2nd pass in standby (was every 3rd), 3rd while recording */
-                            k % (focus_peaking ? 5 : (RECORDING ? 3 : 2)) == 0,
+                            k % (focus_peaking ? 5 : 3) == 0, /* zebras retain their normal refresh rate */
                             k % (RECORDING ? 3 : 2) == 1  /* should redraw focus peaking? */
                         );
                 )
@@ -5861,7 +5973,8 @@ static void loprio_sleep()
     /* This sleep runs twice per overlay pass.  With Histogram or Waveform on:
      * about 10 refreshes a second in standby, 4 while recording (was 2.5
      * and 2).  Otherwise the old pace. */
-    if (monitoring_enabled(hist_draw) || monitoring_enabled(waveform_draw))
+    if (monitoring_enabled(hist_draw) || monitoring_enabled(waveform_draw) ||
+        monitoring_enabled(zebra_draw))
         msleep(RECORDING ? 125 : 50);
     else
         msleep(RECORDING ? 250 : 200);

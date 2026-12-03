@@ -77,6 +77,9 @@ void hist_invalidate_r2ev_cache(void);
 #if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_WAVEFORM)
 void waveform_slim_scan_begin(void);
 void waveform_slim_scan_range(int bmp_lo, int bmp_hi);
+/* RAW zebras drawn from the shared monitoring scan (zebra.c) */
+int zebra_slim_scan_begin(int x_step, int y_step);
+void zebra_slim_scan_pixel(int bmp_x, int bmp_y, int ev_r, int ev_g, int ev_b, int dark);
 void waveform_slim_scan_pixel(int bmp_j, int ev_bin, int r_clip, int g_clip, int b_clip);
 int waveform_slim_using_raw_scan(void);
 void waveform_build_raw_slim(void);
