@@ -575,12 +575,17 @@ int monitoring_graph_touch_toggle(int x, int y)
 {
     if (histogram_touch_toggle_at(x, y))
     {
+#ifdef CONFIG_SLIM_MENUS
+        /* Slim: the tap is only recorded; the overlay task resizes/moves the
+         * graph and repaints the film frame exactly where it used to be. */
+#else
         /* histogram_touch_toggle_at already clears the previous footprint.
          * The normal overlay task will draw the new size without asking Canon
          * to redraw its dialog/front buffer.  The cleared area can also hold part of
          * the white video frame (crop marks), and that clear also wipes the saved copy of
          * the crop marks: mark the saved copy invalid so they are rebuilt, not just re-copied. */
         monitoring_graph_restore_frame();
+#endif
         return 1;
     }
 
@@ -4704,6 +4709,104 @@ int should_draw_bottom_graphs()
     return 0;
 }
 
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_HISTOGRAM)
+#define HIST_EDGE 5   /* px between the graph and the frame / bar edges */
+
+/* Where the histogram goes in Live View: in its corner of the film frame,
+ * HIST_EDGE px in from the frame edges.  When the black band above/below a
+ * narrow frame (2.35:1 etc.) has room for it, it goes in the black instead,
+ * centred between the frame line and the info bar. */
+#define HIST_MIN_BAND_H 32   /* shortest graph worth fitting into a black band */
+
+static void hist_slim_place(int w, int scale, int * px, int * py, int * ph)
+{
+    int bar_top = get_ml_topbar_pos() + 32;   /* first row under the top bar */
+    int bar_bot = get_ml_bottombar_pos();     /* first row of the bottom bar */
+    int x1, y1, x2, y2;
+    if (!film_canvas_current_rect(&x1, &y1, &x2, &y2) || x2 <= x1 || y2 <= y1)
+    {
+        x1 = os.x0; x2 = os.x_max - 1;
+        y1 = bar_top; y2 = bar_bot - 1;
+    }
+
+    int corner = COERCE(hist_corner, 0, 3);
+    if (corner == 3 && monitoring_enabled(waveform_draw))
+        corner = 0;   /* bottom left belongs to the waveform */
+    int right  = (corner == 0 || corner == 1);
+    int bottom = (corner == 0 || corner == 3);
+
+    /* the graph's x is rounded down to a multiple of 4 when drawn */
+    int x = right ? (x2 + 1 - HIST_EDGE - w) : ((x1 + HIST_EDGE + 3) & ~3);
+
+    /* black band between the frame line and the info bar on this side */
+    int band_y = bottom ? (y2 + 1 + FILM_LINE_W) : bar_top;
+    int band_h = bottom ? (bar_bot - band_y) : (y1 - FILM_LINE_W - bar_top);
+
+    int h = hist_height * scale;
+    int y;
+    if (band_h >= h + 2 * HIST_EDGE)
+    {
+        y = band_y + (band_h - h) / 2;              /* fits: centred in the black */
+    }
+    else if (scale == 1 && band_h - 2 * HIST_EDGE >= HIST_MIN_BAND_H)
+    {
+        h = band_h - 2 * HIST_EDGE;                 /* a little shorter, still in the black */
+        y = band_y + HIST_EDGE;
+    }
+    else if (bottom)
+    {
+        y = MIN(y2, bar_bot - 1) + 1 - HIST_EDGE - h;   /* inside the frame corner */
+    }
+    else
+    {
+        y = MAX(y1, bar_top) + HIST_EDGE;
+    }
+
+    *px = COERCE(x, MAX(os.x0, 0), os.x_max - w);
+    *py = COERCE(y, MAX(os.y0, 0), BMP_H_PLUS - h);
+    *ph = h / scale;
+}
+
+/* Remember where the graph was drawn.  When it moves or changes size, paint
+ * the old spot back exactly as the film frame shows it (black mask, white
+ * line, clear picture) so nothing of the mask or the line goes missing. */
+static int hist_fp_x = -1, hist_fp_y, hist_fp_w, hist_fp_h;
+static int hist_fp_dirty;   /* an old spot still waits to be repainted */
+static int hist_fp_old_x, hist_fp_old_y, hist_fp_old_w, hist_fp_old_h;
+
+static void hist_slim_footprint(int x, int y, int w, int h)
+{
+    x &= ~3;
+    if (hist_fp_x >= 0 &&
+        (x != hist_fp_x || y != hist_fp_y || w != hist_fp_w || h != hist_fp_h))
+    {
+        hist_fp_dirty = 1;
+        hist_fp_old_x = hist_fp_x; hist_fp_old_y = hist_fp_y;
+        hist_fp_old_w = hist_fp_w; hist_fp_old_h = hist_fp_h;
+    }
+    hist_fp_x = x; hist_fp_y = y; hist_fp_w = w; hist_fp_h = h;
+
+    if (hist_fp_dirty)
+    {
+        /* waits (graph is redrawn on top right after) until the frame is
+         * known and current; never falls back to a see-through hole */
+        if (film_canvas_restore_area(hist_fp_old_x, hist_fp_old_y,
+                                     hist_fp_old_w, hist_fp_old_h))
+        {
+            hist_fp_dirty = 0;
+            lens_display_set_dirty();   /* info bars / REC border, if touched */
+        }
+    }
+}
+
+/* Drawn somewhere the footprint must not follow (menu, playback): forget it. */
+static void hist_slim_footprint_forget(void)
+{
+    hist_fp_x = -1;
+    hist_fp_dirty = 0;
+}
+#endif
+
 void draw_histogram_and_waveform(int allow_play)
 {
 #ifdef CONFIG_SLIM_MENUS
@@ -4741,6 +4844,25 @@ void draw_histogram_and_waveform(int allow_play)
     if( monitoring_enabled(hist_draw) && !WAVEFORM_FULLSCREEN)
     {
         extern int console_visible;
+#ifdef CONFIG_SLIM_MENUS
+        histogram_touch_poll();
+        hist_scale = histogram_touch_scale();
+        if (lv && !gui_menu_shown() && !console_visible)
+        {
+            int hw = HIST_WIDTH * hist_scale;
+            int hx, hy, hh1;
+            hist_slim_place(hw, hist_scale, &hx, &hy, &hh1);
+            BMP_LOCK(
+                hist_slim_footprint(hx, hy, hw, hh1 * hist_scale);
+                hist_slim_draw_height = hh1;
+                hist_draw_image(hx, hy, hist_scale);
+                hist_slim_draw_height = hist_height;
+            )
+        }
+        else
+        {
+            hist_slim_footprint_forget();
+#endif
         #ifdef CONFIG_4_3_SCREEN
         if (PLAY_OR_QR_MODE)
             BMP_LOCK( hist_draw_image( os.x0 + 500,  1, hist_scale); )
@@ -4758,6 +4880,9 @@ void draw_histogram_and_waveform(int allow_play)
         else
             BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH * hist_scale - 5,
                                        os.y0 + 100, hist_scale); )
+#ifdef CONFIG_SLIM_MENUS
+        }
+#endif
     }
 #endif
 
@@ -5302,7 +5427,14 @@ static void loprio_sleep()
         (monitoring_enabled(waveform_draw) && monitoring_precision(waveform_draw));
     /* Histogram, waveform and similar low-priority overlays need not run
      * at their idle cadence while the recorder is writing frames. */
-    msleep(RECORDING ? 250 : (fast_refresh ? 100 : 200));
+    (void) fast_refresh;
+    /* This sleep runs twice per overlay pass.  With Histogram or Waveform on:
+     * about 10 refreshes a second in standby, 4 while recording (was 2.5
+     * and 2).  Otherwise the old pace. */
+    if (monitoring_enabled(hist_draw) || monitoring_enabled(waveform_draw))
+        msleep(RECORDING ? 125 : 50);
+    else
+        msleep(RECORDING ? 250 : 200);
 #else
     msleep(200);
 #endif

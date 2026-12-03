@@ -47,6 +47,11 @@ hist_draw_image(
 
 int histogram_touch_toggle_at(int x, int y);
 int histogram_touch_scale(void);
+#ifdef CONFIG_SLIM_MENUS
+extern int hist_corner;
+int histogram_touch_poll(void);
+extern int hist_slim_draw_height;
+#endif
 
 int raw_hist_get_percentile_level(int percentile, int gray_projection, int speed);
 int raw_hist_get_percentile_levels(int* percentiles_x10, int* output_raw_values, int n, int gray_projection, int speed);
