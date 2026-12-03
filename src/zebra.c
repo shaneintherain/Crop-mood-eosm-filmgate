@@ -4710,7 +4710,8 @@ int should_draw_bottom_graphs()
 }
 
 #if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_HISTOGRAM)
-#define HIST_EDGE 5   /* px between the graph and the frame / bar edges */
+#define HIST_EDGE      15  /* px between the graph and the frame edges in its corner */
+#define HIST_BAND_EDGE  5  /* smaller margin inside a narrow frame's black band */
 
 /* Where the histogram goes in Live View: in its corner of the film frame,
  * HIST_EDGE px in from the frame edges.  When the black band above/below a
@@ -4736,7 +4737,8 @@ static void hist_slim_place(int w, int scale, int * px, int * py, int * ph)
     int bottom = (corner == 0 || corner == 3);
 
     /* the graph's x is rounded down to a multiple of 4 when drawn */
-    int x = right ? (x2 + 1 - HIST_EDGE - w) : ((x1 + HIST_EDGE + 3) & ~3);
+    /* (+1: the graph has a 1 px border around it) */
+    int x = right ? (x2 - HIST_EDGE - w) : ((x1 + HIST_EDGE + 1 + 3) & ~3);
 
     /* black band between the frame line and the info bar on this side */
     int band_y = bottom ? (y2 + 1 + FILM_LINE_W) : bar_top;
@@ -4744,14 +4746,14 @@ static void hist_slim_place(int w, int scale, int * px, int * py, int * ph)
 
     int h = hist_height * scale;
     int y;
-    if (band_h >= h + 2 * HIST_EDGE)
+    if (band_h >= h + 2 * HIST_BAND_EDGE)
     {
         y = band_y + (band_h - h) / 2;              /* fits: centred in the black */
     }
-    else if (scale == 1 && band_h - 2 * HIST_EDGE >= HIST_MIN_BAND_H)
+    else if (scale == 1 && band_h - 2 * HIST_BAND_EDGE >= HIST_MIN_BAND_H)
     {
-        h = band_h - 2 * HIST_EDGE;                 /* a little shorter, still in the black */
-        y = band_y + HIST_EDGE;
+        h = band_h - 2 * HIST_BAND_EDGE;            /* a little shorter, still in the black */
+        y = band_y + HIST_BAND_EDGE;
     }
     else if (bottom)
     {
@@ -4759,7 +4761,7 @@ static void hist_slim_place(int w, int scale, int * px, int * py, int * ph)
     }
     else
     {
-        y = MAX(y1, bar_top) + HIST_EDGE;
+        y = MAX(y1, bar_top) + HIST_EDGE + 1;
     }
 
     *px = COERCE(x, MAX(os.x0, 0), os.x_max - w);
@@ -4776,7 +4778,8 @@ static int hist_fp_old_x, hist_fp_old_y, hist_fp_old_w, hist_fp_old_h;
 
 static void hist_slim_footprint(int x, int y, int w, int h)
 {
-    x &= ~3;
+    /* the drawn area: the graph plus its 1 px border all round */
+    x = (x & ~3) - 1; y -= 1; w += 2; h += 2;
     if (hist_fp_x >= 0 &&
         (x != hist_fp_x || y != hist_fp_y || w != hist_fp_w || h != hist_fp_h))
     {
