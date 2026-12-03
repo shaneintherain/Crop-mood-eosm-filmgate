@@ -359,8 +359,32 @@ static int focus_boxes = 0;
  * every 3 s with the value printed on screen, to film and review.  Plus a
  * black-and-white picture and an attempt at the HDMI filter register
  * (0xC0F1423C on the 5D3; unknown on the EOS M). */
-#define FOCUS_LAB_N (3 + 24 + 12)
+/* The distinct looks found by the full 4096-value sweep (V10): only the
+ * low byte matters, 0x80 switches the filter on, the two lowest bits show
+ * no visible change.  D7/C3 are kept to check those bits by eye. */
+static const int focus_lab_looks[] = {
+    0x000,  /* off */
+    0x0D4,  /* Sharper Image */
+    0x0D7,  /* Sharper Image, lowest bits on */
+    0x0A4,  /* brighter, more contrast */
+    0x090,  /* high-key, contrast kept */
+    0x094,  /* high-key, flatter */
+    0x098,  /* high-key, flatter still */
+    0x080,  /* high-key, posterised */
+    0x08C,  /* very high-key, flat */
+    0x0AF,  /* very high-key */
+    0x0B4,  /* darker, warmer */
+    0x0B0,  /* dark, warm */
+    0x0F4,  /* very dark red */
+    0x0C0,  /* Edge Detect */
+    0x0C3,  /* Edge Detect, lowest bits on */
+    0x0D0,  /* edge family */
+    0x0E0,  /* edge family */
+    0x0F0,  /* edge family */
+};
+#define FOCUS_LAB_N ((int) COUNT(focus_lab_looks))
 static int focus_lab_list[FOCUS_LAB_N];
+static int focus_lab_list_built;
 int focus_lab_idx = 0;
 int focus_lab_auto = 0;          /* 0 OFF, 1 list every 3 s, 2 sweep a part, 3 sweep all */
 int focus_lab_range = 0;         /* sweep: 0x000-0x1FF ... 0xE00-0xFFF */
@@ -368,23 +392,20 @@ static int focus_lab_sweep_pos = -1;   /* -1: not started */
 static int focus_lab_sweep_done;
 int focus_lab_bw = 0;
 int focus_lab_hdmi = 0;
+int focus_lab_dump = 0;          /* Lab Dump: write register snapshots */
+static int focus_lab_dump_key = -1, focus_lab_dump_due, focus_lab_dump_n;
 int focus_lab_active(void);
 
 static void focus_lab_build_list(void)
 {
-    int n = 0;
-    focus_lab_list[n++] = 0x4D4;           /* Sharper Image */
-    focus_lab_list[n++] = 0x4C0;           /* Edge Detect */
-    focus_lab_list[n++] = 0x100;           /* almost nothing set */
-    for (int b = 0; b < 24; b++)           /* Sharper Image, one bit changed */
-        focus_lab_list[n++] = 0x4D4 ^ (1 << b);
-    for (int b = 0; b < 12; b++)           /* Edge Detect, one bit changed */
-        focus_lab_list[n++] = 0x4C0 ^ (1 << b);
+    for (int i = 0; i < FOCUS_LAB_N; i++)
+        focus_lab_list[i] = focus_lab_looks[i];
+    focus_lab_list_built = 1;
 }
 
 int focus_lab_value(void)
 {
-    if (!focus_lab_list[0]) focus_lab_build_list();
+    if (!focus_lab_list_built) focus_lab_build_list();
     if (focus_lab_auto == 2 && focus_lab_sweep_pos >= 0)
         return (COERCE(focus_lab_range, 0, 7) << 9) | (focus_lab_sweep_pos & 511);
     if (focus_lab_auto == 3 && focus_lab_sweep_pos >= 0)
@@ -451,6 +472,52 @@ static MENU_UPDATE_FUNC(focus_lab_value_display)
     MENU_SET_VALUE("0x%06X  (%d of %d)", focus_lab_value(), focus_lab_idx + 1, FOCUS_LAB_N);
 }
 
+/* Lab Dump (V10 test): a read-only snapshot of the image/display engine
+ * registers (Canon's shadow copy, 0xC0F00000-0xC0F3FFFF, non-zero values
+ * only) appended to ML/LOGS/REGDUMP.LOG.  Taken 1 s after each change of
+ * zoom (x1/x5/x10), Lab value or HDMI, so Canon's own x5/x10 sharpening
+ * settings can be compared with x1. */
+static void focus_lab_write_dump(void)
+{
+    const int cap = 768 * 1024;
+    char * buf = fio_malloc(cap);
+    if (!buf) return;
+    int len = snprintf(buf, cap,
+        "=== dump %d  zoom x%d  filter 0x%03X  hdmi %d  rec %d  t %d ms\n",
+        ++focus_lab_dump_n, lv_dispsize, focus_lab_value(),
+        EXT_MONITOR_CONNECTED ? 1 : 0, RECORDING ? 1 : 0, get_ms_clock());
+    for (uint32_t a = 0xC0F00000; a < 0xC0F40000; a += 4)
+    {
+        uint32_t v = shamem_read(a);
+        if (!v) continue;
+        if (len > cap - 64) { len += snprintf(buf + len, cap - len, "(truncated)\n"); break; }
+        len += snprintf(buf + len, cap - len, "%08X %08X\n", (unsigned) a, (unsigned) v);
+    }
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/REGDUMP.LOG");
+    if (f)
+    {
+        FIO_WriteFile(f, buf, len);
+        FIO_CloseFile(f);
+    }
+    fio_free(buf);
+}
+
+static void focus_lab_dump_step(int now)
+{
+    if (!focus_lab_dump) { focus_lab_dump_key = -1; return; }
+    int key = (lv_dispsize << 16) | (focus_lab_value() << 1) | (EXT_MONITOR_CONNECTED ? 1 : 0);
+    if (key != focus_lab_dump_key)
+    {
+        focus_lab_dump_key = key;
+        focus_lab_dump_due = now + 1000;   /* let the picture settle */
+    }
+    if (focus_lab_dump_due && now >= focus_lab_dump_due)
+    {
+        focus_lab_dump_due = 0;
+        focus_lab_write_dump();
+    }
+}
+
 /* Called often from the display-filter task (tweaks.c): Lab Auto stepping
  * and the value printed on screen, so a filmed run can be reviewed. */
 void focus_lab_tick(void)
@@ -462,6 +529,7 @@ void focus_lab_tick(void)
         return;
     }
     int now = get_ms_clock();
+    focus_lab_dump_step(now);
     if (focus_lab_auto == 1 && now - last_step >= 3000)
     {
         focus_lab_idx = (focus_lab_idx + 1) % FOCUS_LAB_N;
@@ -507,8 +575,9 @@ void focus_lab_tick(void)
         BMP_LOCK(
             bmp_printf(FONT(FONT_MED, COLOR_WHITE, COLOR_BLACK),
                        os.x0 + 24, get_ml_topbar_pos() + 44,
-                       " LAB 0x%06X  %2d/%d%s ", focus_lab_value(), focus_lab_idx + 1, FOCUS_LAB_N,
-                       focus_lab_auto ? "  AUTO" : "");
+                       " LAB 0x%03X  %2d/%d%s%s ", focus_lab_value(), focus_lab_idx + 1, FOCUS_LAB_N,
+                       focus_lab_auto ? "  AUTO" : "",
+                       focus_lab_dump ? (focus_lab_dump_due ? "  DUMP..." : "  DUMP OK") : "");
         )
     }
 }
@@ -3920,8 +3989,8 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_DICE,
         .edit_mode = EM_INLINE_ADJUST,
         .shidden = 1,
-        .help = "Filter Lab: 0x4D4 Sharper Image, 0x4C0 Edge Detect, then",
-        .help2 = "one bit changed at a time. Half-shutter: normal picture.",
+        .help = "Filter Lab: the distinct looks from the full sweep (000 off,",
+        .help2 = "0D4 Sharper Image, 0C0 Edge Detect). Half-shutter: normal picture.",
     },
     {
         .name = "Lab Auto",
@@ -3967,6 +4036,17 @@ struct menu_entry zebra_menus[] = {
         .shidden = 1,
         .help = "Filter Lab: also try the 5D3's HDMI filter register (0xC0F1423C).",
         .help2 = "Experimental: may do nothing, or something odd, on the EOS M.",
+    },
+    {
+        .name = "Lab Dump",
+        .priv = &focus_lab_dump,
+        .select = focus_lab_toggle,
+        .max = 1,
+        .choices = CHOICES("OFF", "Auto"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .shidden = 1,
+        .help = "Filter Lab: register snapshot to ML/LOGS/REGDUMP.LOG, 1 s after",
+        .help2 = "each change of zoom (x1/x5/x10), Lab Value or HDMI. Read-only.",
     },
 #else
     {
@@ -6393,6 +6473,7 @@ static void zebra_init()
     menu_move_entry_after("Overlay", "Lab Sweep Part", "Lab Auto");
     menu_move_entry_after("Overlay", "Lab B&W",     "Lab Sweep Part");
     menu_move_entry_after("Overlay", "Lab HDMI",    "Lab B&W");
+    menu_move_entry_after("Overlay", "Lab Dump",    "Lab HDMI");
     menu_move_entry_after("Overlay", "Waveform", "False Color");
     #endif
     menu_add( "Debug", livev_dbg_menus, COUNT(livev_dbg_menus) );
