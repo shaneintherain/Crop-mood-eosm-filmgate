@@ -1523,43 +1523,38 @@ static int waveform_slim_color(uint32_t count)
     return waveform_bg;
 }
 
-/* Full-screen waveform: fills the box x,y,w,h (w a multiple of 4), with its
- * clip dots in a lane at the right edge of the box. */
+/* Full-screen waveform: the trace fills the whole box x,y,w,h (the film
+ * frame's picture area; the frame line is its border), with the clip dots
+ * drawn over it at the right edge. */
 static void waveform_draw_full(int x, int y, int w, int h)
 {
     uint8_t * const bvram = bmp_vram();
     if (!bvram || !waveform) return;
     waveform_build_col_src();
-
-    const int lane = 20;
-    int gw = w - lane;
-    if (gw < 32 || h < 32) return;
+    if (w < 32 || h < 32) return;
 
     waveform_touch_x = x; waveform_touch_y = y;
     waveform_touch_w = w; waveform_touch_h = h;
 
     static uint8_t col_of[1024];
-    gw = MIN(gw, 1024);
+    int gw = MIN(w, 1024);
     for (int ox = 0; ox < gw; ox++)
         col_of[ox] = wf_col_src[ox * WAVEFORM_WIDTH / gw];
 
     for (int oy = 0; oy < h; oy++)
     {
         int yb = y + oy;
-        if (yb < 0 || yb >= BMP_H_PLUS) continue;
+        if (yb < BMP_H_MINUS || yb >= BMP_H_PLUS) continue;
         uint8_t * row = bvram + x + yb * BMPPITCH;
         int r = WAVEFORM_HEIGHT - 1 - oy * WAVEFORM_HEIGHT / h;
         const uint8_t * src = waveform + r * WAVEFORM_WIDTH;
         for (int ox = 0; ox < gw; ox++)
             row[ox] = waveform_slim_color(src[col_of[ox]]);
-        for (int ox = gw; ox < w; ox++)
-            row[ox] = waveform_bg;
     }
-    bmp_draw_rect(60, x, y, w, h);
 
     /* clip dots, evenly spaced, same size as everywhere else */
     uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
-    int dx = x + gw + lane / 2 - 1;
+    int dx = x + w - 14;
     int ym = y + h / 2, step = 16;
     if (waveform_clip_r > threshold) monitoring_fill_dot(dx, ym - step, 5, COLOR_RED);
     if (waveform_clip_g > threshold) monitoring_fill_dot(dx, ym,        5, COLOR_GREEN2);
@@ -4915,8 +4910,9 @@ static void graph_slim_place(int corner, int ext_l, int ext_t, int ext_w, int ex
     x = right ? (x & ~3) : ((x + 3) & ~3);   /* round towards the inside */
     int y = by + ext_t;
 
-    *px = COERCE(x, MAX(os.x0, 0) + ext_l, BMP_W_PLUS - ext_w + ext_l);
-    *py = COERCE(y, MAX(os.y0, 0) + ext_t, BMP_H_PLUS - ext_h + ext_t);
+    /* (on HDMI the picture can reach left of x = 0: BMP_W_MINUS is the limit) */
+    *px = COERCE(x, BMP_W_MINUS + ext_l, BMP_W_PLUS - ext_w + ext_l);
+    *py = COERCE(y, BMP_H_MINUS + ext_t, BMP_H_PLUS - ext_h + ext_t);
 }
 
 /* The full-screen waveform's box: the picture area inside the film frame
@@ -4933,10 +4929,11 @@ static void graph_full_box(int * px, int * py, int * pw, int * ph)
     }
     y1 = MAX(y1, bar_top);
     y2 = MIN(y2, bar_bot - 1);
-    int x = (MAX(x1 + 4, 0) + 3) & ~3;
-    int w = (MIN(x2 - 4, BMP_W_PLUS - 1) - x + 1) & ~3;
-    int y = y1 + 4;
-    int h = (y2 - 4) - y + 1;
+    /* the whole picture area: on HDMI it can start left of x = 0 */
+    int x = MAX(x1, BMP_W_MINUS);
+    int w = MIN(x2, BMP_W_PLUS - 1) - x + 1;
+    int y = MAX(y1, BMP_H_MINUS);
+    int h = MIN(y2, BMP_H_PLUS - 1) - y + 1;
     *px = x; *py = y;
     *pw = MAX(w, 64); *ph = MAX(h, 64);
 }

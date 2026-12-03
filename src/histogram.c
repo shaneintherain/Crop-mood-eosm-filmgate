@@ -16,6 +16,7 @@
 
 #include "zebra.h"
 #include "falsecolor.h"
+#include "cropmarks.h"
 
 
 #if defined(FEATURE_HISTOGRAM)
@@ -324,6 +325,18 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
      * the histogram (finer, steadier curve) and the waveform (every column
      * of the waveform gets data, instead of every other one). */
     int scan_x_step = RECORDING ? x_step : x_step / 2;
+    /* Columns to scan: the Live View area, widened to the film frame when
+     * the frame reaches past it (HDMI: the picture can start left of x = 0).
+     * Columns without RAW data are skipped below either way. */
+    int scan_x0 = os.x0, scan_x1 = os.x_max;
+    {
+        int fx1, fy1, fx2, fy2;
+        if (film_canvas_current_rect(&fx1, &fy1, &fx2, &fy2) && fx2 > fx1)
+        {
+            scan_x0 = MAX(MIN(scan_x0, fx1), BMP_W_MINUS);
+            scan_x1 = MIN(MAX(scan_x1, fx2 + 1), BMP_W_PLUS);
+        }
+    }
     hist_build_r2ev_cache();
 
 #if defined(FEATURE_WAVEFORM)
@@ -332,7 +345,7 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
         /* The screen columns that really hold RAW data: the waveform spreads
          * exactly these (within the film frame) across its full width. */
         int lo = os.x_max, hi = os.x0 - 1;
-        for (int j = os.x0; j < os.x_max; j += scan_x_step)
+        for (int j = scan_x0; j < scan_x1; j += scan_x_step)
         {
             int x = BM2RAW_X(j);
             if (x < raw_info.active_area.x1+8 || x > raw_info.active_area.x2-8) continue;
@@ -348,7 +361,7 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
         int y = BM2RAW_Y(i);
         if (y < raw_info.active_area.y1+8 || y > raw_info.active_area.y2-8) continue;
 
-        for (int j = os.x0; j < os.x_max; j += scan_x_step)
+        for (int j = scan_x0; j < scan_x1; j += scan_x_step)
         {
             int x = BM2RAW_X(j);
             if (x < raw_info.active_area.x1+8 || x > raw_info.active_area.x2-8) continue;
