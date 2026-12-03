@@ -91,6 +91,7 @@ int main(void)
         crop_settings_load();
         int expect = (v <= 1) ? 0 : v - 1;
         if (expect == 5) expect = 0;                 /* old framing: hidden since version 4 */
+        if (expect == 3) expect = 0;                 /* Zebras: removed in V10 */
         if (expect == 0) expect = 6;                 /* OFF: Quick Panel since version 5 */
         CHECK(INFO_button == expect, "v2 INFO %d -> %d, expected %d", v, INFO_button, expect);
     }
@@ -100,7 +101,7 @@ int main(void)
     {
         reset_defaults(); crop_settings_ver = 3; INFO_button = v; Shutter_rec = 1;
         crop_settings_load();
-        int expect = (v == 5) ? 0 : v;
+        int expect = (v == 5 || v == 3) ? 0 : v;     /* Framing hidden; Zebras removed in V10 */
         if (expect == 0) expect = 6;                 /* OFF: Quick Panel since version 5 */
         CHECK(INFO_button == expect, "v3 INFO %d -> %d, expected %d", v, INFO_button, expect);
         CHECK(Shutter_rec == 1, "v3 Half-Shutter Record must stay on");
@@ -111,7 +112,7 @@ int main(void)
     {
         reset_defaults(); crop_settings_ver = 4; INFO_button = v;
         crop_settings_load();
-        int expect = (v == 5) ? 6 : (v == 0 ? 6 : v);
+        int expect = (v == 5 || v == 3) ? 6 : (v == 0 ? 6 : v);   /* Zebras (3) removed in V10 */
         CHECK(INFO_button == expect, "v4 INFO %d -> %d, expected %d", v, INFO_button, expect);
         CHECK(crop_settings_ver == CROP_SETTINGS_VERSION, "v4 config must be raised to the current version");
     }
@@ -121,7 +122,7 @@ int main(void)
     {
         reset_defaults(); crop_settings_ver = CROP_SETTINGS_VERSION; INFO_button = v; Shutter_rec = 1;
         crop_settings_load();
-        CHECK(INFO_button == (v == 5 ? 0 : v), "v%d INFO %d -> %d", CROP_SETTINGS_VERSION, v, INFO_button);
+        CHECK(INFO_button == ((v == 5 || v == 3) ? 0 : v), "v%d INFO %d -> %d", CROP_SETTINGS_VERSION, v, INFO_button);
         CHECK(Shutter_rec == 1, "current Half-Shutter Record must stay on");
         int after = INFO_button;
         crop_settings_load();
