@@ -172,6 +172,8 @@ PROP_HANDLER(PROP_DISPSENSOR_CTRL)
 volatile int video_mode_crop = 0;
 volatile int video_mode_fps = 0;
 volatile int video_mode_resolution = 0; // 0 if full hd, 1 if 720p, 2 if 480p
+int slim_h264_standard = 0;     /* set by crop_rec (H.264 standard) */
+
 static int video_mode_buf[8];
 static int video_mode_len = 0;
 PROP_HANDLER(PROP_VIDEO_MODE)

@@ -144,6 +144,13 @@ static CONFIG_INT("crop.canon",       slim_canon, 0);
 static CONFIG_INT("crop.canon_res",   slim_canon_res, 0);
 static CONFIG_INT("crop.canon_fps",   slim_canon_fps, 24);
 static CONFIG_INT("crop.canon_mask",  slim_canon_mask, 0);
+static CONFIG_INT("crop.canon_opacity", slim_canon_opacity, 0);  /* framing guide: 0 = 50 %, 1 = 100 % */
+
+/* film_mask_style for the current state: 0 = raw standards, 1 / 2 = H.264 guide 50 / 100 % */
+static int slim_canon_style(void)
+{
+    return slim_canon ? (slim_canon_opacity ? 2 : 1) : 0;
+}
 /* Settings version.  Keeps the old key name so existing config files keep their number
  * (the button conversions below must run only once).  See crop_settings_load(). */
 #define CROP_SETTINGS_VERSION 5
@@ -5446,7 +5453,7 @@ static MENU_SELECT_FUNC(slim_crop_standard_select)
     cur = slim_film_sync();
     if (cur < 0)
         cur = slim_film_fmt;
-    /* FILM -> VIDEO -> FULL SENSOR WIDTH -> CANON (3) -> FILM */
+    /* FILM -> VIDEO -> FULL SENSOR WIDTH -> H.264 (3) -> FILM */
     std = slim_canon ? 3 : film_standard(cur);
     if (!slim_canon)
         slim_std_last[std] = cur;
@@ -5457,7 +5464,8 @@ static MENU_SELECT_FUNC(slim_crop_standard_select)
         slim_canon = 1;
         slim_canon_fix();
         crop_preset_index = 0;
-        film_mask_style = 1;
+        film_mask_style = slim_canon_style();
+        slim_h264_standard = 1;
         reset_movie_cropmarks();
         crop_set_dirty(10);
         mlv_lite_set_raw_video(0);
@@ -5467,6 +5475,7 @@ static MENU_SELECT_FUNC(slim_crop_standard_select)
     {
         slim_canon = 0;
         film_mask_style = 0;
+        slim_h264_standard = 0;
         reset_movie_cropmarks();
         crop_set_dirty(10);
         slim_canon_restore_1080();
@@ -5479,8 +5488,8 @@ static MENU_UPDATE_FUNC(slim_crop_standard_update)
 {
     if (slim_canon)
     {
-        MENU_SET_VALUE("CANON");
-        MENU_SET_HELP("CANON: the camera's own H.264 recording (8 bit). Raw recording is off.");
+        MENU_SET_VALUE("H.264");
+        MENU_SET_HELP("H.264: the camera's own recording (8 bit). Raw recording is off.");
         MENU_SET_ENABLED(1);
         return;
     }
@@ -6193,6 +6202,23 @@ static void *crop_rec_touch_exports[] __attribute__((used)) = {
     (void *)&crop_rec_lv_transition_diag,
 };
 
+/* H.264 standard: how dark the framing guide is (see-through or solid) */
+static MENU_UPDATE_FUNC(slim_canon_opacity_update)
+{
+    /* shown only in the H.264 standard (menu.c, slim_h264_rows_visibility) */
+    MENU_SET_VALUE("%s", slim_canon_opacity ? "100%" : "50%");
+    MENU_SET_ENABLED(slim_canon_mask != 0);
+    if (!slim_canon_mask)
+        MENU_SET_HELP("Pick a Frame Guide first.");
+}
+
+static MENU_SELECT_FUNC(slim_canon_opacity_select)
+{
+    (void)priv; (void)delta;
+    if (slim_canon)
+        slim_canon_opacity = !slim_canon_opacity;
+}
+
 static struct menu_entry crop_rec_menu_eosm[] =
 {
     {
@@ -6228,6 +6254,17 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
         .help       = "Frame inside the film gate (Actual or a crop).",
+    },
+    {
+        .name       = "Guide Opacity",
+        .priv       = &slim_canon_opacity,
+        .select     = slim_canon_opacity_select,
+        .update     = slim_canon_opacity_update,
+        .max        = 1,
+        .choices    = CHOICES("50%", "100%"),
+        .edit_mode  = EM_INLINE_ADJUST,
+        .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
+        .help       = "H.264 Frame Guide: see-through (50%) or solid (100%) bands. Not recorded.",
     },
     {
         .name       = "Preset",
@@ -7693,10 +7730,13 @@ static int slim_photo_recent(int ms)
  * marks (drawn see-through, film_mask_style), Live View at x1 and Canon's movie size as chosen. */
 static void slim_canon_step(void)
 {
-    if (film_mask_style != slim_canon)
+    slim_h264_standard = slim_canon;
+    if (film_mask_style != slim_canon_style())
     {
-        film_mask_style = slim_canon;
-        reset_movie_cropmarks();
+        int was_off = !film_mask_style;
+        film_mask_style = slim_canon_style();
+        if (was_off || !film_mask_style)
+            reset_movie_cropmarks();
         crop_set_dirty(10);
     }
     mlv_lite_set_raw_video(!slim_canon);     /* only takes effect while raw is idle */
@@ -9124,6 +9164,7 @@ static const struct setting_range crop_settings[] = {
     SETTING(slim_canon_res,             0,       2,      0),
     SETTING(slim_canon_fps,             24,      60,     24),
     SETTING(slim_canon_mask,            0,       4,      0),
+    SETTING(slim_canon_opacity,         0,       1,      0),
     SETTING(bit_depth_analog,           0,       3,      1),
     SETTING(shutter_range,              0,       1,      0),
     SETTING(fix_dual_iso_flicker,       0,       1,      1),
@@ -9326,7 +9367,8 @@ static unsigned int crop_rec_init()
         {
             /* CANON standard saved: preset off (the settings table keeps 1..3 for the raw modes) */
             crop_preset_index = 0;
-            film_mask_style = 1;
+            film_mask_style = slim_canon_style();
+            slim_h264_standard = 1;
         }
 
         /* EOS M slim: fixed, not user choices */
@@ -9383,6 +9425,7 @@ MODULE_CONFIGS_START()
     MODULE_CONFIG(slim_canon_res)
     MODULE_CONFIG(slim_canon_fps)
     MODULE_CONFIG(slim_canon_mask)
+    MODULE_CONFIG(slim_canon_opacity)
     MODULE_CONFIG(fix_dual_iso_flicker)
     MODULE_CONFIG(brighten_lv_method)
     MODULE_CONFIG(Half_Shutter)

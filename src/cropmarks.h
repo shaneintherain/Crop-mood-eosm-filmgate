@@ -36,7 +36,7 @@ int film_canvas_current_rect(int * x1, int * y1, int * x2, int * y2);
 /* 1: film_canvas_paint() can paint now; 0: not yet (crop marks being rebuilt); -1: no movie crop marks */
 int film_canvas_ready(void);
 int film_canvas_restore_area(int x, int y, int w, int h);
-/* 1: the movie crop marks are a see-through framing guide (Canon recording), 0: a film frame */
+/* 1 / 2: the movie crop marks are a see-through / solid framing guide (H.264), 0: a film frame */
 extern int film_mask_style;
 
 #endif
