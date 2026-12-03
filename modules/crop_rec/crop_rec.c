@@ -395,19 +395,17 @@ static int slim_handle_info_button(unsigned int key)
 
     switch (INFO_button)
     {
-        case 1: /* Histogram Off ↔ Performance */
+        case 1: /* Histogram: OFF -> ON -> Large -> OFF (core, see zebra.c) */
         {
-            int h = get_config_var("hist.draw");
-            set_config_var("hist.draw", h ? 0 : 1);
-            if (!get_config_var("hist.draw")) redraw();
+            extern void monitoring_info_cycle(int tool);
+            monitoring_info_cycle(1);
             return 1;
         }
 
-        case 2: /* Waveform Off ↔ Performance */
+        case 2: /* Waveform: OFF -> ON -> Full screen -> OFF */
         {
-            int w = get_config_var("waveform.draw");
-            set_config_var("waveform.draw", w ? 0 : 1);
-            if (!get_config_var("waveform.draw")) redraw();
+            extern void monitoring_info_cycle(int tool);
+            monitoring_info_cycle(2);
             return 1;
         }
 

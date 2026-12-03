@@ -559,6 +559,11 @@ static int waveform_touch_expanded;
 static int waveform_touch_x, waveform_touch_y, waveform_touch_w, waveform_touch_h;
 #ifdef CONFIG_SLIM_MENUS
 static void waveform_touch_tap(void);
+/* Waveform corner (0 bottom right, 1 top right, 2 top left, 3 bottom left). */
+static CONFIG_INT( "waveform.corner", wf_corner, 3 );
+static MENU_SELECT_FUNC(hist_corner_select);
+static MENU_SELECT_FUNC(wf_corner_select);
+static MENU_UPDATE_FUNC(graph_corner_display);
 /* Full-screen waveform (a single tap on the waveform): fills the frame and
  * hides the other exposure tools (histogram, zebras, false color, spot meter)
  * and the focus aids that would draw over it. */
@@ -3798,6 +3803,19 @@ struct menu_entry zebra_menus[] = {
         .help = "RAW luma histogram on a linear scale.",
         .help2 = "Off: disabled. On: performance refresh.",
     },
+    {
+        .name = "Histogram Corner",
+        .priv       = &hist_corner,
+        .select     = hist_corner_select,
+        .update     = graph_corner_display,
+        .min = 0,
+        .max = 3,
+        .icon_type = IT_DICE,
+        .choices = CHOICES("Bottom Right", "Top Right", "Top Left", "Bottom Left"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .help = "Where the histogram sits inside the frame.",
+        .help2 = "Left/Right: next corner. Skips the waveform's corner.",
+    },
 #else
     {
         .name = "Histogram",
@@ -3961,6 +3979,19 @@ struct menu_entry zebra_menus[] = {
         .edit_mode = EM_INLINE_ADJUST,
         .help = "RAW luma waveform (same scale as histogram).",
         .help2 = "Off: disabled. On: performance refresh.",
+    },
+    {
+        .name = "Waveform Corner",
+        .priv       = &wf_corner,
+        .select     = wf_corner_select,
+        .update     = graph_corner_display,
+        .min = 0,
+        .max = 3,
+        .icon_type = IT_DICE,
+        .choices = CHOICES("Bottom Right", "Top Right", "Top Left", "Bottom Left"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .help = "Where the waveform sits inside the frame.",
+        .help2 = "Left/Right: next corner. Skips the histogram's corner.",
     },
 #else
     {
@@ -4857,8 +4888,6 @@ int should_draw_bottom_graphs()
  * next corner counter-clockwise, never onto the other graph's corner. */
 #define GRAPH_EDGE 15
 
-static CONFIG_INT( "waveform.corner", wf_corner, 3 );
-
 static int graph_hist_corner(void)
 {
 #ifdef FEATURE_HISTOGRAM
@@ -5007,7 +5036,106 @@ static void waveform_touch_poll(void)
         if (wf_full) histogram_touch_shrink();
     }
 }
+
+/* Monitoring rows "Histogram Corner" / "Waveform Corner" (same setting the
+ * LCD double tap changes).  Left/Right steps counter-clockwise or back,
+ * skipping the corner the other graph is in. */
+static int graph_step_corner(int c, int delta, int taken)
+{
+    int d = delta < 0 ? 3 : 1;
+    int n = (COERCE(c, 0, 3) + d) & 3;
+    if (n == taken) n = (n + d) & 3;
+    return n;
+}
+
+static MENU_SELECT_FUNC(hist_corner_select)
+{
+#ifdef FEATURE_HISTOGRAM
+    hist_corner = graph_step_corner(hist_corner, delta, graph_wf_corner());
 #endif
+}
+
+static MENU_SELECT_FUNC(wf_corner_select)
+{
+    wf_corner = graph_step_corner(graph_wf_corner() >= 0 ? graph_wf_corner() : wf_corner,
+                                  delta, graph_hist_corner());
+}
+
+static MENU_UPDATE_FUNC(graph_corner_display)
+{
+    static const char * names[] = { "Bottom Right", "Top Right", "Top Left", "Bottom Left" };
+    int c = (entry->priv == &wf_corner && graph_wf_corner() >= 0)
+        ? graph_wf_corner() : COERCE(CURRENT_VALUE, 0, 3);
+    MENU_SET_VALUE("%s", names[c]);
+}
+
+/* The Corner rows show only while their graph is on.  Called before every
+ * menu redraw (hiding from a row's own update would never undo itself). */
+void monitoring_menu_visibility(void)
+{
+    for (int i = 0; i < COUNT(zebra_menus); i++)
+    {
+        struct menu_entry * e = &zebra_menus[i];
+        if (!e->name) continue;
+#ifdef FEATURE_HISTOGRAM
+        if (streq(e->name, "Histogram Corner"))
+            e->shidden = !monitoring_enabled(hist_draw);
+#endif
+        if (streq(e->name, "Waveform Corner"))
+            e->shidden = !monitoring_enabled(waveform_draw);
+    }
+}
+
+/* INFO button (Settings > INFO Button = Histogram / Waveform), for HDMI
+ * where there is no touch screen:
+ *   Histogram: OFF -> ON -> Large -> OFF
+ *   Waveform:  OFF -> ON -> Full screen -> OFF
+ * Only one graph is enlarged at a time. */
+void monitoring_info_cycle(int tool)
+{
+    if (tool == 1)
+    {
+#ifdef FEATURE_HISTOGRAM
+        if (!monitoring_enabled(hist_draw))
+        {
+            histogram_touch_shrink();
+            hist_draw = MONITOR_PERFORMANCE;
+        }
+        else if (histogram_touch_scale() == 1)
+        {
+            wf_full = 0;
+            histogram_touch_set_expanded(1);
+        }
+        else
+        {
+            hist_draw = MONITOR_OFF;
+            histogram_touch_shrink();
+            redraw();
+        }
+#endif
+    }
+    else if (tool == 2)
+    {
+        if (!monitoring_enabled(waveform_draw))
+        {
+            wf_full = 0;
+            waveform_draw = MONITOR_PERFORMANCE;
+        }
+        else if (!wf_full)
+        {
+            wf_full = 1;
+            histogram_touch_shrink();
+        }
+        else
+        {
+            waveform_draw = MONITOR_OFF;
+            wf_full = 0;
+            redraw();
+        }
+    }
+}
+#endif
+
 
 void draw_histogram_and_waveform(int allow_play)
 {
@@ -5071,6 +5199,8 @@ void draw_histogram_and_waveform(int allow_play)
         else
             graph_footprint_forget(&wf_fp);
     }
+    else
+        wf_full = 0;   /* turned off: comes back small */
 #endif
 
 #ifdef FEATURE_HISTOGRAM
@@ -6009,6 +6139,8 @@ static void zebra_init()
     menu_move_entry_after("Overlay", "Zebras", "Focus Assist");
     menu_move_entry_after("Overlay", "False Color", "Zebras");
     menu_move_entry_after("Overlay", "Waveform", "False Color");
+    menu_move_entry_after("Overlay", "Waveform Corner", "Waveform");
+    menu_move_entry_after("Overlay", "Histogram Corner", "Histogram");
     #endif
     menu_add( "Debug", livev_dbg_menus, COUNT(livev_dbg_menus) );
     //~ menu_add( "Movie", movie_menus, COUNT(movie_menus) );

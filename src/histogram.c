@@ -93,6 +93,15 @@ int histogram_touch_poll(void)
 }
 #endif
 
+/* Large (1) or normal (0) size, e.g. from the INFO button. */
+void histogram_touch_set_expanded(int expanded)
+{
+    hist_touch_expanded = expanded ? 1 : 0;
+#ifdef CONFIG_SLIM_MENUS
+    hist_tap_pending = 0;
+#endif
+}
+
 /* Back to normal size (the full-screen waveform took over the screen). */
 void histogram_touch_shrink(void)
 {

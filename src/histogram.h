@@ -48,6 +48,7 @@ hist_draw_image(
 int histogram_touch_toggle_at(int x, int y);
 int histogram_touch_scale(void);
 void histogram_touch_shrink(void);
+void histogram_touch_set_expanded(int expanded);
 #ifdef CONFIG_SLIM_MENUS
 extern int hist_corner;
 int histogram_touch_poll(void);
