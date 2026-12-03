@@ -71,9 +71,17 @@ CONFIG_INT( "hist.corner", hist_corner, 0);
 #define HIST_TAP_WINDOW_MS 350
 static int hist_tap_pending;
 static int hist_tap_time;
+static int hist_move_pending;
 
+/* Returns 1 when a single tap resized the graph, 2 when a double tap asks
+ * for the next corner (the caller picks it, avoiding the waveform's). */
 int histogram_touch_poll(void)
 {
+    if (hist_move_pending)
+    {
+        hist_move_pending = 0;
+        return 2;
+    }
     if (hist_tap_pending &&
         get_ms_clock() - hist_tap_time > HIST_TAP_WINDOW_MS)
     {
@@ -100,11 +108,7 @@ int histogram_touch_toggle_at(int x, int y)
     if (hist_tap_pending && now - hist_tap_time <= HIST_TAP_WINDOW_MS)
     {
         hist_tap_pending = 0;
-        int next = (COERCE(hist_corner, 0, 3) + 1) & 3;
-        /* bottom left belongs to the waveform when it is on */
-        if (next == 3 && monitoring_enabled(waveform_draw))
-            next = 0;
-        hist_corner = next;
+        hist_move_pending = 1;
     }
     else
     {
@@ -298,7 +302,10 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
     int precision_scan = monitoring_slim_precision_scan();
     int step = lv ? (precision_scan ? 2 : 4) : 2;
     int x_step = precision_scan ? 4 : 8;
-    int hist_x_step = (accumulate_hist && !RECORDING) ? x_step / 2 : x_step;
+    /* Outside recording: twice as many samples across each row, for both
+     * the histogram (finer, steadier curve) and the waveform (every column
+     * of the waveform gets data, instead of every other one). */
+    int scan_x_step = RECORDING ? x_step : x_step / 2;
     hist_build_r2ev_cache();
 
 #if defined(FEATURE_WAVEFORM)
@@ -310,13 +317,8 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
         int y = BM2RAW_Y(i);
         if (y < raw_info.active_area.y1+8 || y > raw_info.active_area.y2-8) continue;
 
-        /* Outside recording the histogram takes twice as many samples
-         * across each row (finer, steadier curve); the waveform keeps its
-         * own spacing so its brightness does not change. */
-        for (int j = os.x0; j < os.x_max; j += hist_x_step)
+        for (int j = os.x0; j < os.x_max; j += scan_x_step)
         {
-            int wf_sample = ((j - os.x0) % x_step) == 0;
-            if (!wf_sample && !accumulate_hist) continue;
             int x = BM2RAW_X(j);
             if (x < raw_info.active_area.x1+8 || x > raw_info.active_area.x2-8) continue;
 
@@ -337,7 +339,6 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
 #if defined(FEATURE_WAVEFORM)
             /* Use the exact same final RAW histogram bin as the clipping
              * indicators.  The waveform must not use a separate 98% rule. */
-            if (wf_sample)
             waveform_slim_scan_pixel(j, ev,
                 r2ev[r] == HIST_WIDTH - 1,
                 r2ev[g] == HIST_WIDTH - 1,
@@ -515,17 +516,42 @@ static int hist_rgb_color(int y, int sizeR, int sizeG, int sizeB)
 #define HIST_CLIP_DOT_RADIUS 5
 #endif
 
+#ifdef CONFIG_SLIM_MENUS
+/* A round filled dot (the CHDK fill_circle looks like a diamond at this
+ * size): every pixel within r of the centre, measured to the pixel centre. */
+void monitoring_fill_dot(int x, int y, int r, int color)
+{
+    uint8_t * const bvram = bmp_vram();
+    if (!bvram) return;
+    int lim = r * r + r;
+    for (int dy = -r; dy <= r; dy++)
+    {
+        int yy = y + dy;
+        if (yy < BMP_H_MINUS || yy >= BMP_H_PLUS) continue;
+        int half = 0;
+        while ((half + 1) * (half + 1) + dy * dy <= lim) half++;
+        for (int dx = -half; dx <= half; dx++)
+        {
+            int xx = x + dx;
+            if (xx < BMP_W_MINUS || xx >= BMP_W_PLUS) continue;
+            bvram[xx + yy * BMPPITCH] = color;
+        }
+    }
+}
+#endif
+
 static void hist_dot(int x, int y, int fg_color, int bg_color, int radius, int label)
 {
-    x &= ~3;
-    y &= ~3;
 #ifdef CONFIG_SLIM_MENUS
     if (radius == HIST_CLIP_DOT_RADIUS && !label)
     {
-        fill_circle(x, y, radius, fg_color);
+        /* no rounding of the centre: the three dots stay evenly spaced */
+        monitoring_fill_dot(x, y, radius, fg_color);
         return;
     }
 #endif
+    x &= ~3;
+    y &= ~3;
     for (int r = 0; r < radius; r++)
     {
         draw_circle(x, y, r, fg_color);
@@ -589,14 +615,6 @@ static int hist_clip_dot_label(int over, int hist_total_px)
 
 static int (*auto_ettr_export_correction)(int* out) = MODULE_FUNCTION(auto_ettr_export_correction);
 
-#ifdef CONFIG_SLIM_MENUS
-/* Height (unscaled) of the next graph drawn; Slim shortens it a little to fit
- * a narrow frame's black band.  Always hist_height otherwise. */
-int hist_slim_draw_height = hist_height;
-#define HIST_DRAW_H COERCE(hist_slim_draw_height, 24, hist_height)
-#else
-#define HIST_DRAW_H hist_height
-#endif
 
 /** Draw the histogram image into the bitmap framebuffer.
  *
@@ -630,15 +648,15 @@ void hist_draw_image(
     /* Keep the meter within the normal histogram allocation so its bottom
      * placement remains safe for the screen-edge histogram layout. */
     unsigned graph_height = (histogram.is_raw ?
-        HIST_DRAW_H - HIST_SHADOW_METER_HEIGHT : HIST_DRAW_H) * scale;
+        hist_height - HIST_SHADOW_METER_HEIGHT : hist_height) * scale;
 #else
-    unsigned graph_height = HIST_DRAW_H * scale;
+    unsigned graph_height = hist_height * scale;
 #endif
     unsigned hist_width = HIST_WIDTH * scale;
     hist_touch_x = x_origin;
     hist_touch_y = y_origin;
     hist_touch_w = hist_width;
-    hist_touch_h = HIST_DRAW_H * scale;
+    hist_touch_h = hist_height * scale;
 
     uint8_t * row = bvram + x_origin + y_origin * BMPPITCH;
     if( histogram.max == 0 )
@@ -690,7 +708,7 @@ void hist_draw_image(
         {
             unsigned int thr = histogram.total_px / 100000; // start at 0.0001 with a tiny dot
             thr = MAX(thr, 1);
-            int yw = y_origin + (12 + (hist_log ? HIST_DRAW_H - 24 : 0)) * scale;
+            int yw = y_origin + (12 + (hist_log ? hist_height - 24 : 0)) * scale;
             int bg = (hist_log ? COLOR_WHITE : COLOR_BLACK);
             if (histogram.is_rgb
                 #ifdef FEATURE_RAW_HISTOGRAM

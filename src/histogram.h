@@ -50,7 +50,7 @@ int histogram_touch_scale(void);
 #ifdef CONFIG_SLIM_MENUS
 extern int hist_corner;
 int histogram_touch_poll(void);
-extern int hist_slim_draw_height;
+void monitoring_fill_dot(int x, int y, int r, int color);
 #endif
 
 int raw_hist_get_percentile_level(int percentile, int gray_projection, int speed);

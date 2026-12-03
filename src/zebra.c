@@ -557,6 +557,9 @@ static uint8_t* waveform = 0;
 #define WAVEFORM(x,y) (waveform[COERCE((x), 0, WAVEFORM_WIDTH-1) + COERCE((y), 0, WAVEFORM_HEIGHT-1) * WAVEFORM_WIDTH])
 static int waveform_touch_expanded;
 static int waveform_touch_x, waveform_touch_y, waveform_touch_w, waveform_touch_h;
+#ifdef CONFIG_SLIM_MENUS
+static void waveform_touch_tap(void);
+#endif
 static uint32_t waveform_clip_r, waveform_clip_g, waveform_clip_b, waveform_clip_total;
 
 /* After a graph resize, the cleared area can hold part of the white video frame (crop marks),
@@ -594,6 +597,11 @@ int monitoring_graph_touch_toggle(int x, int y)
         y < waveform_touch_y || y >= waveform_touch_y + waveform_touch_h)
         return 0;
 
+#ifdef CONFIG_SLIM_MENUS
+    /* Slim: only record the tap; the overlay task resizes/moves the graph
+     * and repaints the film frame exactly where it used to be. */
+    waveform_touch_tap();
+#else
     /* Like the histogram, remove every pixel of the old graph, including
      * the external clipping-dot lane, before switching its scale. */
     monitoring_graph_clear_region(waveform_touch_x - 1,
@@ -606,6 +614,7 @@ int monitoring_graph_touch_toggle(int x, int y)
      * The cleared area can hold part of the white video frame, and the clear also wipes the
      * saved copy of the crop marks: invalidate it so they are rebuilt. */
     monitoring_graph_restore_frame();
+#endif
     return 1;
 }
 
@@ -1415,22 +1424,25 @@ static void waveform_draw_clip_points(unsigned x_origin, unsigned y_origin,
     uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
     int x = x_origin + width + 8;
     int radius = 5;
+    /* evenly spaced around the middle */
+    int ym = y_origin + height / 2;
+    int step = height / 4;
 
     (void) scale;
     /* Clear only the three former round points. A filled vertical lane made
      * the external clipping area visibly darker than the rest of the UI. */
-    fill_circle(x, y_origin + height / 4, radius, 0);
-    fill_circle(x, y_origin + height / 2, radius, 0);
-    fill_circle(x, y_origin + height * 3 / 4, radius, 0);
+    monitoring_fill_dot(x, ym - step, radius, 0);
+    monitoring_fill_dot(x, ym,        radius, 0);
+    monitoring_fill_dot(x, ym + step, radius, 0);
 
-    /* Same circular RGB clip indicators as the histogram, positioned as a
+    /* Same round RGB clip indicators as the histogram, positioned as a
      * vertical stack just outside the waveform's right border. */
     if (waveform_clip_r > threshold)
-        fill_circle(x, y_origin + height / 4, radius, COLOR_RED);
+        monitoring_fill_dot(x, ym - step, radius, COLOR_RED);
     if (waveform_clip_g > threshold)
-        fill_circle(x, y_origin + height / 2, radius, COLOR_GREEN2);
+        monitoring_fill_dot(x, ym,        radius, COLOR_GREEN2);
     if (waveform_clip_b > threshold)
-        fill_circle(x, y_origin + height * 3 / 4, radius, COLOR_CYAN);
+        monitoring_fill_dot(x, ym + step, radius, COLOR_CYAN);
 }
 
 /** Draw the waveform image into the bitmap framebuffer.
@@ -3931,14 +3943,15 @@ struct menu_entry zebra_menus[] = {
     },
 #endif
     #endif
-    #ifdef FEATURE_CROPMARKS
+    /* Slim (V10): no Cropmarks row in Monitoring; the film frame stays. */
+    #if defined(FEATURE_CROPMARKS) && !defined(CONFIG_SLIM_MENUS)
     MENU_PLACEHOLDER("Cropmarks"),
     #endif
     #ifdef CONFIG_SLIM_MENUS
     MENU_PLACEHOLDER("B&W Preview"),
     #endif
     #ifdef FEATURE_FOCUS_PEAK
-#ifdef CONFIG_SLIM_MENUS
+#if 0   /* Slim (V10): LUT Preview removed from Monitoring (session-only, so it stays off) */
     {
         .name = "LUT Preview",
         .priv = &lut_preview,
@@ -4709,17 +4722,45 @@ int should_draw_bottom_graphs()
     return 0;
 }
 
-#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_HISTOGRAM)
-#define HIST_EDGE      15  /* px between the graph and the frame edges in its corner */
-#define HIST_BAND_EDGE  5  /* smaller margin inside a narrow frame's black band */
+#ifdef CONFIG_SLIM_MENUS
+/* Slim Live View placement of the Histogram and the Waveform: each sits in
+ * its own corner of the film frame (inside the picture), GRAPH_EDGE px in from
+ * the frame edges and clear of the info bars.  Corners: 0 bottom right,
+ * 1 top right, 2 top left, 3 bottom left; a double tap moves a graph to the
+ * next corner counter-clockwise, never onto the other graph's corner. */
+#define GRAPH_EDGE 15
 
-/* Where the histogram goes in Live View: in its corner of the film frame,
- * HIST_EDGE px in from the frame edges.  When the black band above/below a
- * narrow frame (2.35:1 etc.) has room for it, it goes in the black instead,
- * centred between the frame line and the info bar. */
-#define HIST_MIN_BAND_H 32   /* shortest graph worth fitting into a black band */
+static CONFIG_INT( "waveform.corner", wf_corner, 3 );
 
-static void hist_slim_place(int w, int scale, int * px, int * py, int * ph)
+static int graph_hist_corner(void)
+{
+#ifdef FEATURE_HISTOGRAM
+    if (monitoring_enabled(hist_draw)) return COERCE(hist_corner, 0, 3);
+#endif
+    return -1;
+}
+
+static int graph_wf_corner(void)
+{
+    if (!monitoring_enabled(waveform_draw)) return -1;
+    int c = COERCE(wf_corner, 0, 3);
+    if (c == graph_hist_corner()) c = (c + 1) & 3;   /* never share a corner */
+    return c;
+}
+
+/* Next free corner counter-clockwise from `c`, skipping `taken` (-1: none). */
+static int graph_next_corner(int c, int taken)
+{
+    int n = (COERCE(c, 0, 3) + 1) & 3;
+    if (n == taken) n = (n + 1) & 3;
+    return n;
+}
+
+/* Place a graph.  ext_* describe everything it draws relative to its origin
+ * (border, clip dots): ext_l/ext_t px to the left/above, ext_w x ext_h in
+ * all.  Returns the origin (x is a multiple of 4, as the graphs draw). */
+static void graph_slim_place(int corner, int ext_l, int ext_t, int ext_w, int ext_h,
+                             int * px, int * py)
 {
     int bar_top = get_ml_topbar_pos() + 32;   /* first row under the top bar */
     int bar_bot = get_ml_bottombar_pos();     /* first row of the bottom bar */
@@ -4729,84 +4770,89 @@ static void hist_slim_place(int w, int scale, int * px, int * py, int * ph)
         x1 = os.x0; x2 = os.x_max - 1;
         y1 = bar_top; y2 = bar_bot - 1;
     }
+    /* stay clear of the info bars when the frame runs under them */
+    y1 = MAX(y1, bar_top);
+    y2 = MIN(y2, bar_bot - 1);
 
-    int corner = COERCE(hist_corner, 0, 3);
-    if (corner == 3 && monitoring_enabled(waveform_draw))
-        corner = 0;   /* bottom left belongs to the waveform */
     int right  = (corner == 0 || corner == 1);
     int bottom = (corner == 0 || corner == 3);
 
-    /* the graph's x is rounded down to a multiple of 4 when drawn */
-    /* (+1: the graph has a 1 px border around it) */
-    int x = right ? (x2 - HIST_EDGE - w) : ((x1 + HIST_EDGE + 1 + 3) & ~3);
+    int bx = right ? (x2 + 1 - GRAPH_EDGE - ext_w) : (x1 + GRAPH_EDGE);
+    int by = bottom ? (y2 + 1 - GRAPH_EDGE - ext_h) : (y1 + GRAPH_EDGE);
 
-    /* black band between the frame line and the info bar on this side */
-    int band_y = bottom ? (y2 + 1 + FILM_LINE_W) : bar_top;
-    int band_h = bottom ? (bar_bot - band_y) : (y1 - FILM_LINE_W - bar_top);
+    int x = bx + ext_l;
+    x = right ? (x & ~3) : ((x + 3) & ~3);   /* round towards the inside */
+    int y = by + ext_t;
 
-    int h = hist_height * scale;
-    int y;
-    if (band_h >= h + 2 * HIST_BAND_EDGE)
-    {
-        y = band_y + (band_h - h) / 2;              /* fits: centred in the black */
-    }
-    else if (scale == 1 && band_h - 2 * HIST_BAND_EDGE >= HIST_MIN_BAND_H)
-    {
-        h = band_h - 2 * HIST_BAND_EDGE;            /* a little shorter, still in the black */
-        y = band_y + HIST_BAND_EDGE;
-    }
-    else if (bottom)
-    {
-        y = MIN(y2, bar_bot - 1) + 1 - HIST_EDGE - h;   /* inside the frame corner */
-    }
-    else
-    {
-        y = MAX(y1, bar_top) + HIST_EDGE + 1;
-    }
-
-    *px = COERCE(x, MAX(os.x0, 0), os.x_max - w);
-    *py = COERCE(y, MAX(os.y0, 0), BMP_H_PLUS - h);
-    *ph = h / scale;
+    *px = COERCE(x, MAX(os.x0, 0) + ext_l, BMP_W_PLUS - ext_w + ext_l);
+    *py = COERCE(y, MAX(os.y0, 0) + ext_t, BMP_H_PLUS - ext_h + ext_t);
 }
 
-/* Remember where the graph was drawn.  When it moves or changes size, paint
- * the old spot back exactly as the film frame shows it (black mask, white
- * line, clear picture) so nothing of the mask or the line goes missing. */
-static int hist_fp_x = -1, hist_fp_y, hist_fp_w, hist_fp_h;
-static int hist_fp_dirty;   /* an old spot still waits to be repainted */
-static int hist_fp_old_x, hist_fp_old_y, hist_fp_old_w, hist_fp_old_h;
+/* Remember where a graph was drawn.  When it moves or changes size, paint the
+ * old spot back exactly as the film frame shows it (black mask, white line,
+ * clear picture) so nothing of the mask or the line goes missing. */
+struct graph_fp { int x, y, w, h, dirty, ox, oy, ow, oh; };
+static struct graph_fp hist_fp = { .x = -1 };
+static struct graph_fp wf_fp   = { .x = -1 };
 
-static void hist_slim_footprint(int x, int y, int w, int h)
+static void graph_footprint(struct graph_fp * f, int x, int y, int w, int h)
 {
-    /* the drawn area: the graph plus its 1 px border all round */
-    x = (x & ~3) - 1; y -= 1; w += 2; h += 2;
-    if (hist_fp_x >= 0 &&
-        (x != hist_fp_x || y != hist_fp_y || w != hist_fp_w || h != hist_fp_h))
+    if (f->x >= 0 && (x != f->x || y != f->y || w != f->w || h != f->h))
     {
-        hist_fp_dirty = 1;
-        hist_fp_old_x = hist_fp_x; hist_fp_old_y = hist_fp_y;
-        hist_fp_old_w = hist_fp_w; hist_fp_old_h = hist_fp_h;
+        if (f->dirty)   /* an older spot still waiting: try it first */
+            film_canvas_restore_area(f->ox, f->oy, f->ow, f->oh);
+        f->dirty = 1;
+        f->ox = f->x; f->oy = f->y; f->ow = f->w; f->oh = f->h;
     }
-    hist_fp_x = x; hist_fp_y = y; hist_fp_w = w; hist_fp_h = h;
+    f->x = x; f->y = y; f->w = w; f->h = h;
 
-    if (hist_fp_dirty)
+    if (f->dirty)
     {
-        /* waits (graph is redrawn on top right after) until the frame is
+        /* waits (the graph is redrawn on top right after) until the frame is
          * known and current; never falls back to a see-through hole */
-        if (film_canvas_restore_area(hist_fp_old_x, hist_fp_old_y,
-                                     hist_fp_old_w, hist_fp_old_h))
+        if (film_canvas_restore_area(f->ox, f->oy, f->ow, f->oh))
         {
-            hist_fp_dirty = 0;
+            f->dirty = 0;
             lens_display_set_dirty();   /* info bars / REC border, if touched */
         }
     }
 }
 
 /* Drawn somewhere the footprint must not follow (menu, playback): forget it. */
-static void hist_slim_footprint_forget(void)
+static void graph_footprint_forget(struct graph_fp * f)
 {
-    hist_fp_x = -1;
-    hist_fp_dirty = 0;
+    f->x = -1;
+    f->dirty = 0;
+}
+
+/* Waveform taps, same as the histogram: one tap enlarges/shrinks (after the
+ * double-tap window), two quick taps move it to the next corner. */
+#define WF_TAP_WINDOW_MS 350
+static int wf_tap_pending;
+static int wf_tap_time;
+
+static void waveform_touch_tap(void)
+{
+    int now = get_ms_clock();
+    if (wf_tap_pending && now - wf_tap_time <= WF_TAP_WINDOW_MS)
+    {
+        wf_tap_pending = 0;
+        wf_corner = graph_next_corner(graph_wf_corner(), graph_hist_corner());
+    }
+    else
+    {
+        wf_tap_pending = 1;
+        wf_tap_time = now;
+    }
+}
+
+static void waveform_touch_poll(void)
+{
+    if (wf_tap_pending && get_ms_clock() - wf_tap_time > WF_TAP_WINDOW_MS)
+    {
+        wf_tap_pending = 0;
+        waveform_touch_expanded = !waveform_touch_expanded;
+    }
 }
 #endif
 
@@ -4848,23 +4894,26 @@ void draw_histogram_and_waveform(int allow_play)
     {
         extern int console_visible;
 #ifdef CONFIG_SLIM_MENUS
-        histogram_touch_poll();
+        if (histogram_touch_poll() == 2)
+        {
+            int wfc = graph_wf_corner();
+            hist_corner = graph_next_corner(hist_corner, wfc);
+        }
         hist_scale = histogram_touch_scale();
         if (lv && !gui_menu_shown() && !console_visible)
         {
-            int hw = HIST_WIDTH * hist_scale;
-            int hx, hy, hh1;
-            hist_slim_place(hw, hist_scale, &hx, &hy, &hh1);
+            int hw = HIST_WIDTH * hist_scale, hh = hist_height * hist_scale;
+            int hx, hy;
+            /* border: 1 px all round (the bottom one is inside hh) */
+            graph_slim_place(COERCE(hist_corner, 0, 3), 1, 1, hw + 2, hh + 1, &hx, &hy);
             BMP_LOCK(
-                hist_slim_footprint(hx, hy, hw, hh1 * hist_scale);
-                hist_slim_draw_height = hh1;
+                graph_footprint(&hist_fp, hx - 1, hy - 1, hw + 2, hh + 1);
                 hist_draw_image(hx, hy, hist_scale);
-                hist_slim_draw_height = hist_height;
             )
         }
         else
         {
-            hist_slim_footprint_forget();
+            graph_footprint_forget(&hist_fp);
 #endif
         #ifdef CONFIG_4_3_SCREEN
         if (PLAY_OR_QR_MODE)
@@ -4897,6 +4946,26 @@ void draw_histogram_and_waveform(int allow_play)
 #ifdef FEATURE_WAVEFORM
     if (monitoring_enabled(waveform_draw))
     {
+#ifdef CONFIG_SLIM_MENUS
+        extern int console_visible;
+        waveform_touch_poll();
+        waveform_scale = waveform_touch_expanded ? 2 : 1;
+        if (lv && !gui_menu_shown() && !console_visible &&
+            WAVEFORM_FACTOR == 1 && !WAVEFORM_FULLSCREEN)
+        {
+            int ww = WAVEFORM_WIDTH * waveform_scale, wh = 54 * waveform_scale;
+            int wx, wy;
+            /* border 1 px left/top, clip dots out to 14 px right of the graph */
+            graph_slim_place(graph_wf_corner(), 1, 1, ww + 15, wh + 1, &wx, &wy);
+            BMP_LOCK(
+                graph_footprint(&wf_fp, wx - 1, wy - 1, ww + 15, wh + 1);
+                waveform_draw_image(wx, wy, wh, waveform_scale);
+            )
+        }
+        else
+        {
+            graph_footprint_forget(&wf_fp);
+#endif
         #ifdef CONFIG_4_3_SCREEN
         if (PLAY_OR_QR_MODE && WAVEFORM_FACTOR == 1)
             BMP_LOCK( waveform_draw_image( os.x0 + 100,  1,
@@ -4922,6 +4991,9 @@ void draw_histogram_and_waveform(int allow_play)
             BMP_LOCK( waveform_draw_image( os.x0 + (WAVEFORM_FULLSCREEN ? 0 : 4),
                                             os.y_max - WAVEFORM_HEIGHT * WAVEFORM_FACTOR * waveform_scale - WAVEFORM_OFFSET,
                                             WAVEFORM_HEIGHT * WAVEFORM_FACTOR * waveform_scale, waveform_scale ); )
+#ifdef CONFIG_SLIM_MENUS
+        }
+#endif
     }
 #endif
 
@@ -5542,7 +5614,11 @@ void update_disp_mode_params_from_bits()
 #ifdef FEATURE_HISTOGRAM
     hist_draw            = bits & (1<<2) ? 1 : 0;
 #endif
+#ifdef CONFIG_SLIM_MENUS
+    crop_enabled         = 0;   /* no Cropmarks row in Slim */
+#else
     crop_enabled         = bits & (1<<3) ? 1 : 0;
+#endif
     waveform_draw        = bits & (1<<4) ? 1 : 0;
     falsecolor_draw      = bits & (1<<5) ? 1 : 0;
     spotmeter_draw       = bits & (1<<6) ? 1 : 0;
@@ -5724,6 +5800,10 @@ static void zebra_init()
     if (zebra_draw > ZEBRA_MODE_MAX) zebra_draw = ZEBRA_MODE_OVER;
     if (hist_draw > MONITOR_PERFORMANCE) hist_draw = MONITOR_PERFORMANCE;
     if (waveform_draw > MONITOR_PERFORMANCE) waveform_draw = MONITOR_PERFORMANCE;
+    /* Bitmap cropmarks have no menu row any more: never leave one on. */
+    crop_enabled = 0;
+    /* Waveform background: semi-transparent black, like the histogram. */
+    waveform_bg = COLOR_BG;
     #if defined(CONFIG_DISPLAY_FILTERS) && defined(FEATURE_FOCUS_PEAK_DISP_FILTER)
     /* Do not let an old hidden display-filter preference replace Slim's
      * expected red-dot Focus Peaking overlay. */
@@ -5744,7 +5824,7 @@ static void zebra_init()
     menu_add( "Debug", livev_dbg_menus, COUNT(livev_dbg_menus) );
     //~ menu_add( "Movie", movie_menus, COUNT(movie_menus) );
     //~ menu_add( "Config", cfg_menus, COUNT(cfg_menus) );
-    #ifdef FEATURE_CROPMARKS
+    #if defined(FEATURE_CROPMARKS) && !defined(CONFIG_SLIM_MENUS)
     menu_add( "Overlay", cropmarks_menu, COUNT(cropmarks_menu) );
     #endif
     #ifdef CONFIG_SLIM_MENUS
