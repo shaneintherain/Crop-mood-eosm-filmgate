@@ -296,6 +296,8 @@ static int audio_sound_recording_on(void)
 /* timecode mode is active only if selected and sound recording is on */
 static int audio_tc_mode(void)
 {
+    /* H.264 standard: no timecode (it is read from the raw recording's audio) */
+    if (slim_h264_standard) return 0;
     return audio_tc_input && audio_sound_recording_on();
 }
 

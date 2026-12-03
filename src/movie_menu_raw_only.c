@@ -28,6 +28,7 @@ static struct menu_entry movie_menu_raw_toggle[] =
     { .name = "Standard",             .placeholder = 1 },
     { .name = "Mode",                 .placeholder = 1 },
     { .name = "Aspect Ratio",         .placeholder = 1 },
+    { .name = "Guide Opacity",        .placeholder = 1 },
     { .name = "Preset",               .placeholder = 1 },
     { .name = "Resolution",           .placeholder = 1 },
     { .name = "Frame Rate",           .placeholder = 1 },

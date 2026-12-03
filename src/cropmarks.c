@@ -24,9 +24,11 @@ static int crop_dirty = 0; // redraw cropmarks after some time (unit: 0.1s)
 static int cropmarks_x = -1;
 static int cropmarks_y = -1;
 
-/* 1: the movie crop marks are a framing guide for Canon's own (H.264) recording (crop_rec,
- * Canon standard): half-transparent black outside the frame, no frame line.  0: a film frame. */
+/* 1 / 2: the movie crop marks are a framing guide for Canon's own (H.264) recording (crop_rec,
+ * H.264 standard): see-through (1) or solid (2) black outside the frame, no frame line.
+ * 0: a film frame. */
 int film_mask_style = 0;
+#define FILM_MASK_COLOR (film_mask_style == 2 ? COLOR_BLACK : COLOR_TRANSPARENT_BLACK)
 
 /* The picture area of Canon's own Live View (16:9, or 4:3 in 480p) on the overlay, inclusive */
 static void canon_picture_rect(int * x1, int * y1, int * x2, int * y2)
@@ -620,7 +622,7 @@ static void FAST default_movie_cropmarks()
             if (film_mask_style && (draw || (x < x1 || x > x2)))
             {
                 /* framing guide: see-through black over the picture, solid outside it */
-                newcolor = (x >= px1 && x <= px2 && y >= py1 && y <= py2) ? COLOR_TRANSPARENT_BLACK : COLOR_BLACK;
+                newcolor = (x >= px1 && x <= px2 && y >= py1 && y <= py2) ? FILM_MASK_COLOR : COLOR_BLACK;
             }
             else if(draw || (x < x1 || x > x2))
             {
@@ -719,10 +721,10 @@ int film_canvas_paint_rect(int x1, int y1, int x2, int y2, int fill_outside)
             if (px1 > BMP_W_MINUS) bmp_fill(COLOR_BLACK, BMP_W_MINUS, py1, px1 - BMP_W_MINUS, py2 - py1 + 1);
             if (BMP_W_PLUS > px2 + 1) bmp_fill(COLOR_BLACK, px2 + 1, py1, BMP_W_PLUS - px2 - 1, py2 - py1 + 1);
         }
-        if (y1 > py1) bmp_fill(COLOR_TRANSPARENT_BLACK, px1, py1, px2 - px1 + 1, y1 - py1);
-        if (py2 > y2) bmp_fill(COLOR_TRANSPARENT_BLACK, px1, y2 + 1, px2 - px1 + 1, py2 - y2);
-        if (x1 > px1) bmp_fill(COLOR_TRANSPARENT_BLACK, px1, y1, x1 - px1, y2 - y1 + 1);
-        if (px2 > x2) bmp_fill(COLOR_TRANSPARENT_BLACK, x2 + 1, y1, px2 - x2, y2 - y1 + 1);
+        if (y1 > py1) bmp_fill(FILM_MASK_COLOR, px1, py1, px2 - px1 + 1, y1 - py1);
+        if (py2 > y2) bmp_fill(FILM_MASK_COLOR, px1, y2 + 1, px2 - px1 + 1, py2 - y2);
+        if (x1 > px1) bmp_fill(FILM_MASK_COLOR, px1, y1, x1 - px1, y2 - y1 + 1);
+        if (px2 > x2) bmp_fill(FILM_MASK_COLOR, x2 + 1, y1, px2 - x2, y2 - y1 + 1);
         bmp_fill(COLOR_EMPTY, x1, y1, x2 - x1 + 1, y2 - y1 + 1);
         return 1;
     }

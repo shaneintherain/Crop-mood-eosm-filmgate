@@ -98,6 +98,8 @@ extern int video_mode_fps;
 extern int video_mode_resolution; // 0 if full hd, 1 if 720p, 2 if 480p
 /* Canon's movie size: resolution 0/1/2 (1080p/720p/480p), fps 24/25/30/50/60; 0 if not now */
 int canon_video_mode_set(int resolution, int fps);
+/* 1 while crop_rec's H.264 standard (Canon's own recording) is selected */
+extern int slim_h264_standard;
 extern int lv_movie_select;
 extern int sensor_cleaning;
 extern int burst_count;

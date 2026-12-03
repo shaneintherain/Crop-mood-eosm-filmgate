@@ -5777,10 +5777,36 @@ static void menu_make_sure_selection_is_valid()
 
 CONFIG_INT("menu.upside.down", menu_upside_down, 0);
 
+#ifdef CONFIG_SLIM_MENUS
+/* H.264 standard (crop_rec, one-off branch): rows that only apply to raw recording are taken off the
+ * Movie page, and the framing guide's opacity row shown.  Done here: a row hidden by its own update
+ * function is never updated again, so it could not come back. */
+static void slim_h264_rows_visibility(void)
+{
+    for (struct menu * menu = menus; menu; menu = menu->next)
+    {
+        if (!streq(menu->name, "Movie"))
+            continue;
+        for (struct menu_entry * e = menu->children; e; e = e->next)
+        {
+            if (MENU_IS_PLACEHOLDER(e) || !e->name)
+                continue;
+            if (streq(e->name, "Kill Global Draw") || streq(e->name, "Timecode In"))
+                e->shidden = slim_h264_standard;
+            else if (streq(e->name, "Guide Opacity"))
+                e->shidden = !slim_h264_standard;
+        }
+    }
+}
+#endif
+
 static void
 menu_redraw_do()
 {
         menu_damage = 0;
+#ifdef CONFIG_SLIM_MENUS
+        slim_h264_rows_visibility();
+#endif
         //~ g_submenu_width = 720;
         
         if (!DISPLAY_IS_ON) return;
