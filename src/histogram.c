@@ -337,14 +337,7 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
             scan_x1 = MIN(MAX(scan_x1, fx2 + 1), BMP_W_PLUS);
         }
     }
-    /* Samples on a 4 px grid, each read at the centre of its grid cell: the
-     * RAW zebras are drawn from these same samples, one cell per sample. */
-    scan_x0 &= ~3;
-    /* rows on the same 4 px grid as the zebra cells (HDMI: the grid starts at
-     * BMP_H_MINUS = -30, which is not a multiple of 4) */
-    int scan_y0 = os.y0 - ((((os.y0 - BMP_H_MINUS) % 4) + 4) % 4);
     hist_build_r2ev_cache();
-    int zebras = zebra_slim_scan_begin(scan_x_step, step);
 
 #if defined(FEATURE_WAVEFORM)
     waveform_slim_scan_begin();
@@ -363,22 +356,19 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
     }
 #endif
 
-    for (int i = scan_y0; i < os.y_max; i += step)
+    for (int i = os.y0; i < os.y_max; i += step)
     {
-        int y = BM2RAW_Y(i + step / 2);
+        int y = BM2RAW_Y(i);
         if (y < raw_info.active_area.y1+8 || y > raw_info.active_area.y2-8) continue;
 
         for (int j = scan_x0; j < scan_x1; j += scan_x_step)
         {
-            int x = BM2RAW_X(j + scan_x_step / 2);
+            int x = BM2RAW_X(j);
             if (x < raw_info.active_area.x1+8 || x > raw_info.active_area.x2-8) continue;
 
             int r = raw_red_pixel_dark(x, y);
             int g = raw_green_pixel_dark(x, y);
             int b = raw_blue_pixel_dark(x, y);
-            if (zebras)
-                zebra_slim_scan_pixel(j, i, r2ev[r], r2ev[g], r2ev[b],
-                                      r == 0 || g == 0 || b == 0);
             if (r == 0 || g == 0 || b == 0) continue;
 
             int ev = r2ev[g];
