@@ -558,6 +558,35 @@ static int handle_slim_rec_touch_block(struct event * event)
 /* The Live View editor is touch-driven.  While it is visible, keep the rear
  * dial pad and assigned shortcuts from changing an unrelated setting behind
  * it. MENU remains available and dismisses the editor before normal handling. */
+/* x10 (SET magnify, V10): the arrows do nothing, and MENU goes back to the normal view.
+ * Done here, before the long-press routers: modules never see the EOS M's separate arrow
+ * releases, and Canon acts on those (left flashed its exposure meter, right toggled aperture /
+ * shutter); and with the UP release kept back, the UP long-press router never saw the button go
+ * up and opened the Custom menu (test 11).  MENU is turned into the SET press that crop_rec
+ * already uses to leave x10. */
+static int handle_slim_x10_arrow_release(struct event *event)
+{
+    if (!lv || lv_dispsize != 10 || gui_menu_shown() || RECORDING)
+        return 1;
+    switch (event->param)
+    {
+        case BGMT_PRESS_UP:
+        case BGMT_UNPRESS_UP:
+        case BGMT_PRESS_DOWN:
+        case BGMT_UNPRESS_DOWN:
+        case BGMT_PRESS_LEFT:
+        case BGMT_UNPRESS_LEFT:
+        case BGMT_PRESS_RIGHT:
+        case BGMT_UNPRESS_RIGHT:
+            return 0;
+        case BGMT_MENU:
+            fake_simple_button(BGMT_PRESS_SET);
+            return 0;
+        default:
+            return 1;
+    }
+}
+
 static int handle_slim_lv_editor_keys(struct event *event)
 {
     if (!lvinfo_touch_editor_is_open())
@@ -1161,6 +1190,7 @@ int handle_common_events_by_feature(struct event * event)
     if (!menu_white_card_wb_handle_key(event->param, IS_FAKE(event))) return 0;
     if (handle_slim_rec_touch_block(event) == 0) return 0;
     if (handle_slim_lv_editor_keys(event) == 0) return 0;
+    if (handle_slim_x10_arrow_release(event) == 0) return 0;
     if (handle_slim_info_longpress(event) == 0) return 0;
 #endif
 

@@ -283,6 +283,13 @@ static int slim_lv_base_zoom(void)
     return is_movie_mode() ? 5 : 1;
 }
 
+/* x10 (SET): the arrows do nothing (V10).  Canon's own arrows there opened its settings screens
+ * or exposure / aperture-shutter controls, and moving the magnified area did not work (tests 8-10). */
+static int slim_x10_freeze(unsigned int key)
+{
+    return key >= MODULE_KEY_PRESS_UP && key <= MODULE_KEY_UNPRESS_UDLR;
+}
+
 static void slim_zoom_to_x10(void)
 {
     extern int kill_canon_gui_mode;
@@ -554,6 +561,10 @@ static unsigned int photo_keypress_cbr(unsigned int key)
                 return 0;
             }
         }
+
+        /* x10 (SET): the arrows do nothing (Canon's opened its settings screens) */
+        if (lv_dispsize == 10 && slim_x10_freeze(key))
+            return 0;
         
         if (lv_dispsize != 10)
         {
@@ -8409,6 +8420,10 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
                     return 0;
                 }
             }
+
+            /* x10 (SET): the arrows do nothing (Canon's opened its settings screens) */
+            if (lv_dispsize == 10 && !RECORDING && slim_x10_freeze(key))
+                return 0;
 
             /* EOS M idle movie LV + ML overlays: Up/Down Settings remaps only. */
             if (is_EOSM && !RECORDING && lv_dispsize != 10 && lv_disp_mode == 0)

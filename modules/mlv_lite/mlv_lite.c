@@ -2545,27 +2545,39 @@ static void rec_border_rects(int r[4][4])
     memcpy(r, rr, sizeof(rr));
 }
 
+static int rec_border_drawn = 0;
+
+/* called by lvinfo after it repaints the top / bottom bar, which cover the border's edges */
+static void rec_border_repaint(void)
+{
+    if (!rec_border_drawn || !rec_border || !RAW_IS_RECORDING || !lv || gui_menu_shown())
+        return;
+    int r[4][4];
+    rec_border_rects(r);
+    for (int i = 0; i < 4; i++)
+        bmp_fill(COLOR_RED, r[i][0], r[i][1], r[i][2], r[i][3]);
+}
+
 static void rec_border_step(void)
 {
-    static int drawn = 0;
     static int last = 0;
     int want = rec_border && RAW_IS_RECORDING && lv && !gui_menu_shown() && display_is_on();
     int r[4][4];
     rec_border_rects(r);
     if (want)
     {
-        if (!drawn || should_run_polling_action(250, &last))
+        if (!rec_border_drawn || should_run_polling_action(250, &last))
         {
             BMP_LOCK(
                 for (int i = 0; i < 4; i++)
                     bmp_fill(COLOR_RED, r[i][0], r[i][1], r[i][2], r[i][3]);
             )
-            drawn = 1;
+            rec_border_drawn = 1;
         }
     }
-    else if (drawn)
+    else if (rec_border_drawn)
     {
-        drawn = 0;
+        rec_border_drawn = 0;
         if (lv && !gui_menu_shown())
         {
             BMP_LOCK(
@@ -5788,6 +5800,11 @@ static void raw_settings_load(void)
 static unsigned int raw_rec_init()
 {
     raw_settings_load();
+
+    {
+        extern void (*rec_border_repaint_hook)(void);
+        rec_border_repaint_hook = rec_border_repaint;
+    }
 
     if (is_camera("EOSM", "2.0.2"))
     {
