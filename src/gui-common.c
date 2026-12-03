@@ -558,16 +558,17 @@ static int handle_slim_rec_touch_block(struct event * event)
 /* The Live View editor is touch-driven.  While it is visible, keep the rear
  * dial pad and assigned shortcuts from changing an unrelated setting behind
  * it. MENU remains available and dismisses the editor before normal handling. */
-/* x10 (SET magnify): modules never see the EOS M's separate arrow releases, and Canon acts on
- * those: the up / down releases move the magnified area (keep them), but left flashed its
- * exposure meter and right toggled aperture / shutter (V10 test 8; blocking all four in test 9
- * stopped up / down too).  crop_rec moves the area left / right on the presses. */
+/* x10 (SET magnify): the arrows do nothing there (crop_rec keeps the presses from Canon).  Modules
+ * never see the EOS M's separate arrow releases, and Canon acts on those (left flashed its
+ * exposure meter, right toggled aperture / shutter), so keep the releases from Canon too. */
 static int handle_slim_x10_arrow_release(struct event *event)
 {
     if (!lv || lv_dispsize != 10 || gui_menu_shown() || RECORDING)
         return 1;
     switch (event->param)
     {
+        case BGMT_UNPRESS_UP:
+        case BGMT_UNPRESS_DOWN:
         case BGMT_UNPRESS_LEFT:
         case BGMT_UNPRESS_RIGHT:
             return 0;

@@ -1148,21 +1148,6 @@ void move_lv_afframe(int dx, int dy)
 #endif
 }
 
-/* V10: move the focus box while Live View is magnified (x10).  move_lv_afframe() does nothing
- * there (Canon's magnified screen is not "idle"), and on the EOS M Canon moves the magnified
- * area only up and down (on the arrow releases); left / right are moved by this. */
-void move_lv_afframe_magnified(int dx, int dy)
-{
-#ifdef CONFIG_LIVEVIEW
-    if (!lv || lv_dispsize == 1 || !afframe[0]) return;
-    static int aff[128];
-    memcpy(aff, afframe, sizeof(aff));
-    aff[2] = COERCE(aff[2] + dx, 500, aff[0] - aff[4]);
-    aff[3] = COERCE(aff[3] + dy, 500, aff[1] - aff[5]);
-    prop_request_change(PROP_LV_AFFRAME, aff, 0);
-#endif
-}
-
 int handle_lv_afframe_workaround(struct event * event)
 {
     /* allow moving AF frame (focus box) when Canon blocks it */

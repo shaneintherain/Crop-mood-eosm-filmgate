@@ -2431,7 +2431,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     /* menus: no boxes, and none for 400 ms after one closes (the screen is held black, then
      * repainted: V10 test 4 drew boxes on the black) */
     if (gui_menu_shown()) { was_menu = 1; quiet_until = t0 + 400; focus_boxes_clear(0); return; }
-    if (!focus_boxes || !lv || !liveview_display_idle() || !get_global_draw())
+    /* not in the magnified view (SET, x10): that is for checking focus by eye (V10 test 10) */
+    if (!focus_boxes || !lv || lv_dispsize == 10 || !liveview_display_idle() || !get_global_draw())
     {
         if (focus_boxes && !RECORDING) fb_log_skip(1);
         focus_boxes_clear(was_menu ? 0 : 1);

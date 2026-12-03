@@ -283,58 +283,11 @@ static int slim_lv_base_zoom(void)
     return is_movie_mode() ? 5 : 1;
 }
 
-/* x10 (SET): the arrows move the magnified area (V10).  Canon magnifies around the focus box.
- * On the EOS M Canon itself moves it up and down (on the arrow releases, which reach Canon);
- * left and right move it here (Canon's own left / right opened its exposure and aperture /
- * shutter controls).  Where it was is remembered when x10 opens and put back when it closes,
- * so the normal view (and the crop presets, which may follow it) is where it was. */
-static int slim_x10_cx = -1, slim_x10_cy = -1;
-
-static void slim_x10_remember(void)
+/* x10 (SET): the arrows do nothing (V10).  Canon's own arrows there opened its settings screens
+ * or exposure / aperture-shutter controls, and moving the magnified area did not work (tests 8-10). */
+static int slim_x10_freeze(unsigned int key)
 {
-    int W = 0, H = 0;
-    get_afframe_sensor_res(&W, &H);
-    if (W > 0 && H > 0)
-        get_afframe_pos(W, H, &slim_x10_cx, &slim_x10_cy);
-    else
-        slim_x10_cx = slim_x10_cy = -1;
-}
-
-static void slim_x10_restore(void)
-{
-    int W = 0, H = 0, x, y;
-    if (slim_x10_cx < 0) return;
-    get_afframe_sensor_res(&W, &H);
-    if (W > 0 && H > 0)
-    {
-        get_afframe_pos(W, H, &x, &y);
-        if (x != slim_x10_cx || y != slim_x10_cy)
-        {
-            move_lv_afframe_magnified(slim_x10_cx - x, slim_x10_cy - y);
-            msleep(50);
-        }
-    }
-    slim_x10_cx = slim_x10_cy = -1;
-}
-
-/* an arrow in x10; 1 = key used (kept from Canon) */
-static int slim_x10_pan(unsigned int key)
-{
-    if (key < MODULE_KEY_PRESS_UP || key > MODULE_KEY_UNPRESS_UDLR)
-        return 0;
-    int dx = 0;
-    switch (key)
-    {
-        case MODULE_KEY_PRESS_LEFT:       dx = -1; break;
-        case MODULE_KEY_PRESS_RIGHT:      dx =  1; break;
-        default: return 1;                /* up / down: Canon moves the area on the release */
-    }
-    int W = 0, H = 0;
-    get_afframe_sensor_res(&W, &H);
-    int step = (W > 0) ? W / 40 : 130;    /* x10 shows about a tenth of the sensor width */
-    if (slim_x10_cx < 0) slim_x10_remember();
-    move_lv_afframe_magnified(dx * step, 0);
-    return 1;
+    return key >= MODULE_KEY_PRESS_UP && key <= MODULE_KEY_UNPRESS_UDLR;
 }
 
 static void slim_zoom_to_x10(void)
@@ -345,7 +298,6 @@ static void slim_zoom_to_x10(void)
     if (!lv || RECORDING || lv_dispsize != base) return;
     if (lv_disp_mode != 0) return;
 
-    slim_x10_remember();
     set_zoom(10);
     /* Danne EOS M path: Canon owns x10 UI; restore its front buffer. */
     kill_canon_gui_mode = 0;
@@ -361,7 +313,6 @@ static void slim_zoom_from_x10(void)
 
     if (!lv || RECORDING || lv_dispsize != 10) return;
 
-    slim_x10_restore();
     set_zoom(1);
     if (is_movie_mode())
     {
@@ -584,7 +535,6 @@ static unsigned int photo_keypress_cbr(unsigned int key)
             {
                 msleep(400);
             }
-                slim_x10_remember();
                 set_zoom(10);
                 /* Enable Canon overlays in x10 mode */
                 kill_canon_gui_mode = 0;
@@ -604,7 +554,6 @@ static unsigned int photo_keypress_cbr(unsigned int key)
                 (!is_EOSM && (key == MODULE_KEY_UNPRESS_HALFSHUTTER ) && Half_Shutter != 3 && is_manual_focus()) ||
                 (!is_EOSM && (key == MODULE_KEY_PRESS_HALFSHUTTER ) && Half_Shutter == 3 && is_manual_focus()) )
             {
-                slim_x10_restore();
                 set_zoom(1); // Get to x1 first, sometime we get black preview when going x10 --> x5
 
                 /* Disable Canon overlays in x5 mode */
@@ -613,8 +562,8 @@ static unsigned int photo_keypress_cbr(unsigned int key)
             }
         }
 
-        /* x10 (SET): the arrows move the magnified area (Canon's opened its settings screens) */
-        if (lv_dispsize == 10 && slim_x10_pan(key))
+        /* x10 (SET): the arrows do nothing (Canon's opened its settings screens) */
+        if (lv_dispsize == 10 && slim_x10_freeze(key))
             return 0;
         
         if (lv_dispsize != 10)
@@ -8441,7 +8390,6 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
                         // Use INFO key to cycle LV as normal when not in the LV with ML overlays
                         return 1;
                     }
-                    slim_x10_remember();
                     set_zoom(10);
 
                     /* Enable Canon overlays in x10 mode */
@@ -8463,7 +8411,6 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
                     (!is_EOSM && (key == MODULE_KEY_UNPRESS_HALFSHUTTER ) && Half_Shutter != 3 && is_manual_focus()) ||
                     (!is_EOSM && (key == MODULE_KEY_PRESS_HALFSHUTTER ) && Half_Shutter == 3 && is_manual_focus()) )
                 {
-                    slim_x10_restore();
                     set_zoom(1); // Get to x1 first, sometime we get black preview when going x10 --> x5
                     msleep(50);
                     set_zoom(5);
@@ -8474,8 +8421,8 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
                 }
             }
 
-            /* x10 (SET): the arrows move the magnified area (Canon's opened its settings screens) */
-            if (lv_dispsize == 10 && !RECORDING && slim_x10_pan(key))
+            /* x10 (SET): the arrows do nothing (Canon's opened its settings screens) */
+            if (lv_dispsize == 10 && !RECORDING && slim_x10_freeze(key))
                 return 0;
 
             /* EOS M idle movie LV + ML overlays: Up/Down Settings remaps only. */
