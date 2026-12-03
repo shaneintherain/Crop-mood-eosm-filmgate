@@ -33,8 +33,24 @@ CONFIG_INT( "hist.type", hist_type,  0 );
 CONFIG_INT( "hist.warn", hist_warn,  0 );
 CONFIG_INT( "hist.log",  hist_log,   0 );
 CONFIG_INT( "hist.meter", hist_meter,  0);
+#ifdef CONFIG_SLIM_MENUS
+/* Slim histogram style: 0 = Classic curve, 1 = Stops, 2 = Stops Vertical. */
+CONFIG_INT( "hist.style", hist_style, 0);
+#endif
 
 struct Histogram histogram;
+
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_RAW_HISTOGRAM)
+/* "Stops" histogram: one bar per stop below clipping, built only from the
+ * RAW sensor samples (never the LiveView preview).  Each sampled pixel is
+ * counted once, in the stop of its brightest channel. */
+#define STOPS_N        11
+#define STOPS_LEN      170   /* along the stops axis (unscaled px) */
+#define STOPS_ACROSS   54    /* across it; same as hist_height */
+static uint32_t stops_count[STOPS_N];   /* 0 = top stop (just under clip) */
+static uint32_t stops_noise[3];         /* R, G, B samples at/below noise floor */
+static int stops_valid;
+#endif
 
 #ifdef FEATURE_RAW_HISTOGRAM
 
@@ -255,6 +271,16 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
     waveform_slim_scan_begin();
 #endif
 
+    /* raw_info.dynamic_range is in 1/100 EV; bins at/below this are the
+     * sensor noise floor (same definition as the classic shadow meter). */
+    int noise_bin = COERCE((1200 - raw_info.dynamic_range) *
+        (HIST_WIDTH - 1) / 1200, 0, HIST_WIDTH - 1);
+    if (accumulate_hist)
+    {
+        memset(stops_count, 0, sizeof(stops_count));
+        memset(stops_noise, 0, sizeof(stops_noise));
+    }
+
     for (int i = os.y0; i < os.y_max; i += step)
     {
         int y = BM2RAW_Y(i);
@@ -278,6 +304,15 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
                 histogram.hist_b[r2ev[b]]++;
                 histogram.hist[ev]++;
                 histogram.total_px++;
+
+                int er = r2ev[r];
+                int eb = r2ev[b];
+                int m = MAX(ev, MAX(er, eb));
+                int st = (HIST_WIDTH - 1 - m) * 12 / HIST_WIDTH;
+                stops_count[MIN(st, STOPS_N - 1)]++;
+                if (er <= noise_bin) stops_noise[0]++;
+                if (ev <= noise_bin) stops_noise[1]++;
+                if (eb <= noise_bin) stops_noise[2]++;
             }
 #if defined(FEATURE_WAVEFORM)
             /* Use the exact same final RAW histogram bin as the clipping
@@ -300,8 +335,10 @@ void FAST hist_build_raw()
     histogram.is_raw = 1;
 
 #ifdef CONFIG_SLIM_MENUS
+    stops_valid = 0;
     if (!hist_slim_scan_raw_pixels(1))
         return;
+    stops_valid = 1;
 #else
     if (!raw_update_params()) return;
 
@@ -533,6 +570,185 @@ static int hist_clip_dot_label(int over, int hist_total_px)
 
 static int (*auto_ettr_export_correction)(int* out) = MODULE_FUNCTION(auto_ettr_export_correction);
 
+#ifdef CONFIG_SLIM_MENUS
+/* Remember where the histogram was last drawn.  When the style or size
+ * changes, clear the old footprint so no stale pixels stay on screen. */
+static int hist_last_x = -1, hist_last_y, hist_last_w, hist_last_h;
+
+static void hist_footprint(int x, int y, int w, int h)
+{
+    if (hist_last_x >= 0 &&
+        (hist_last_x != x || hist_last_y != y ||
+         hist_last_w != w || hist_last_h != h))
+    {
+        monitoring_graph_clear_region(hist_last_x - 1, hist_last_y - 1,
+                                      hist_last_w + 2, hist_last_h + 2);
+    }
+    hist_last_x = x; hist_last_y = y; hist_last_w = w; hist_last_h = h;
+}
+#endif
+
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_RAW_HISTOGRAM)
+static int hist_stops_active(void)
+{
+    return hist_style == 1 || hist_style == 2;
+}
+#endif
+
+/* Unscaled size of the histogram for the current style (for placement). */
+int hist_image_width(void)
+{
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_RAW_HISTOGRAM)
+    if (hist_style == 1) return STOPS_LEN;
+    if (hist_style == 2) return STOPS_ACROSS;
+#endif
+    return HIST_WIDTH;
+}
+
+int hist_image_height(void)
+{
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_RAW_HISTOGRAM)
+    if (hist_style == 1) return STOPS_ACROSS;
+    if (hist_style == 2) return STOPS_LEN;
+#endif
+    return hist_height;
+}
+
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_RAW_HISTOGRAM)
+/* Layout, drawn on a horizontal canvas (u along the stops, v across):
+ *
+ *   u: 4 pad | 7 noise post | 4 | 11 bars x 10, 3 gaps (140) | 4 | 7 clip post | 4 pad
+ *   v: 4 pad | 42 bar area (bars grow up) | 2 | 2 baseline segments | 4 pad
+ *
+ * The vertical style is the same canvas turned so the brightest stop is at
+ * the top and the baseline (the flat side) faces the right screen edge:
+ * clip boxes along the top, noise boxes along the bottom. */
+#define STOPS_PAD        4
+#define STOPS_POST_W     7
+#define STOPS_POST_GAP   4
+#define STOPS_BAR_W      10
+#define STOPS_BAR_GAP    3
+#define STOPS_BAR_X0     (STOPS_PAD + STOPS_POST_W + STOPS_POST_GAP)
+#define STOPS_BAR_MAX    42
+#define STOPS_BAR_BASE   (STOPS_PAD + STOPS_BAR_MAX)   /* first row below the bars */
+#define STOPS_SEG_Y      (STOPS_BAR_BASE + 2)
+#define STOPS_SEG_H      2
+#define STOPS_CLIP_X0    (STOPS_BAR_X0 + STOPS_N * STOPS_BAR_W + (STOPS_N - 1) * STOPS_BAR_GAP + STOPS_POST_GAP)
+#define STOPS_BOX_H      12
+#define STOPS_BOX_GAP    3
+
+static uint8_t stops_canvas[STOPS_LEN * STOPS_ACROSS];
+static int stops_h8[STOPS_N];      /* displayed bar heights, 1/8 px, by slot */
+static int stops_clip_on[3];
+static int stops_noise_on[3];
+
+static void stops_rect(int u, int v, int w, int h, int color)
+{
+    for (int y = v; y < v + h; y++)
+        memset(&stops_canvas[y * STOPS_LEN + u], color, w);
+}
+
+/* 2% of the frame turns a box on; it turns off again below 1.6% so a value
+ * sitting right at the threshold does not blink. */
+static int stops_flag(int on, uint32_t count, uint32_t total)
+{
+    uint64_t c = (uint64_t)count * 1000;
+    if (on) return c >= (uint64_t)total * 16;
+    return c >= (uint64_t)total * 20;
+}
+
+static void hist_draw_stops(unsigned x_origin, unsigned y_origin, unsigned scale)
+{
+    uint8_t * const bvram = bmp_vram();
+    if (!bvram) return;
+
+    int vertical = (hist_style == 2);
+    int out_w = (vertical ? STOPS_ACROSS : STOPS_LEN) * scale;
+    int out_h = (vertical ? STOPS_LEN : STOPS_ACROSS) * scale;
+
+    hist_footprint(x_origin, y_origin, out_w, out_h);
+    hist_touch_x = x_origin;
+    hist_touch_y = y_origin;
+    hist_touch_w = out_w;
+    hist_touch_h = out_h;
+
+    /* RAW data only: without a RAW scan this refresh, show nothing rather
+     * than a graph built from the preview. */
+    if (!histogram.is_raw || !stops_valid || histogram.total_px == 0)
+    {
+        monitoring_graph_clear_region(x_origin, y_origin, out_w, out_h);
+        memset(stops_h8, 0, sizeof(stops_h8));
+        return;
+    }
+
+    uint32_t total = histogram.total_px;
+    uint32_t used_min = MAX(2, total / 5000);
+    uint32_t max = 1;
+    for (int s = 0; s < STOPS_N; s++)
+        max = MAX(max, stops_count[s]);
+
+    uint32_t clip[3] = {
+        histogram.hist_r[HIST_WIDTH - 1],
+        histogram.hist_g[HIST_WIDTH - 1],
+        histogram.hist_b[HIST_WIDTH - 1],
+    };
+    for (int c = 0; c < 3; c++)
+    {
+        stops_clip_on[c]  = stops_flag(stops_clip_on[c],  clip[c],        total);
+        stops_noise_on[c] = stops_flag(stops_noise_on[c], stops_noise[c], total);
+    }
+
+    /* compose on the canvas */
+    memset(stops_canvas, COLOR_ALMOST_BLACK, sizeof(stops_canvas));
+
+    static const int box_on[3] = { COLOR_RED, COLOR_GREEN1, COLOR_LIGHT_BLUE };
+    for (int c = 0; c < 3; c++)
+    {
+        int v = STOPS_PAD + c * (STOPS_BOX_H + STOPS_BOX_GAP);
+        stops_rect(STOPS_PAD, v, STOPS_POST_W, STOPS_BOX_H,
+                   stops_noise_on[c] ? box_on[c] : COLOR_GRAY(22));
+        stops_rect(STOPS_CLIP_X0, v, STOPS_POST_W, STOPS_BOX_H,
+                   stops_clip_on[c] ? box_on[c] : COLOR_GRAY(22));
+    }
+
+    for (int k = 0; k < STOPS_N; k++)
+    {
+        /* slot 0 = darkest (left / bottom); stop 0 = just under clipping */
+        uint32_t n = stops_count[STOPS_N - 1 - k];
+        int used = n >= used_min;
+        int target8 = used ? (int)((uint64_t)n * STOPS_BAR_MAX * 8 / max) : 0;
+
+        /* gentle temporal smoothing; empty stops drop at once so the count
+         * of bare segments is always current */
+        if (!used) stops_h8[k] = 0;
+        else stops_h8[k] = (stops_h8[k] + 3 * target8 + 2) / 4;
+
+        int h = (stops_h8[k] + 4) / 8;
+        if (used) h = MAX(h, 2);
+        h = MIN(h, STOPS_BAR_MAX);
+
+        int u = STOPS_BAR_X0 + k * (STOPS_BAR_W + STOPS_BAR_GAP);
+        if (h) stops_rect(u, STOPS_BAR_BASE - h, STOPS_BAR_W, h, COLOR_GRAY(70));
+        stops_rect(u, STOPS_SEG_Y, STOPS_BAR_W, STOPS_SEG_H,
+                   used ? COLOR_GRAY(30) : COLOR_GRAY(85));
+    }
+
+    /* blit: every screen pixel is written exactly once (no flicker) */
+    for (int oy = 0; oy < out_h; oy++)
+    {
+        uint8_t * dst = bvram + x_origin + (y_origin + oy) * BMPPITCH;
+        int cy = oy / scale;
+        for (int ox = 0; ox < out_w; ox++)
+        {
+            int cx = ox / scale;
+            int u = vertical ? (STOPS_LEN - 1 - cy) : cx;
+            int v = vertical ? cx : cy;
+            dst[ox] = stops_canvas[v * STOPS_LEN + u];
+        }
+    }
+}
+#endif
+
 /** Draw the histogram image into the bitmap framebuffer.
  *
  * Draw one pixel at a time; it seems to be ok with err70.
@@ -561,6 +777,14 @@ void hist_draw_image(
     x_origin &= ~3;
     scale = COERCE(scale, 1, 2);
 
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_RAW_HISTOGRAM)
+    if (hist_stops_active())
+    {
+        hist_draw_stops(x_origin, y_origin, scale);
+        return;
+    }
+#endif
+
 #ifdef FEATURE_RAW_HISTOGRAM
     /* Keep the meter within the normal histogram allocation so its bottom
      * placement remains safe for the screen-edge histogram layout. */
@@ -574,6 +798,9 @@ void hist_draw_image(
     hist_touch_y = y_origin;
     hist_touch_w = hist_width;
     hist_touch_h = hist_height * scale;
+#ifdef CONFIG_SLIM_MENUS
+    hist_footprint(x_origin, y_origin, hist_width, hist_height * scale);
+#endif
 
     uint8_t * row = bvram + x_origin + y_origin * BMPPITCH;
     if( histogram.max == 0 )

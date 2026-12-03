@@ -2764,6 +2764,41 @@ static MENU_UPDATE_FUNC(monitoring_mode_display)
     MENU_SET_VALUE("%s", CURRENT_VALUE ? "ON" : "OFF");
 }
 
+#ifdef FEATURE_HISTOGRAM
+/* One Histogram row picks both on/off (hist_draw, which INFO and the display
+ * presets toggle) and the style (hist_style). */
+static int hist_slim_choice;
+
+static int hist_slim_current_choice(void)
+{
+    return monitoring_enabled(hist_draw) ? 1 + COERCE(hist_style, 0, 2) : 0;
+}
+
+static MENU_SELECT_FUNC(hist_slim_select)
+{
+    int mode = hist_slim_current_choice() + delta;
+    while (mode < 0) mode += 4;
+    while (mode > 3) mode -= 4;
+    if (mode == 0)
+        hist_draw = MONITOR_OFF;
+    else
+    {
+        hist_draw = MONITOR_PERFORMANCE;
+        hist_style = mode - 1;
+    }
+    hist_slim_choice = mode;
+}
+
+static MENU_UPDATE_FUNC(hist_slim_display)
+{
+    hist_slim_choice = hist_slim_current_choice();
+    MENU_SET_VALUE("%s",
+        hist_slim_choice == 0 ? "OFF" :
+        hist_slim_choice == 1 ? "Classic" :
+        hist_slim_choice == 2 ? "Stops" : "Stops Vertical");
+}
+#endif
+
 /* Zebras have a third Slim mode; unlike Histogram/Waveform, its displayed
  * text must not be collapsed to the generic OFF/ON monitoring label. */
 static MENU_UPDATE_FUNC(zebra_slim_mode_display)
@@ -3645,14 +3680,16 @@ struct menu_entry zebra_menus[] = {
 #ifdef CONFIG_SLIM_MENUS
     {
         .name = "Histogram",
-        .priv       = &hist_draw,
-        .max = MONITOR_PERFORMANCE,
+        .priv       = &hist_slim_choice,
+        .select     = hist_slim_select,
+        .min = 0,
+        .max = 3,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "ON"),
-        .update     = monitoring_mode_display,
+        .choices = CHOICES("OFF", "Classic", "Stops", "Stops Vertical"),
+        .update     = hist_slim_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW luma histogram on a linear scale.",
-        .help2 = "Off: disabled. On: performance refresh.",
+        .help = "RAW histogram. Classic: curve. Stops: one bar per stop.",
+        .help2 = "Stops: boxes light at 2% clipped (right/top) or at noise floor.",
     },
 #else
     {
@@ -4735,6 +4772,11 @@ void draw_histogram_and_waveform(int allow_play)
 
     int screen_layout = get_screen_layout();
     int hist_scale = histogram_touch_scale();
+#ifdef FEATURE_HISTOGRAM
+    /* Classic is 128x54; the Stops styles are 170x54 or 54x170. */
+    int hist_w = hist_image_width() * hist_scale;
+    int hist_h = hist_image_height() * hist_scale;
+#endif
     int waveform_scale = waveform_touch_expanded ? 2 : 1;
 
 #ifdef FEATURE_HISTOGRAM
@@ -4747,16 +4789,16 @@ void draw_histogram_and_waveform(int allow_play)
         else
         #endif
         if (should_draw_bottom_graphs())
-            BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH * hist_scale - 4,
-                                       480 - hist_height * hist_scale, hist_scale); )
+            BMP_LOCK( hist_draw_image( os.x_max - hist_w - 4,
+                                       480 - hist_h, hist_scale); )
         else if (console_visible)
-            BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH * hist_scale - 5,
+            BMP_LOCK( hist_draw_image( os.x_max - hist_w - 5,
                                        os.y0 + 70, hist_scale); )
         else if (screen_layout == SCREENLAYOUT_3_2)
-            BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH * hist_scale - 2,
-                                       os.y_max - (lv ? os.off_169 + 10 : 0) - hist_height * hist_scale - 1, hist_scale); )
+            BMP_LOCK( hist_draw_image( os.x_max - hist_w - 2,
+                                       MAX(os.y0, os.y_max - (lv ? os.off_169 + 10 : 0) - hist_h - 1), hist_scale); )
         else
-            BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH * hist_scale - 5,
+            BMP_LOCK( hist_draw_image( os.x_max - hist_w - 5,
                                        os.y0 + 100, hist_scale); )
     }
 #endif
@@ -5299,6 +5341,10 @@ static void loprio_sleep()
 #ifdef CONFIG_SLIM_MENUS
     int fast_refresh =
         (monitoring_enabled(hist_draw) && monitoring_precision(hist_draw)) ||
+#ifdef FEATURE_HISTOGRAM
+        /* Stops: same light RAW scan, refreshed twice as often for smoothness */
+        (monitoring_enabled(hist_draw) && hist_style) ||
+#endif
         (monitoring_enabled(waveform_draw) && monitoring_precision(waveform_draw));
     /* Histogram, waveform and similar low-priority overlays need not run
      * at their idle cadence while the recorder is writing frames. */
@@ -5588,6 +5634,7 @@ static void zebra_init()
     hist_warn = 1; /* slim has no Clip warning menu; dots always follow histogram */
     if (zebra_draw > ZEBRA_MODE_MAX) zebra_draw = ZEBRA_MODE_OVER;
     if (hist_draw > MONITOR_PERFORMANCE) hist_draw = MONITOR_PERFORMANCE;
+    if (hist_style < 0 || hist_style > 2) hist_style = 0;
     if (waveform_draw > MONITOR_PERFORMANCE) waveform_draw = MONITOR_PERFORMANCE;
     #if defined(CONFIG_DISPLAY_FILTERS) && defined(FEATURE_FOCUS_PEAK_DISP_FILTER)
     /* Do not let an old hidden display-filter preference replace Slim's

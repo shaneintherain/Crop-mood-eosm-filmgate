@@ -59,6 +59,13 @@ extern int hist_draw;
 extern int hist_meter;
 extern int hist_warn;
 extern int hist_log;
+#ifdef CONFIG_SLIM_MENUS
+extern int hist_style;   /* 0 Classic, 1 Stops, 2 Stops Vertical */
+#endif
+
+/* Unscaled on-screen size of the histogram in its current style. */
+int hist_image_width(void);
+int hist_image_height(void);
 
 MENU_UPDATE_FUNC(hist_print);
 MENU_UPDATE_FUNC(hist_warn_display);
