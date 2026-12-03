@@ -47,6 +47,7 @@ hist_draw_image(
 
 int histogram_touch_toggle_at(int x, int y);
 int histogram_touch_scale(void);
+void histogram_touch_shrink(void);
 #ifdef CONFIG_SLIM_MENUS
 extern int hist_corner;
 int histogram_touch_poll(void);
@@ -74,6 +75,7 @@ void hist_invalidate_r2ev_cache(void);
 
 #if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_WAVEFORM)
 void waveform_slim_scan_begin(void);
+void waveform_slim_scan_range(int bmp_lo, int bmp_hi);
 void waveform_slim_scan_pixel(int bmp_j, int ev_bin, int r_clip, int g_clip, int b_clip);
 int waveform_slim_using_raw_scan(void);
 void waveform_build_raw_slim(void);

@@ -559,6 +559,17 @@ static int waveform_touch_expanded;
 static int waveform_touch_x, waveform_touch_y, waveform_touch_w, waveform_touch_h;
 #ifdef CONFIG_SLIM_MENUS
 static void waveform_touch_tap(void);
+/* Full-screen waveform (a single tap on the waveform): fills the frame and
+ * hides the other exposure tools (histogram, zebras, false color, spot meter)
+ * and the focus aids that would draw over it. */
+static int wf_full;
+static int wf_full_active(void)
+{
+    return wf_full && monitoring_enabled(waveform_draw) && lv && !gui_menu_shown();
+}
+#define WF_FULL_ACTIVE wf_full_active()
+#else
+#define WF_FULL_ACTIVE 0
 #endif
 static uint32_t waveform_clip_r, waveform_clip_g, waveform_clip_b, waveform_clip_total;
 
@@ -576,6 +587,16 @@ static void monitoring_graph_restore_frame(void)
 
 int monitoring_graph_touch_toggle(int x, int y)
 {
+#ifdef CONFIG_SLIM_MENUS
+    if (WF_FULL_ACTIVE)
+    {
+        if (x < waveform_touch_x || x >= waveform_touch_x + waveform_touch_w ||
+            y < waveform_touch_y || y >= waveform_touch_y + waveform_touch_h)
+            return 0;
+        waveform_touch_tap();
+        return 1;
+    }
+#endif
     if (histogram_touch_toggle_at(x, y))
     {
 #ifdef CONFIG_SLIM_MENUS
@@ -690,11 +711,35 @@ void waveform_slim_scan_begin(void)
     slim_wf_from_raw_scan = 1;
 }
 
+/* Screen columns (inclusive) the waveform's width stands for: the part of
+ * the picture with RAW data, inside the film frame. */
+static int slim_wf_lo, slim_wf_hi = -1;
+
+void waveform_slim_scan_range(int lo, int hi)
+{
+    int x1, y1, x2, y2;
+    if (film_canvas_current_rect(&x1, &y1, &x2, &y2) && x2 > x1)
+    {
+        lo = MAX(lo, x1);
+        hi = MIN(hi, x2);
+    }
+    if (hi <= lo)
+    {
+        lo = os.x0;
+        hi = os.x_max - 1;
+    }
+    slim_wf_lo = lo;
+    slim_wf_hi = hi;
+}
+
 void waveform_slim_scan_pixel(int bmp_j, int ev_bin, int r_clip, int g_clip, int b_clip)
 {
     if (!slim_wf_from_raw_scan || !waveform) return;
+    if (slim_wf_hi > slim_wf_lo && (bmp_j < slim_wf_lo || bmp_j > slim_wf_hi)) return;
     int Y = (ev_bin * 255 + (HIST_WIDTH-1)/2) / (HIST_WIDTH-1);
-    int bin_x = COERCE(((bmp_j - os.x0) * WAVEFORM_WIDTH) / os.x_ex, 0, WAVEFORM_WIDTH-1);
+    int bin_x = slim_wf_hi > slim_wf_lo
+        ? COERCE(((bmp_j - slim_wf_lo) * WAVEFORM_WIDTH) / (slim_wf_hi - slim_wf_lo + 1), 0, WAVEFORM_WIDTH-1)
+        : COERCE(((bmp_j - os.x0) * WAVEFORM_WIDTH) / os.x_ex, 0, WAVEFORM_WIDTH-1);
     int bin_y = COERCE((Y * WAVEFORM_HEIGHT) >> 8, 0, WAVEFORM_HEIGHT-1);
     uint8_t* w = &waveform[bin_x + bin_y * WAVEFORM_WIDTH];
     if ((*w) < 250) (*w)++;
@@ -1445,6 +1490,79 @@ static void waveform_draw_clip_points(unsigned x_origin, unsigned y_origin,
         monitoring_fill_dot(x, ym + step, radius, COLOR_CYAN);
 }
 
+#ifdef CONFIG_SLIM_MENUS
+#define WF_TRACE_COLOR COLOR_ORANGE   /* the waveform trace (was white) */
+
+/* Columns that got no samples this refresh (the sampling is coarser than the
+ * 180 columns in some modes, and while recording) borrow the column to their
+ * left, so the trace has no see-through gaps and fills its frame. */
+static uint8_t wf_col_src[WAVEFORM_WIDTH];
+
+static void waveform_build_col_src(void)
+{
+    int last = -1;
+    for (int c = 0; c < WAVEFORM_WIDTH; c++)
+    {
+        int any = 0;
+        for (int r = 0; r < WAVEFORM_HEIGHT && !any; r++)
+            any = waveform[c + r * WAVEFORM_WIDTH];
+        if (any || last < 0) last = c;
+        wf_col_src[c] = last;
+    }
+}
+
+static int waveform_slim_color(uint32_t count)
+{
+    count = (count * 96) >> 7;
+    if (count > 55) return COLOR_RED;
+    if (count > 0) return WF_TRACE_COLOR;
+    return waveform_bg;
+}
+
+/* Full-screen waveform: fills the box x,y,w,h (w a multiple of 4), with its
+ * clip dots in a lane at the right edge of the box. */
+static void waveform_draw_full(int x, int y, int w, int h)
+{
+    uint8_t * const bvram = bmp_vram();
+    if (!bvram || !waveform) return;
+    waveform_build_col_src();
+
+    const int lane = 20;
+    int gw = w - lane;
+    if (gw < 32 || h < 32) return;
+
+    waveform_touch_x = x; waveform_touch_y = y;
+    waveform_touch_w = w; waveform_touch_h = h;
+
+    static uint8_t col_of[1024];
+    gw = MIN(gw, 1024);
+    for (int ox = 0; ox < gw; ox++)
+        col_of[ox] = wf_col_src[ox * WAVEFORM_WIDTH / gw];
+
+    for (int oy = 0; oy < h; oy++)
+    {
+        int yb = y + oy;
+        if (yb < 0 || yb >= BMP_H_PLUS) continue;
+        uint8_t * row = bvram + x + yb * BMPPITCH;
+        int r = WAVEFORM_HEIGHT - 1 - oy * WAVEFORM_HEIGHT / h;
+        const uint8_t * src = waveform + r * WAVEFORM_WIDTH;
+        for (int ox = 0; ox < gw; ox++)
+            row[ox] = waveform_slim_color(src[col_of[ox]]);
+        for (int ox = gw; ox < w; ox++)
+            row[ox] = waveform_bg;
+    }
+    bmp_draw_rect(60, x, y, w, h);
+
+    /* clip dots, evenly spaced, same size as everywhere else */
+    uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
+    int dx = x + gw + lane / 2 - 1;
+    int ym = y + h / 2, step = 16;
+    if (waveform_clip_r > threshold) monitoring_fill_dot(dx, ym - step, 5, COLOR_RED);
+    if (waveform_clip_g > threshold) monitoring_fill_dot(dx, ym,        5, COLOR_GREEN2);
+    if (waveform_clip_b > threshold) monitoring_fill_dot(dx, ym + step, 5, COLOR_CYAN);
+}
+#endif
+
 /** Draw the waveform image into the bitmap framebuffer.
  *
  * Draw one pixel at a time; it seems to be ok with err70.
@@ -1489,6 +1607,10 @@ waveform_draw_image(
 
     int i, y;
 
+#ifdef CONFIG_SLIM_MENUS
+    waveform_build_col_src();
+#endif
+
     // vertical line up to the hist size
     for (int k = 0; k < WAVEFORM_FACTOR; k++)
     {
@@ -1504,10 +1626,15 @@ waveform_draw_image(
             int w = base_width;
             for( i=0 ; i<w; i++ )
             {
-                uint32_t count = WAVEFORM_UNSAFE( i / WAVEFORM_FACTOR, WAVEFORM_HEIGHT - y - 1);
+#ifdef CONFIG_SLIM_MENUS
+                int wcol = wf_col_src[i / WAVEFORM_FACTOR];
+#else
+                int wcol = i / WAVEFORM_FACTOR;
+#endif
+                uint32_t count = WAVEFORM_UNSAFE( wcol, WAVEFORM_HEIGHT - y - 1);
                 if (height < WAVEFORM_HEIGHT)
                 { // smooth it a bit to reduce aliasing; not perfect, but works.. sort of
-                    count += WAVEFORM_UNSAFE( i / WAVEFORM_FACTOR, WAVEFORM_HEIGHT - y - 1);
+                    count += WAVEFORM_UNSAFE( wcol, WAVEFORM_HEIGHT - y - 1);
                     //~ count /= 2;
                 }
                 // Scale to a grayscale
@@ -1517,20 +1644,20 @@ waveform_draw_image(
                 {
                     int y_up = WAVEFORM_HEIGHT - y - 2;
                     if (y_up >= 0)
-                        count += WAVEFORM_UNSAFE( i / WAVEFORM_FACTOR, y_up);
+                        count += WAVEFORM_UNSAFE( wcol, y_up);
                     count /= 2;
                     count = (count * 88) >> 7;
                     if( count > 45 )
                         count = COLOR_RED;
                     else if( count > 6 )
-                        count = COLOR_WHITE;
+                        count = WF_TRACE_COLOR;
                     else
                         count = waveform_bg;
                 }
                 else if( count > 55 )
                     count = COLOR_RED;
                 else if( count > 0 )
-                    count = COLOR_WHITE;
+                    count = WF_TRACE_COLOR;
                 else
                     count = waveform_bg;
 #else
@@ -4788,6 +4915,28 @@ static void graph_slim_place(int corner, int ext_l, int ext_t, int ext_w, int ex
     *py = COERCE(y, MAX(os.y0, 0) + ext_t, BMP_H_PLUS - ext_h + ext_t);
 }
 
+/* The full-screen waveform's box: the picture area inside the film frame
+ * (clear of the info bars), 4 px in; x and w are multiples of 4. */
+static void graph_full_box(int * px, int * py, int * pw, int * ph)
+{
+    int bar_top = get_ml_topbar_pos() + 32;
+    int bar_bot = get_ml_bottombar_pos();
+    int x1, y1, x2, y2;
+    if (!film_canvas_current_rect(&x1, &y1, &x2, &y2) || x2 <= x1 || y2 <= y1)
+    {
+        x1 = os.x0; x2 = os.x_max - 1;
+        y1 = bar_top; y2 = bar_bot - 1;
+    }
+    y1 = MAX(y1, bar_top);
+    y2 = MIN(y2, bar_bot - 1);
+    int x = (MAX(x1 + 4, 0) + 3) & ~3;
+    int w = (MIN(x2 - 4, BMP_W_PLUS - 1) - x + 1) & ~3;
+    int y = y1 + 4;
+    int h = (y2 - 4) - y + 1;
+    *px = x; *py = y;
+    *pw = MAX(w, 64); *ph = MAX(h, 64);
+}
+
 /* Remember where a graph was drawn.  When it moves or changes size, paint the
  * old spot back exactly as the film frame shows it (black mask, white line,
  * clear picture) so nothing of the mask or the line goes missing. */
@@ -4837,7 +4986,8 @@ static void waveform_touch_tap(void)
     if (wf_tap_pending && now - wf_tap_time <= WF_TAP_WINDOW_MS)
     {
         wf_tap_pending = 0;
-        wf_corner = graph_next_corner(graph_wf_corner(), graph_hist_corner());
+        if (!wf_full)   /* no corner to move to while it fills the frame */
+            wf_corner = graph_next_corner(graph_wf_corner(), graph_hist_corner());
     }
     else
     {
@@ -4851,7 +5001,10 @@ static void waveform_touch_poll(void)
     if (wf_tap_pending && get_ms_clock() - wf_tap_time > WF_TAP_WINDOW_MS)
     {
         wf_tap_pending = 0;
-        waveform_touch_expanded = !waveform_touch_expanded;
+        wf_full = !wf_full;
+        waveform_touch_expanded = 0;
+        /* only one graph enlarged at a time */
+        if (wf_full) histogram_touch_shrink();
     }
 }
 #endif
@@ -4889,6 +5042,37 @@ void draw_histogram_and_waveform(int allow_play)
     int hist_scale = histogram_touch_scale();
     int waveform_scale = waveform_touch_expanded ? 2 : 1;
 
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_WAVEFORM)
+    /* Slim waveform box first: when it shrinks back from full screen, the
+     * frame is repainted under it before the histogram is drawn again. */
+    int wf_slim = 0, wf_x = 0, wf_y = 0, wf_w = 0, wf_h = 0;
+    if (monitoring_enabled(waveform_draw))
+    {
+        extern int console_visible;
+        waveform_touch_poll();
+        if (lv && !gui_menu_shown() && !console_visible &&
+            WAVEFORM_FACTOR == 1 && !WAVEFORM_FULLSCREEN)
+        {
+            wf_slim = 1;
+            if (wf_full)
+            {
+                graph_full_box(&wf_x, &wf_y, &wf_w, &wf_h);
+                BMP_LOCK( graph_footprint(&wf_fp, wf_x, wf_y, wf_w, wf_h); )
+            }
+            else
+            {
+                int ww = WAVEFORM_WIDTH, wh = 54;
+                /* border 1 px left/top, clip dots out to 14 px right of the graph */
+                graph_slim_place(graph_wf_corner(), 1, 1, ww + 15, wh + 1, &wf_x, &wf_y);
+                wf_w = ww; wf_h = wh;
+                BMP_LOCK( graph_footprint(&wf_fp, wf_x - 1, wf_y - 1, ww + 15, wh + 1); )
+            }
+        }
+        else
+            graph_footprint_forget(&wf_fp);
+    }
+#endif
+
 #ifdef FEATURE_HISTOGRAM
     if( monitoring_enabled(hist_draw) && !WAVEFORM_FULLSCREEN)
     {
@@ -4900,6 +5084,14 @@ void draw_histogram_and_waveform(int allow_play)
             hist_corner = graph_next_corner(hist_corner, wfc);
         }
         hist_scale = histogram_touch_scale();
+#ifdef FEATURE_WAVEFORM
+        if (wf_slim && wf_full)
+        {
+            /* hidden under the full-screen waveform */
+            graph_footprint_forget(&hist_fp);
+        }
+        else
+#endif
         if (lv && !gui_menu_shown() && !console_visible)
         {
             int hw = HIST_WIDTH * hist_scale, hh = hist_height * hist_scale;
@@ -4947,24 +5139,15 @@ void draw_histogram_and_waveform(int allow_play)
     if (monitoring_enabled(waveform_draw))
     {
 #ifdef CONFIG_SLIM_MENUS
-        extern int console_visible;
-        waveform_touch_poll();
-        waveform_scale = waveform_touch_expanded ? 2 : 1;
-        if (lv && !gui_menu_shown() && !console_visible &&
-            WAVEFORM_FACTOR == 1 && !WAVEFORM_FULLSCREEN)
+        if (wf_slim)
         {
-            int ww = WAVEFORM_WIDTH * waveform_scale, wh = 54 * waveform_scale;
-            int wx, wy;
-            /* border 1 px left/top, clip dots out to 14 px right of the graph */
-            graph_slim_place(graph_wf_corner(), 1, 1, ww + 15, wh + 1, &wx, &wy);
-            BMP_LOCK(
-                graph_footprint(&wf_fp, wx - 1, wy - 1, ww + 15, wh + 1);
-                waveform_draw_image(wx, wy, wh, waveform_scale);
-            )
+            if (wf_full)
+                BMP_LOCK( waveform_draw_full(wf_x, wf_y, wf_w, wf_h); )
+            else
+                BMP_LOCK( waveform_draw_image(wf_x, wf_y, wf_h, 1); )
         }
         else
         {
-            graph_footprint_forget(&wf_fp);
 #endif
         #ifdef CONFIG_4_3_SCREEN
         if (PLAY_OR_QR_MODE && WAVEFORM_FACTOR == 1)
@@ -5115,6 +5298,7 @@ static void focus_boxes_task(void * unused)
         was_lv = lv;
         if (!lv && !lv_paused) { fb_valid = 0; continue; }  /* left Live View: the screen is redrawn */
         if (now < settle_until) continue;
+        if (WF_FULL_ACTIVE) { fb_valid = 0; continue; }   /* under the full-screen waveform */
         BMP_LOCK( focus_boxes_step(); )
     }
 }
@@ -5426,6 +5610,11 @@ livev_hipriority_task( void* unused )
             display_filter_step(k);
             #endif
             
+            if (WF_FULL_ACTIVE)
+            {
+                /* full-screen waveform: no zebras, false color or focus aids over it */
+            }
+            else
             #ifdef FEATURE_FALSE_COLOR
             if (falsecolor_draw)
             {
@@ -5448,7 +5637,7 @@ livev_hipriority_task( void* unused )
         #ifdef FEATURE_SPOTMETER
         // update spotmeter every second, not more often than that
         static int spotmeter_aux = 0;
-        if (spotmeter_draw && should_run_polling_action(1000, &spotmeter_aux))
+        if (spotmeter_draw && !WF_FULL_ACTIVE && should_run_polling_action(1000, &spotmeter_aux))
             BMP_LOCK( if (lv) spotmeter_step(); )
         #endif
 

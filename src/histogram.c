@@ -93,6 +93,15 @@ int histogram_touch_poll(void)
 }
 #endif
 
+/* Back to normal size (the full-screen waveform took over the screen). */
+void histogram_touch_shrink(void)
+{
+    hist_touch_expanded = 0;
+#ifdef CONFIG_SLIM_MENUS
+    hist_tap_pending = 0;
+#endif
+}
+
 int histogram_touch_toggle_at(int x, int y)
 {
     if (!monitoring_enabled(hist_draw))
@@ -310,6 +319,19 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
 
 #if defined(FEATURE_WAVEFORM)
     waveform_slim_scan_begin();
+    {
+        /* The screen columns that really hold RAW data: the waveform spreads
+         * exactly these (within the film frame) across its full width. */
+        int lo = os.x_max, hi = os.x0 - 1;
+        for (int j = os.x0; j < os.x_max; j += scan_x_step)
+        {
+            int x = BM2RAW_X(j);
+            if (x < raw_info.active_area.x1+8 || x > raw_info.active_area.x2-8) continue;
+            if (j < lo) lo = j;
+            hi = j;
+        }
+        waveform_slim_scan_range(lo, hi);
+    }
 #endif
 
     for (int i = os.y0; i < os.y_max; i += step)
@@ -689,7 +711,9 @@ void hist_draw_image(
         {
             int pixel = histogram.is_rgb ? hist_rgb_color(y, sizeR, sizeG, sizeB) :
                 y > size ? HIST_BG :
-#if defined(FEATURE_FALSE_COLOR)
+#if defined(CONFIG_SLIM_MENUS)
+                                             COLOR_ORANGE;   /* the curve (was white) */
+#elif defined(FEATURE_FALSE_COLOR)
                                              falsecolor_fordraw(((i << 8) / HIST_WIDTH) & 0xFF);
 #else
                                              COLOR_WHITE;
