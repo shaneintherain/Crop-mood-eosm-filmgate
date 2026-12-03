@@ -447,7 +447,6 @@ static MENU_SELECT_FUNC(focus_lab_value_select)
 
 static MENU_UPDATE_FUNC(focus_lab_value_display)
 {
-    MENU_SET_ENABLED(1);
     MENU_SET_VALUE("0x%06X  (%d of %d)", focus_lab_value(), focus_lab_idx + 1, FOCUS_LAB_N);
 }
 
@@ -520,13 +519,6 @@ static MENU_SELECT_FUNC(focus_lab_auto_select)
     focus_lab_sweep_done = 0;
 }
 
-/* Lab rows are settings, not features that can be "off": never grey them
- * (Slim greys and skips a non-ON/OFF row whose value is 0). */
-static MENU_UPDATE_FUNC(focus_lab_always_enabled)
-{
-    MENU_SET_ENABLED(1);
-}
-
 static MENU_SELECT_FUNC(focus_lab_range_select)
 {
     focus_lab_range = MOD(focus_lab_range + (delta < 0 ? -1 : 1), 8);
@@ -536,7 +528,6 @@ static MENU_SELECT_FUNC(focus_lab_range_select)
 
 static MENU_UPDATE_FUNC(focus_lab_range_display)
 {
-    MENU_SET_ENABLED(1);
     MENU_SET_VALUE("%03X to %03X  (part %d of 8)",
                    focus_lab_range * 512, focus_lab_range * 512 + 511, focus_lab_range + 1);
 }
@@ -3927,7 +3918,6 @@ struct menu_entry zebra_menus[] = {
         .name = "Lab Auto",
         .priv = &focus_lab_auto,
         .select = focus_lab_auto_select,
-        .update = focus_lab_always_enabled,
         .max = 3,
         .choices = CHOICES("OFF", "Every 3 s", "Sweep Part", "Sweep All"),
         .edit_mode = EM_INLINE_ADJUST,
