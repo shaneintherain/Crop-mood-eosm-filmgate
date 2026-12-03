@@ -2022,8 +2022,6 @@ static int hwz_active;
 static int hwz_thr = 246;                  /* preview luma, 0..255 */
 static int hwz_grid_aux = INT_MIN;
 static int hwz_cal_aux = INT_MIN;
-static int hwz_last_rec = -1;
-static int hwz_settle_until;   /* no level measuring until then (ms clock) */
 
 static int hw_zebra_wanted(void)
 {
@@ -2118,7 +2116,7 @@ static void hwz_calibrate(void)
         acc += lh[k];
         if (acc >= target) { lvl = k; break; }
     }
-    lvl = COERCE(lvl - 2, 225, 252);
+    lvl = COERCE(lvl - 2, 200, 252);
     hwz_thr = (hwz_thr * 3 + lvl + 2) / 4;
 }
 
@@ -2141,38 +2139,20 @@ static int hw_zebra_step(uint8_t * bvram, int Z)
         return 0;
     }
     if (!Z) return 1;
-
-    /* Starting or stopping a recording resets the bitmap palette (V10 test:
-     * after Stop the invisible grid showed as a tint over the whole frame)
-     * and the preview takes a moment to settle: make the grid invisible
-     * again at once, repaint it, and do not measure the level for 2 s. */
-    int rec = RECORDING ? 1 : 0;
-    int force = 0;
-    if (rec != hwz_last_rec)
-    {
-        hwz_last_rec = rec;
-        hwz_settle_until = get_ms_clock() + 2000;
-        force = 1;
-    }
-
-    if (!rec && get_ms_clock() > hwz_settle_until &&
-        should_run_polling_action(1000, &hwz_cal_aux))
-        hwz_calibrate();             /* level frozen while recording */
+    if (!NOT_RECORDING) { /* level frozen while recording */ }
+    else if (should_run_polling_action(1000, &hwz_cal_aux))
+        hwz_calibrate();
 
     /* over-exposure: type 0, stripe colour, grid entry, threshold */
     EngDrvOut(DIGIC_ZEBRA_REGISTER, (HWZ_COLOR << 12) | (HWZ_GRID << 8) | COERCE(hwz_thr, 1, 254));
-    if (!hwz_active || force)
+    if (!hwz_active)
     {
+        alter_bitmap_palette_entry(HWZ_GRID, 0, 256, 256);   /* grid itself invisible */
         hwz_active = 1;
         hwz_grid_aux = INT_MIN;
     }
     if (should_run_polling_action(1000, &hwz_grid_aux))
-    {
-        /* re-assert every second too: anything that reloads the palette
-         * would otherwise leave the grid visible */
-        alter_bitmap_palette_entry(HWZ_GRID, 0, 256, 256);   /* grid itself invisible */
         hwz_grid(bvram, 1);
-    }
     return 1;
 }
 #endif
