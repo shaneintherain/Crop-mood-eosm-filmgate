@@ -362,7 +362,10 @@ static int focus_boxes = 0;
 #define FOCUS_LAB_N (3 + 24 + 12)
 static int focus_lab_list[FOCUS_LAB_N];
 int focus_lab_idx = 0;
-int focus_lab_auto = 0;
+int focus_lab_auto = 0;          /* 0 OFF, 1 list every 3 s, 2 sweep */
+int focus_lab_range = 0;         /* sweep: 0x000-0x1FF ... 0xE00-0xFFF */
+static int focus_lab_sweep_pos = -1;   /* -1: not started */
+static int focus_lab_sweep_done;
 int focus_lab_bw = 0;
 int focus_lab_hdmi = 0;
 int focus_lab_active(void);
@@ -382,7 +385,16 @@ static void focus_lab_build_list(void)
 int focus_lab_value(void)
 {
     if (!focus_lab_list[0]) focus_lab_build_list();
+    if (focus_lab_auto == 2 && focus_lab_sweep_pos >= 0)
+        return (COERCE(focus_lab_range, 0, 7) << 9) | (focus_lab_sweep_pos & 511);
     return focus_lab_list[COERCE(focus_lab_idx, 0, FOCUS_LAB_N - 1)];
+}
+
+/* For tweaks.c: the exact register value while Filter Lab is on, else -1
+ * (so 0..3 are written as they are, not as the named modes). */
+int focus_lab_raw_value(void)
+{
+    return focus_assist_mode == FOCUS_ASSIST_LAB ? focus_lab_value() : -1;
 }
 
 /* Keep the menu's plain-language order independent from the original DIGIC
@@ -441,14 +453,47 @@ static MENU_UPDATE_FUNC(focus_lab_value_display)
 void focus_lab_tick(void)
 {
     static int last_step, last_label;
-    if (!focus_lab_active() || !lv || gui_menu_shown()) { last_step = get_ms_clock(); return; }
+    if (!focus_lab_active() || !lv || gui_menu_shown())
+    {
+        last_step = get_ms_clock();
+        return;
+    }
     int now = get_ms_clock();
-    if (focus_lab_auto && now - last_step >= 3000)
+    if (focus_lab_auto == 1 && now - last_step >= 3000)
     {
         focus_lab_idx = (focus_lab_idx + 1) % FOCUS_LAB_N;
         slim_focus_assist_apply_mode();
         last_step = now;
     }
+    if (focus_lab_auto == 2)
+    {
+        /* Sweep: 512 values, half a second each (about 4.5 minutes); a
+         * 3 s countdown first, then it stops on the last value. */
+        int done = focus_lab_sweep_done;
+        if (focus_lab_sweep_pos < 0)
+        {
+            focus_lab_sweep_pos = 0;
+            last_step = now + 3000;
+        }
+        if (!done && now - last_step >= 500 && focus_lab_sweep_pos < 511)
+        {
+            focus_lab_sweep_pos++;
+            last_step = now;
+        }
+        if (focus_lab_sweep_pos >= 511) done = focus_lab_sweep_done = 1;
+        if (now - last_label >= 100)
+        {
+            last_label = now;
+            BMP_LOCK(
+                bmp_printf(FONT(FONT_LARGE, COLOR_WHITE, COLOR_BLACK),
+                           os.x0 + 24, get_ml_topbar_pos() + 44,
+                           " %03X %s", focus_lab_value(),
+                           done ? "DONE " : now < last_step ? "WAIT " : "     ");
+            )
+        }
+        return;
+    }
+    focus_lab_sweep_pos = -1;
     if (now - last_label >= 300)
     {
         last_label = now;
@@ -459,6 +504,26 @@ void focus_lab_tick(void)
                        focus_lab_auto ? "  AUTO" : "");
         )
     }
+}
+
+static MENU_SELECT_FUNC(focus_lab_auto_select)
+{
+    focus_lab_auto = MOD(focus_lab_auto + (delta < 0 ? -1 : 1), 3);
+    focus_lab_sweep_pos = -1;      /* a sweep starts over */
+    focus_lab_sweep_done = 0;
+}
+
+static MENU_SELECT_FUNC(focus_lab_range_select)
+{
+    focus_lab_range = MOD(focus_lab_range + (delta < 0 ? -1 : 1), 8);
+    focus_lab_sweep_pos = -1;
+    focus_lab_sweep_done = 0;
+}
+
+static MENU_UPDATE_FUNC(focus_lab_range_display)
+{
+    MENU_SET_VALUE("%03X to %03X  (part %d of 8)",
+                   focus_lab_range * 512, focus_lab_range * 512 + 511, focus_lab_range + 1);
 }
 
 static MENU_SELECT_FUNC(focus_lab_toggle)
@@ -3846,13 +3911,25 @@ struct menu_entry zebra_menus[] = {
     {
         .name = "Lab Auto",
         .priv = &focus_lab_auto,
-        .select = focus_lab_toggle,
-        .max = 1,
-        .choices = CHOICES("OFF", "Every 3 s"),
+        .select = focus_lab_auto_select,
+        .max = 2,
+        .choices = CHOICES("OFF", "Every 3 s", "Sweep"),
         .edit_mode = EM_INLINE_ADJUST,
         .shidden = 1,
         .help = "Filter Lab: step to the next value every 3 seconds.",
         .help2 = "The value shows at the top of the screen: film it and send it.",
+    },
+    {
+        .name = "Lab Sweep Part",
+        .priv = &focus_lab_range,
+        .select = focus_lab_range_select,
+        .update = focus_lab_range_display,
+        .max = 7,
+        .icon_type = IT_DICE,
+        .edit_mode = EM_INLINE_ADJUST,
+        .shidden = 1,
+        .help = "Filter Lab Sweep: which 512 values (half a second each,",
+        .help2 = "about 4.5 minutes). Close the menu to start; DONE at the end.",
     },
     {
         .name = "Lab B&W",
@@ -6297,7 +6374,8 @@ static void zebra_init()
     /* V10 test: the Filter Lab rows right under Focus Assist */
     menu_move_entry_after("Overlay", "Lab Value",   "Focus Assist");
     menu_move_entry_after("Overlay", "Lab Auto",    "Lab Value");
-    menu_move_entry_after("Overlay", "Lab B&W",     "Lab Auto");
+    menu_move_entry_after("Overlay", "Lab Sweep Part", "Lab Auto");
+    menu_move_entry_after("Overlay", "Lab B&W",     "Lab Sweep Part");
     menu_move_entry_after("Overlay", "Lab HDMI",    "Lab B&W");
     menu_move_entry_after("Overlay", "Waveform", "False Color");
     #endif

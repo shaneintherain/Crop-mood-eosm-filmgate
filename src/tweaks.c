@@ -3152,6 +3152,15 @@ static void preview_contrast_n_saturation_step()
         preview_peaking == 1 || (preview_peaking > 1 && preview_peaking_force_normal_image) ? 0x4d4 :
         preview_peaking == 2 || preview_peaking == 3 ? 0x4c0 :
         preview_peaking;
+#ifdef CONFIG_SLIM_MENUS
+    {
+        /* V10 test: in Filter Lab the exact value (0..3 included) */
+        extern int focus_lab_raw_value(void);
+        int lab_v = focus_lab_raw_value();
+        if (lab_v >= 0 && !((gui_menu_shown() && !menu_active_but_hidden()) || preview_peaking_paused || lab_plain))
+            desired_filter_value = lab_v;
+    }
+#endif
 
     if (preview_peaking || filter_dirty)
     {
