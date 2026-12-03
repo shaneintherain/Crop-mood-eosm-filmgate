@@ -3137,18 +3137,8 @@ static void preview_contrast_n_saturation_step()
     static int filter_dirty = 0;
     
     int current_filter_value = (int) shamem_read(filter_register);
-#ifdef CONFIG_SLIM_MENUS
-    /* V10 test: Filter Lab (stepping, label); its half-shutter view is the
-     * plain picture, not Sharper Image */
-    extern int focus_lab_active(void);
-    extern void focus_lab_tick(void);
-    focus_lab_tick();
-    int lab_plain = focus_lab_active() && preview_peaking_force_normal_image;
-#else
-    int lab_plain = 0;
-#endif
     int desired_filter_value = 
-        (gui_menu_shown() && !menu_active_but_hidden()) || preview_peaking_paused || lab_plain ? 0 :
+        (gui_menu_shown() && !menu_active_but_hidden()) || preview_peaking_paused ? 0 :
         preview_peaking == 1 || (preview_peaking > 1 && preview_peaking_force_normal_image) ? 0x4d4 :
         preview_peaking == 2 || preview_peaking == 3 ? 0x4c0 :
         preview_peaking;

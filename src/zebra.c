@@ -353,36 +353,16 @@ enum slim_focus_assist_mode
 static int focus_boxes = 0;
 
 /* Filter Lab (V10 test build): the DIGIC display filter register (the one
- * behind Sharper Image = 0x4D4 and Edge Detect = 0x4C0).  Instead of every
- * value, a list that changes one bit at a time from those two (bits 0-23),
- * so each step shows what one bit does.  Lab Auto steps through the list
- * every 3 s with the value printed on screen, to film and review.  Plus a
- * black-and-white picture and an attempt at the HDMI filter register
- * (0xC0F1423C on the 5D3; unknown on the EOS M). */
-#define FOCUS_LAB_N (3 + 24 + 12)
-static int focus_lab_list[FOCUS_LAB_N];
-int focus_lab_idx = 0;
-int focus_lab_auto = 0;
+ * behind Sharper Image = 0x4D4 and Edge Detect = 0x4C0) set to any value
+ * from three hex digits, plus a black-and-white picture and an attempt at
+ * the HDMI filter register (0xC0F1423C on the 5D3; unknown on the EOS M). */
+int focus_lab_d2 = 4, focus_lab_d1 = 0xD, focus_lab_d0 = 4;   /* starts at 0x4D4 */
 int focus_lab_bw = 0;
 int focus_lab_hdmi = 0;
 int focus_lab_active(void);
-
-static void focus_lab_build_list(void)
-{
-    int n = 0;
-    focus_lab_list[n++] = 0x4D4;           /* Sharper Image */
-    focus_lab_list[n++] = 0x4C0;           /* Edge Detect */
-    focus_lab_list[n++] = 0x100;           /* almost nothing set */
-    for (int b = 0; b < 24; b++)           /* Sharper Image, one bit changed */
-        focus_lab_list[n++] = 0x4D4 ^ (1 << b);
-    for (int b = 0; b < 12; b++)           /* Edge Detect, one bit changed */
-        focus_lab_list[n++] = 0x4C0 ^ (1 << b);
-}
-
 int focus_lab_value(void)
 {
-    if (!focus_lab_list[0]) focus_lab_build_list();
-    return focus_lab_list[COERCE(focus_lab_idx, 0, FOCUS_LAB_N - 1)];
+    return ((focus_lab_d2 & 15) << 8) | ((focus_lab_d1 & 15) << 4) | (focus_lab_d0 & 15);
 }
 
 /* Keep the menu's plain-language order independent from the original DIGIC
@@ -400,7 +380,7 @@ static void slim_focus_assist_apply_mode(void)
     /* Lab: values above 3 go to the register as they are (tweaks.c); keep
      * them out of the 1..3 range used for the named modes. */
     int lab = focus_lab_value();
-    if (lab >= 1 && lab <= 3) lab |= 0x1000;
+    if (lab >= 1 && lab <= 3) lab |= 0x100;
     preview_peaking =
         focus_assist_mode == FOCUS_ASSIST_SHARPER_IMAGE ? 1 :
         focus_assist_mode == FOCUS_ASSIST_EDGE_DETECT ? 2 :
@@ -425,40 +405,16 @@ int focus_lab_active(void)
     return focus_assist_mode == FOCUS_ASSIST_LAB;
 }
 
-static MENU_SELECT_FUNC(focus_lab_value_select)
+static MENU_SELECT_FUNC(focus_lab_digit_select)
 {
-    focus_lab_idx = MOD(focus_lab_idx + (delta < 0 ? -1 : 1), FOCUS_LAB_N);
+    int * d = priv;
+    *d = (*d + (delta < 0 ? 15 : 1)) & 15;
     slim_focus_assist_apply_mode();
 }
 
-static MENU_UPDATE_FUNC(focus_lab_value_display)
+static MENU_UPDATE_FUNC(focus_lab_digit_display)
 {
-    MENU_SET_VALUE("0x%06X  (%d of %d)", focus_lab_value(), focus_lab_idx + 1, FOCUS_LAB_N);
-}
-
-/* Called often from the display-filter task (tweaks.c): Lab Auto stepping
- * and the value printed on screen, so a filmed run can be reviewed. */
-void focus_lab_tick(void)
-{
-    static int last_step, last_label;
-    if (!focus_lab_active() || !lv || gui_menu_shown()) { last_step = get_ms_clock(); return; }
-    int now = get_ms_clock();
-    if (focus_lab_auto && now - last_step >= 3000)
-    {
-        focus_lab_idx = (focus_lab_idx + 1) % FOCUS_LAB_N;
-        slim_focus_assist_apply_mode();
-        last_step = now;
-    }
-    if (now - last_label >= 300)
-    {
-        last_label = now;
-        BMP_LOCK(
-            bmp_printf(FONT(FONT_MED, COLOR_WHITE, COLOR_BLACK),
-                       os.x0 + 24, get_ml_topbar_pos() + 44,
-                       " LAB 0x%06X  %2d/%d%s ", focus_lab_value(), focus_lab_idx + 1, FOCUS_LAB_N,
-                       focus_lab_auto ? "  AUTO" : "");
-        )
-    }
+    MENU_SET_VALUE("%X   (filter 0x%03X)", CURRENT_VALUE & 15, focus_lab_value());
 }
 
 static MENU_SELECT_FUNC(focus_lab_toggle)
@@ -3832,27 +3788,40 @@ struct menu_entry zebra_menus[] = {
         .depends_on = DEP_LIVEVIEW,
     },
     {
-        .name = "Lab Value",
-        .priv = &focus_lab_idx,
-        .select = focus_lab_value_select,
-        .update = focus_lab_value_display,
-        .max = FOCUS_LAB_N - 1,
+        .name = "Lab Digit 1",
+        .priv = &focus_lab_d2,
+        .select = focus_lab_digit_select,
+        .update = focus_lab_digit_display,
+        .max = 15,
         .icon_type = IT_DICE,
         .edit_mode = EM_INLINE_ADJUST,
         .shidden = 1,
-        .help = "Filter Lab: 0x4D4 Sharper Image, 0x4C0 Edge Detect, then",
-        .help2 = "one bit changed at a time. Half-shutter: normal picture.",
+        .help = "Filter Lab: first hex digit of the DIGIC display filter.",
+        .help2 = "Sharper Image is 0x4D4, Edge Detect 0x4C0. Half-shutter: normal view.",
     },
     {
-        .name = "Lab Auto",
-        .priv = &focus_lab_auto,
-        .select = focus_lab_toggle,
-        .max = 1,
-        .choices = CHOICES("OFF", "Every 3 s"),
+        .name = "Lab Digit 2",
+        .priv = &focus_lab_d1,
+        .select = focus_lab_digit_select,
+        .update = focus_lab_digit_display,
+        .max = 15,
+        .icon_type = IT_DICE,
         .edit_mode = EM_INLINE_ADJUST,
         .shidden = 1,
-        .help = "Filter Lab: step to the next value every 3 seconds.",
-        .help2 = "The value shows at the top of the screen: film it and send it.",
+        .help = "Filter Lab: second hex digit of the DIGIC display filter.",
+        .help2 = "Sharper Image is 0x4D4, Edge Detect 0x4C0. Half-shutter: normal view.",
+    },
+    {
+        .name = "Lab Digit 3",
+        .priv = &focus_lab_d0,
+        .select = focus_lab_digit_select,
+        .update = focus_lab_digit_display,
+        .max = 15,
+        .icon_type = IT_DICE,
+        .edit_mode = EM_INLINE_ADJUST,
+        .shidden = 1,
+        .help = "Filter Lab: third hex digit of the DIGIC display filter.",
+        .help2 = "Sharper Image is 0x4D4, Edge Detect 0x4C0. Half-shutter: normal view.",
     },
     {
         .name = "Lab B&W",
@@ -6295,9 +6264,10 @@ static void zebra_init()
      * (False Color, Waveform, Histogram, Spot Meter), then framing and look. */
     menu_move_entry_after("Overlay", "False Color", "Focus Assist");
     /* V10 test: the Filter Lab rows right under Focus Assist */
-    menu_move_entry_after("Overlay", "Lab Value",   "Focus Assist");
-    menu_move_entry_after("Overlay", "Lab Auto",    "Lab Value");
-    menu_move_entry_after("Overlay", "Lab B&W",     "Lab Auto");
+    menu_move_entry_after("Overlay", "Lab Digit 1", "Focus Assist");
+    menu_move_entry_after("Overlay", "Lab Digit 2", "Lab Digit 1");
+    menu_move_entry_after("Overlay", "Lab Digit 3", "Lab Digit 2");
+    menu_move_entry_after("Overlay", "Lab B&W",     "Lab Digit 3");
     menu_move_entry_after("Overlay", "Lab HDMI",    "Lab B&W");
     menu_move_entry_after("Overlay", "Waveform", "False Color");
     #endif
