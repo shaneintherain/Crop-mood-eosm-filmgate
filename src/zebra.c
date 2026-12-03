@@ -1291,7 +1291,8 @@ static int zm_under;
 
 static int zebra_slim_wanted(void)
 {
-    return lv && monitoring_enabled(zebra_draw) && RAW_ZEBRA_ENABLE &&
+    return lv && zebra_draw == ZEBRA_MODE_OVER_UNDER &&   /* Over: hardware zebras */
+           RAW_ZEBRA_ENABLE &&
            can_use_raw_overlays() && lv_luma_is_accurate() &&
            (zebra_rec || NOT_RECORDING) &&
            !slim_hide_zebras_during_dual_iso_recording() &&
@@ -2001,9 +2002,167 @@ static void zebra_update_lut()
 static int zebra_digic_dirty = 0;
 #endif
 
+#ifdef CONFIG_SLIM_MENUS
+/* Slim hardware zebras (V10 test): the image processor's own zebra engine
+ * (the register Magic Lantern's "fast zebras" use on other Canon cameras;
+ * it was switched off for the EOS M, reason unknown).  Canon's chip colours,
+ * on every frame, the bitmap pixels of one palette entry wherever the preview
+ * is brighter than a threshold.  We paint an invisible diagonal grid of that
+ * entry inside the film frame (once a second), so the result is stripes:
+ * aligned, full resolution, no lag and almost no work for the processor.
+ * The threshold is the preview brightness at which the RAW data clips,
+ * measured about once a second from a small sample (not while recording).
+ * Zebra mode Over only; Over+Under keeps the RAW zebras. */
+#ifndef DIGIC_ZEBRA_REGISTER
+#define DIGIC_ZEBRA_REGISTER 0xC0F140cc
+#endif
+#define HWZ_GRID   FAST_ZEBRA_GRID_COLOR   /* palette entry 4, unused elsewhere */
+#define HWZ_COLOR  COLOR_MAGENTA           /* stripe colour (palette 0-15) */
+static int hwz_active;
+static int hwz_thr = 246;                  /* preview luma, 0..255 */
+static int hwz_grid_aux = INT_MIN;
+static int hwz_cal_aux = INT_MIN;
+
+static int hw_zebra_wanted(void)
+{
+    return lv && monitoring_enabled(zebra_draw) && zebra_draw == ZEBRA_MODE_OVER &&
+           lv_luma_is_accurate() && (zebra_rec || NOT_RECORDING) &&
+           !slim_hide_zebras_during_dual_iso_recording() &&
+           !WF_FULL_ACTIVE && !gui_menu_shown() && DISPLAY_IS_ON;
+}
+
+static void hwz_frame_area(int * x1, int * y1, int * x2, int * y2)
+{
+    *x1 = os.x0; *x2 = os.x_max - 1; *y1 = os.y0; *y2 = os.y_max - 1;
+    int fx1, fy1, fx2, fy2;
+    if (film_canvas_current_rect(&fx1, &fy1, &fx2, &fy2) && fx2 > fx1 && fy2 > fy1)
+    {
+        *x1 = MAX(fx1, BMP_W_MINUS); *x2 = MIN(fx2, BMP_W_PLUS - 1);
+        *y1 = MAX(fy1, BMP_H_MINUS); *y2 = MIN(fy2, BMP_H_PLUS - 1);
+    }
+}
+
+/* Paint (paint=1) or remove (paint=0) the invisible grid in the frame. */
+static void hwz_grid(uint8_t * bvram, int paint)
+{
+    uint8_t * mirror = get_bvram_mirror();
+    if (!bvram || !mirror) return;
+    int x1, y1, x2, y2;
+    hwz_frame_area(&x1, &y1, &x2, &y2);
+    int wx0 = (x1 + 3) & ~3, wx1 = (x2 + 1) & ~3;   /* whole words inside */
+    for (int y = y1; y <= y2; y++)
+    {
+        uint32_t grid = zebra_color_word_row(HWZ_GRID, y);
+        uint32_t * bp = (uint32_t *)(bvram  + BM_R(y)) + (wx0 >> 2);
+        uint32_t * mp = (uint32_t *)(mirror + BM_R(y)) + (wx0 >> 2);
+        for (int x = wx0; x < wx1; x += 4, bp++, mp++)
+        {
+            if (paint)
+            {
+                if (*bp == grid && *mp == grid) continue;
+                if (*bp != 0 && *bp != *mp) continue;     /* another overlay: leave it */
+                if (*mp & 0x80808080) continue;           /* frame / mask */
+                *bp = *mp = grid;
+            }
+            else
+            {
+                /* clear only grid bytes (in both copies) */
+                uint8_t * b8 = (uint8_t *)bp; uint8_t * m8 = (uint8_t *)mp;
+                for (int k = 0; k < 4; k++)
+                    if (b8[k] == HWZ_GRID && m8[k] == HWZ_GRID) b8[k] = m8[k] = 0;
+            }
+        }
+    }
+}
+
+/* Preview brightness at which the RAW data clips: among RAW-clipped samples
+ * on a coarse 16 px grid, a low percentile of their preview luma. */
+static void hwz_calibrate(void)
+{
+    if (!can_use_raw_overlays() || !raw_update_params()) return;
+    struct vram_info * vr = get_yuv422_vram();
+    if (!vr || !vr->vram) return;
+    uint32_t * yuv = (uint32_t *)vr->vram;
+    int white = raw_info.white_level;
+    if (white > 16383) white = 15000;
+
+    static uint16_t lh[256];
+    memset(lh, 0, sizeof(lh));
+    int n = 0;
+    int x1, y1, x2, y2;
+    hwz_frame_area(&x1, &y1, &x2, &y2);
+    x1 = MAX(x1, os.x0); x2 = MIN(x2, os.x_max - 1);
+    y1 = MAX(y1, os.y0); y2 = MIN(y2, os.y_max - 1);
+    for (int i = y1 + 8; i < y2; i += 16)
+    {
+        int y = BM2RAW_Y(i) & ~1;
+        if (y < raw_info.active_area.y1 || y + 1 > raw_info.active_area.y2) continue;
+        for (int j = x1 + 8; j < x2; j += 16)
+        {
+            int x = BM2RAW_X(j) & ~1;
+            if (x < raw_info.active_area.x1 || x + 1 > raw_info.active_area.x2) continue;
+            int m = MAX(MAX(raw_get_pixel(x, y), raw_get_pixel(x + 1, y)),
+                        MAX(raw_get_pixel(x, y + 1), raw_get_pixel(x + 1, y + 1)));
+            if (m <= white) continue;
+            uint32_t px = yuv[BM2LV(j, i) >> 2];
+            lh[UYVY_GET_AVG_Y(px) & 0xFF]++;
+            n++;
+        }
+    }
+    if (n < 8) return;               /* nothing clipping now: keep the last level */
+    int target = MAX(n / 20, 1), acc = 0, lvl = 255;
+    for (int k = 0; k < 256; k++)
+    {
+        acc += lh[k];
+        if (acc >= target) { lvl = k; break; }
+    }
+    lvl = COERCE(lvl - 2, 200, 252);
+    hwz_thr = (hwz_thr * 3 + lvl + 2) / 4;
+}
+
+static void hw_zebra_off(uint8_t * bvram)
+{
+    if (!hwz_active) return;
+    EngDrvOut(DIGIC_ZEBRA_REGISTER, 0);
+    hwz_grid(bvram, 0);
+    alter_bitmap_palette_entry(HWZ_GRID, HWZ_GRID, 256, 256);
+    hwz_active = 0;
+    hwz_grid_aux = INT_MIN;
+}
+
+/* returns 1 when hardware zebras are in charge (nothing else to draw) */
+static int hw_zebra_step(uint8_t * bvram, int Z)
+{
+    if (!hw_zebra_wanted())
+    {
+        hw_zebra_off(bvram);
+        return 0;
+    }
+    if (!Z) return 1;
+    if (!NOT_RECORDING) { /* level frozen while recording */ }
+    else if (should_run_polling_action(1000, &hwz_cal_aux))
+        hwz_calibrate();
+
+    /* over-exposure: type 0, stripe colour, grid entry, threshold */
+    EngDrvOut(DIGIC_ZEBRA_REGISTER, (HWZ_COLOR << 12) | (HWZ_GRID << 8) | COERCE(hwz_thr, 1, 254));
+    if (!hwz_active)
+    {
+        alter_bitmap_palette_entry(HWZ_GRID, 0, 256, 256);   /* grid itself invisible */
+        hwz_active = 1;
+        hwz_grid_aux = INT_MIN;
+    }
+    if (should_run_polling_action(1000, &hwz_grid_aux))
+        hwz_grid(bvram, 1);
+    return 1;
+}
+#endif
+
 static void draw_zebras( int Z )
 {
     uint8_t * const bvram = bmp_vram_real();
+#ifdef CONFIG_SLIM_MENUS
+    if (lv && hw_zebra_step(bvram, Z)) return;
+#endif
     int zd = Z && monitoring_enabled(zebra_draw) && (lv_luma_is_accurate() || PLAY_OR_QR_MODE) && (zebra_rec || NOT_RECORDING); // when to draw zebras
 #ifdef CONFIG_SLIM_MENUS
     if (slim_hide_zebras_during_dual_iso_recording()) zd = 0;
