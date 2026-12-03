@@ -386,7 +386,7 @@ static const int focus_lab_looks[] = {
 static int focus_lab_list[FOCUS_LAB_N];
 static int focus_lab_list_built;
 int focus_lab_idx = 0;
-int focus_lab_auto = 0;          /* 0 OFF, 1 list every 3 s, 2 sweep a part, 3 sweep all, 4 tune */
+int focus_lab_auto = 0;          /* 0 OFF, 1 list every 3 s, 2 sweep a part, 3 sweep all */
 int focus_lab_range = 0;         /* sweep: 0x000-0x1FF ... 0xE00-0xFFF */
 static int focus_lab_sweep_pos = -1;   /* -1: not started */
 static int focus_lab_sweep_done;
@@ -518,82 +518,6 @@ static void focus_lab_dump_step(int now)
     }
 }
 
-/* Lab Tune (V10 test): the display registers right next to the filter
- * (0xC0F14138-0xC0F1415C; some hold small non-zero values on the EOS M and
- * may be the filter's strength / threshold).  Each register in turn: its own
- * value first, then 7 variants, 3 s each, then its own value back.  The
- * filter itself stays on the chosen Lab Value (e.g. 0D4 or 0C0). */
-static const uint32_t focus_tune_regs[] = {
-    0xC0F14138, 0xC0F1413C, 0xC0F14144, 0xC0F14148, 0xC0F1414C,
-    0xC0F14150, 0xC0F14154, 0xC0F14158, 0xC0F1415C,
-};
-#define FOCUS_TUNE_VARIANTS 8          /* 0 = the register's own value */
-#define FOCUS_TUNE_STEPS (COUNT(focus_tune_regs) * FOCUS_TUNE_VARIANTS)
-static int focus_tune_pos = -1;        /* -1: not running */
-static int focus_tune_done;
-static uint32_t focus_tune_orig;       /* own value of the register under test */
-static int focus_tune_orig_reg = -1;
-
-static uint32_t focus_tune_half(uint32_t h, int k)
-{
-    /* variants for one 16-bit half: 0, /4, /2, x2, x4, x8, x16 */
-    static const int num[] = { 1, 0, 1, 1, 2, 4, 8, 16 };
-    static const int den[] = { 1, 1, 4, 2, 1, 1, 1, 1  };
-    uint32_t v = h * num[k] / den[k];
-    return MIN(v, 0xFFFF);
-}
-
-static uint32_t focus_tune_value(uint32_t orig, int k)
-{
-    if (k == 0) return orig;
-    if (orig == 0)
-    {
-        static const uint32_t z[] = { 0, 0x1, 0x8, 0x10, 0x40, 0x100, 0x10000, 0x100000 };
-        return z[k];
-    }
-    return (focus_tune_half(orig >> 16, k) << 16) | focus_tune_half(orig & 0xFFFF, k);
-}
-
-static void focus_tune_restore(void)
-{
-    if (focus_tune_orig_reg >= 0)
-        EngDrvOutLV(focus_tune_regs[focus_tune_orig_reg], focus_tune_orig);
-    focus_tune_orig_reg = -1;
-}
-
-static void focus_tune_step(int now, int * last_step)
-{
-    if (focus_tune_pos < 0 && !focus_tune_done)
-    {
-        focus_tune_pos = 0;
-        *last_step = now + 3000;   /* countdown */
-    }
-    if (!focus_tune_done && now - *last_step >= 3000)
-    {
-        focus_tune_pos++;
-        *last_step = now;
-        if (focus_tune_pos >= (int) FOCUS_TUNE_STEPS)
-        {
-            focus_tune_restore();
-            focus_tune_done = 1;
-            focus_tune_pos = FOCUS_TUNE_STEPS - 1;
-        }
-    }
-    if (focus_tune_done) return;
-
-    int r = focus_tune_pos / FOCUS_TUNE_VARIANTS;
-    int k = focus_tune_pos % FOCUS_TUNE_VARIANTS;
-    if (r != focus_tune_orig_reg)
-    {
-        focus_tune_restore();                         /* the previous one back */
-        focus_tune_orig = shamem_read(focus_tune_regs[r]);
-        focus_tune_orig_reg = r;
-    }
-    uint32_t v = focus_tune_value(focus_tune_orig, k);
-    if (shamem_read(focus_tune_regs[r]) != v)
-        EngDrvOutLV(focus_tune_regs[r], v);           /* kept written while shown */
-}
-
 /* Called often from the display-filter task (tweaks.c): Lab Auto stepping
  * and the value printed on screen, so a filmed run can be reviewed. */
 void focus_lab_tick(void)
@@ -602,32 +526,10 @@ void focus_lab_tick(void)
     if (!focus_lab_active() || !lv || gui_menu_shown())
     {
         last_step = get_ms_clock();
-        if (focus_tune_orig_reg >= 0) focus_tune_restore();   /* never leave a tuned value behind */
         return;
     }
     int now = get_ms_clock();
     focus_lab_dump_step(now);
-    if (focus_lab_auto == 4)
-    {
-        focus_tune_step(now, &last_step);
-        if (now - last_label >= 100)
-        {
-            last_label = now;
-            int r = focus_tune_pos / FOCUS_TUNE_VARIANTS;
-            int k = focus_tune_pos % FOCUS_TUNE_VARIANTS;
-            uint32_t reg = focus_tune_regs[COERCE(r, 0, (int) COUNT(focus_tune_regs) - 1)];
-            BMP_LOCK(
-                bmp_printf(FONT(FONT_LARGE, COLOR_WHITE, COLOR_BLACK),
-                           os.x0 + 24, get_ml_topbar_pos() + 44,
-                           " %03X %05X %08X %s",
-                           focus_lab_value(), (unsigned)(reg & 0xFFFFF),
-                           (unsigned) focus_tune_value(focus_tune_orig, k),
-                           focus_tune_done ? "DONE" : now < last_step ? "WAIT" : k == 0 ? "OWN " : "    ");
-            )
-        }
-        return;
-    }
-    if (focus_tune_orig_reg >= 0) focus_tune_restore();
     if (focus_lab_auto == 1 && now - last_step >= 3000)
     {
         focus_lab_idx = (focus_lab_idx + 1) % FOCUS_LAB_N;
@@ -682,11 +584,9 @@ void focus_lab_tick(void)
 
 static MENU_SELECT_FUNC(focus_lab_auto_select)
 {
-    focus_lab_auto = MOD(focus_lab_auto + (delta < 0 ? -1 : 1), 5);
+    focus_lab_auto = MOD(focus_lab_auto + (delta < 0 ? -1 : 1), 4);
     focus_lab_sweep_pos = -1;      /* a sweep starts over */
     focus_lab_sweep_done = 0;
-    focus_tune_pos = -1;           /* so does a tune run */
-    focus_tune_done = 0;
 }
 
 /* Lab rows are settings, not features that can be "off": never grey them
@@ -4097,8 +3997,8 @@ struct menu_entry zebra_menus[] = {
         .priv = &focus_lab_auto,
         .select = focus_lab_auto_select,
         .update = focus_lab_always_enabled,
-        .max = 4,
-        .choices = CHOICES("OFF", "Every 3 s", "Sweep Part", "Sweep All", "Tune"),
+        .max = 3,
+        .choices = CHOICES("OFF", "Every 3 s", "Sweep Part", "Sweep All"),
         .edit_mode = EM_INLINE_ADJUST,
         .shidden = 1,
         .help = "Filter Lab: step to the next value every 3 seconds.",
