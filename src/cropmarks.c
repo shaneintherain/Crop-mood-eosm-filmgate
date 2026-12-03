@@ -23,6 +23,25 @@ static int crop_dirty = 0; // redraw cropmarks after some time (unit: 0.1s)
 
 static int cropmarks_x = -1;
 static int cropmarks_y = -1;
+
+/* 1: the movie crop marks are a framing guide for Canon's own (H.264) recording (crop_rec,
+ * Canon standard): half-transparent black outside the frame, no frame line.  0: a film frame. */
+int film_mask_style = 0;
+
+/* The picture area of Canon's own Live View (16:9, or 4:3 in 480p) on the overlay, inclusive */
+static void canon_picture_rect(int * x1, int * y1, int * x2, int * y2)
+{
+    if (video_mode_resolution > 1)
+    {
+        *x1 = os.x0 + os.off_43; *x2 = os.x_max - os.off_43;
+        *y1 = os.y0;             *y2 = os.y_max;
+    }
+    else
+    {
+        *x1 = os.x0;             *x2 = os.x_max;
+        *y1 = os.y0 + os.off_169; *y2 = os.y_max - os.off_169;
+    }
+}
 /* the frame the cropmark mirror was last built for (see film_canvas_paint) */
 static int cropmarks_mirror_x = -1;
 static int cropmarks_mirror_y = -1;
@@ -465,7 +484,8 @@ static int cropmark_cache_get_signature()
         )
         + (hdmi_code + EXT_MONITOR_RCA) * 315 +                     /* force redraw when changing display type (LCD, HDMI, SD) */
         os.x0*811 + os.y0*467 + os.x_ex*571 + os.y_ex*487 +         /* force redraw when bitmap parameters changed */
-        (is_movie_mode() ? 113 : 0) + video_mode_resolution * 8765; /* force redraw when video resolution changed, or when switching between video and photo mode */
+        (is_movie_mode() ? 113 : 0) + video_mode_resolution * 8765 + /* force redraw when video resolution changed, or when switching between video and photo mode */
+        film_mask_style * 7919;                                     /* film frame <-> framing guide */
     return sig;
 }
 
@@ -582,6 +602,8 @@ static void FAST default_movie_cropmarks()
     /*
         doesn't work with HDMI, please fix that, I don't have it
     */
+    int px1, py1, px2, py2;
+    canon_picture_rect(&px1, &py1, &px2, &py2);
     for (y = os.y0; y < MIN(os.y_max+1, BMP_H_PLUS); y++)
     {
         int x1 = (crop_x >> 16);
@@ -595,7 +617,12 @@ static void FAST default_movie_cropmarks()
         {
             int newcolor = 0;
             int newcolor_with_flag = 0;
-            if(draw || (x < x1 || x > x2))
+            if (film_mask_style && (draw || (x < x1 || x > x2)))
+            {
+                /* framing guide: see-through black over the picture, solid outside it */
+                newcolor = (x >= px1 && x <= px2 && y >= py1 && y <= py2) ? COLOR_TRANSPARENT_BLACK : COLOR_BLACK;
+            }
+            else if(draw || (x < x1 || x > x2))
             {
                 /* default cropmarks are black */
                 /* border: a FILM_LINE_W px white line just outside the frame (a 1 px grey one
@@ -649,7 +676,7 @@ static void FAST default_movie_cropmarks()
             bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_W_PLUS - BMP_W_MINUS, os.y0 - BMP_H_MINUS);
         if (yb < BMP_H_PLUS)
             bmp_fill(COLOR_BLACK, BMP_W_MINUS, yb, BMP_W_PLUS - BMP_W_MINUS, BMP_H_PLUS - yb);
-        if (x2 > x1 && y2 > y1)
+        if (x2 > x1 && y2 > y1 && !film_mask_style)
         {
             bmp_draw_rect(COLOR_WHITE, x1 - 1, y1 - 1, x2 - x1 + 3, y2 - y1 + 3);
             if (FILM_LINE_W >= 2)
@@ -678,6 +705,27 @@ int film_canvas_paint_rect(int x1, int y1, int x2, int y2, int fill_outside)
 {
     if (!bmp_vram()) return 0;
     if (x2 <= x1 || y2 <= y1) return 0;
+
+    if (film_mask_style)
+    {
+        /* framing guide (Canon standard): see-through black over the picture outside the frame,
+         * the frame itself clear, no line; outside the picture black (when fill_outside) */
+        int px1, py1, px2, py2;
+        canon_picture_rect(&px1, &py1, &px2, &py2);
+        if (fill_outside)
+        {
+            if (py1 > BMP_H_MINUS) bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_W_PLUS - BMP_W_MINUS, py1 - BMP_H_MINUS);
+            if (BMP_H_PLUS > py2 + 1) bmp_fill(COLOR_BLACK, BMP_W_MINUS, py2 + 1, BMP_W_PLUS - BMP_W_MINUS, BMP_H_PLUS - py2 - 1);
+            if (px1 > BMP_W_MINUS) bmp_fill(COLOR_BLACK, BMP_W_MINUS, py1, px1 - BMP_W_MINUS, py2 - py1 + 1);
+            if (BMP_W_PLUS > px2 + 1) bmp_fill(COLOR_BLACK, px2 + 1, py1, BMP_W_PLUS - px2 - 1, py2 - py1 + 1);
+        }
+        if (y1 > py1) bmp_fill(COLOR_TRANSPARENT_BLACK, px1, py1, px2 - px1 + 1, y1 - py1);
+        if (py2 > y2) bmp_fill(COLOR_TRANSPARENT_BLACK, px1, y2 + 1, px2 - px1 + 1, py2 - y2);
+        if (x1 > px1) bmp_fill(COLOR_TRANSPARENT_BLACK, px1, y1, x1 - px1, y2 - y1 + 1);
+        if (px2 > x2) bmp_fill(COLOR_TRANSPARENT_BLACK, x2 + 1, y1, px2 - x2, y2 - y1 + 1);
+        bmp_fill(COLOR_EMPTY, x1, y1, x2 - x1 + 1, y2 - y1 + 1);
+        return 1;
+    }
 
     if (fill_outside)
     {
@@ -735,6 +783,7 @@ static void fill_clipped(int color, int ax1, int ay1, int ax2, int ay2, int bx1,
 
 int film_canvas_restore_area(int x, int y, int w, int h)
 {
+    if (film_mask_style) return 0;  /* framing guide: the caller's own fallback is fine */
     if (cropmarks_x == -1 || cropmarks_y == -1) return 0;
     if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
         return 0;

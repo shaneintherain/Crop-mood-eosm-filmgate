@@ -2626,7 +2626,7 @@ static int rec_border_drawn = 0;
 /* called by lvinfo after it repaints the top / bottom bar, which cover the border's edges */
 static void rec_border_repaint(void)
 {
-    if (!rec_border_drawn || !rec_border || !RAW_IS_RECORDING || !lv || gui_menu_shown())
+    if (!rec_border_drawn || !rec_border || !(RAW_IS_RECORDING || RECORDING_H264) || !lv || gui_menu_shown())
         return;
     int r[4][4];
     rec_border_rects(r);
@@ -2637,7 +2637,8 @@ static void rec_border_repaint(void)
 static void rec_border_step(void)
 {
     static int last = 0;
-    int want = rec_border && RAW_IS_RECORDING && lv && !gui_menu_shown() && display_is_on();
+    /* also round Canon's own H.264 recording (crop_rec Canon standard) */
+    int want = rec_border && (RAW_IS_RECORDING || RECORDING_H264) && lv && !gui_menu_shown() && display_is_on();
     int r[4][4];
     rec_border_rects(r);
     if (want)
@@ -2853,6 +2854,7 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
             give_semaphore(settings_sem);
             gui_uilock(UILOCK_NONE);
         }
+        rec_border_step();      /* Canon's H.264 recording (crop_rec Canon standard) */
         return 0;
     }
 
@@ -5680,6 +5682,14 @@ void mlv_lite_info_framing_toggle(void)
     }
     redraw();
     NotifyBox(2000, slim_info_framing_active ? "Framing preview" : "Real-time preview");
+}
+
+/* crop_rec, Canon standard: RAW recording off (the REC button then starts Canon's own H.264
+ * recording, and the raw buffers are freed for it) or back on */
+void mlv_lite_set_raw_video(int on)
+{
+    if (RAW_IS_IDLE)
+        raw_video_enabled = on ? 1 : 0;
 }
 
 void mlv_lite_info_framing_reset(void)

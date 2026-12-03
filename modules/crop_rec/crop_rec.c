@@ -159,6 +159,13 @@ static CONFIG_INT("crop.arrows_L_R",       Arrows_L_R, 2); /* Aperture */
 /* V10: the main dial: 0 = shutter, 1 = aperture.  No menu row yet: on the camera the dial (and Left /
  * Right) never reached this module in Live View (Canon took them), see the V10 key log */
 static int main_dial_mode = 0;
+/* CANON standard (one-off branch): Canon's own H.264 recording, raw off.  Its movie size and frame
+ * rate (Canon's Movie rec. size: resolution 0 = 1080p, 1 = 720p, 2 = 480p; fps 24 = 23.976, 25, 30 =
+ * 29.97, 50, 60 = 59.94) and the framing guide (0 = Off, 2.35:1, 1.85:1, 4:3, 3:2). */
+static CONFIG_INT("crop.canon",       slim_canon, 0);
+static CONFIG_INT("crop.canon_res",   slim_canon_res, 0);
+static CONFIG_INT("crop.canon_fps",   slim_canon_fps, 24);
+static CONFIG_INT("crop.canon_mask",  slim_canon_mask, 0);
 /* Settings version.  Keeps the old key name so existing config files keep their number
  * (the button conversions below must run only once).  See crop_settings_load(). */
 #define CROP_SETTINGS_VERSION 5
@@ -324,7 +331,8 @@ static void slim_main_dial_apply(void)
 
 static int slim_lv_base_zoom(void)
 {
-    return is_movie_mode() ? 5 : 1;
+    /* the presets run at x5; Canon's own recording (CANON standard) at x1 */
+    return (is_movie_mode() && !slim_canon) ? 5 : 1;
 }
 
 /* x10 (SET): the arrows do nothing (V10).  Canon's own arrows there opened its settings screens
@@ -5310,6 +5318,80 @@ static void slim_film_frame_set(int fmt, int v)
     slim_film_frames = (slim_film_frames & ~(3 << (2 * fmt))) | ((v & 3) << (2 * fmt));
 }
 
+/* ---- CANON standard (one-off branch) ------------------------------------------------------
+ * Canon's own H.264 recording: crop preset off, raw recording off (mlv_lite frees its buffers),
+ * Live View at x1.  The Movie rows show Canon's movie sizes and frame rates (those of the camera's
+ * NTSC / PAL setting, as Canon's own menu offers them) and a see-through framing guide that does
+ * not change the recording. */
+static const char * slim_canon_res_name[3]  = { "1920x1080", "1280x720", "640x480" };
+static const char * slim_canon_res_short[3] = { "1080p", "720p", "480p" };
+static const char * slim_canon_mask_name[5] = { "Off", "2.35:1", "1.85:1", "4:3", "3:2" };
+static const int    slim_canon_mask_x1000[5] = { 0, 2350, 1850, 1333, 1500 };
+
+/* Canon's frame rates for a resolution, in the camera's video system; returns how many */
+static int slim_canon_fps_list(int res, int out[2])
+{
+    static const int ntsc[3][2] = { { 24, 30 }, { 60, 0 }, { 30, 0 } };
+    static const int pal[3][2]  = { { 24, 25 }, { 50, 0 }, { 25, 0 } };
+    const int * l = video_system_pal ? pal[COERCE(res, 0, 2)] : ntsc[COERCE(res, 0, 2)];
+    out[0] = l[0]; out[1] = l[1];
+    return l[1] ? 2 : 1;
+}
+
+static void slim_canon_fix(void)
+{
+    int l[2];
+    slim_canon_res = COERCE(slim_canon_res, 0, 2);
+    slim_canon_mask = COERCE(slim_canon_mask, 0, 4);
+    int n = slim_canon_fps_list(slim_canon_res, l);
+    for (int i = 0; i < n; i++)
+        if (slim_canon_fps == l[i])
+            return;
+    slim_canon_fps = l[0];
+}
+
+static const char * slim_canon_fps_name(int fps)
+{
+    return fps == 24 ? "23.976" : fps == 25 ? "25" : fps == 30 ? "29.97" : fps == 50 ? "50" : fps == 60 ? "59.94" : "-";
+}
+
+/* Canon's movie size back to 1080p for the raw standards (raw presets were made with it) */
+static void slim_canon_restore_1080(void)
+{
+    if (video_mode_resolution != 0 || (video_mode_fps != 24 && video_mode_fps != 25 && video_mode_fps != 30))
+        canon_video_mode_set(0, (video_mode_fps == 25 || video_mode_fps == 50) ? 25 : 24);
+}
+
+/* the framing guide's frame inside Canon's picture (16:9, or 4:3 in 480p); 0 = no guide */
+static int slim_canon_mask_rect(int * x, int * y, int * w, int * h)
+{
+    int r = slim_canon_mask_x1000[COERCE(slim_canon_mask, 0, 4)];
+    if (!r) return 0;
+    int px1, px2, py1, py2;
+    if (video_mode_resolution > 1)
+    {
+        px1 = os.x0 + os.off_43; px2 = os.x_max - os.off_43; py1 = os.y0; py2 = os.y_max;
+    }
+    else
+    {
+        px1 = os.x0; px2 = os.x_max; py1 = os.y0 + os.off_169; py2 = os.y_max - os.off_169;
+    }
+    int pw = px2 - px1, ph = py2 - py1;
+    int a = video_mode_resolution > 1 ? 1333 : 1778;
+    if (pw <= 0 || ph <= 0) return 0;
+    if (r > a)
+    {
+        int fh = ph * a / r;
+        *x = px1; *w = pw; *y = py1 + (ph - fh) / 2; *h = fh;
+    }
+    else
+    {
+        int fw = pw * r / a;
+        *y = py1; *h = ph; *x = px1 + (pw - fw) / 2; *w = fw;
+    }
+    return 1;
+}
+
 /* the VIDEO standard is active (used by the fps code, which is defined earlier) */
 static int slim_video_standard(void)
 {
@@ -5450,6 +5532,11 @@ int crop_rec_menu_footer(char * buf, int size)
 {
     if (!buf || size <= 0)
         return 0;
+    if (slim_canon)
+    {
+        snprintf(buf, size, "Canon H.264 > 8 bit, raw off");
+        return 1;
+    }
     slim_crop_sync_from_backend();
     int fmt = slim_film_sync();
     if (fmt < 0)
@@ -6089,17 +6176,50 @@ static MENU_SELECT_FUNC(slim_crop_standard_select)
     int std;
 
     (void)priv; (void)delta;
+    if (RECORDING)
+        return;
     slim_crop_sync_from_backend();
     cur = slim_film_sync();
     if (cur < 0)
         cur = slim_film_fmt;
-    std = film_standard(cur);
-    slim_std_last[std] = cur;
-    slim_film_apply(slim_std_last[(std + (delta < 0 ? 2 : 1)) % 3]);
+    /* FILM -> VIDEO -> FULL SENSOR WIDTH -> CANON (3) -> FILM */
+    std = slim_canon ? 3 : film_standard(cur);
+    if (!slim_canon)
+        slim_std_last[std] = cur;
+    int next = MOD(std + (delta < 0 ? -1 : 1), 4);
+    if (next == 3)
+    {
+        /* Canon's own recording: preset off and raw off; the rest happens in slim_canon_step() */
+        slim_canon = 1;
+        slim_canon_fix();
+        crop_preset_index = 0;
+        film_mask_style = 1;
+        reset_movie_cropmarks();
+        crop_set_dirty(10);
+        mlv_lite_set_raw_video(0);
+        return;
+    }
+    if (slim_canon)
+    {
+        slim_canon = 0;
+        film_mask_style = 0;
+        reset_movie_cropmarks();
+        crop_set_dirty(10);
+        slim_canon_restore_1080();
+        mlv_lite_set_raw_video(1);
+    }
+    slim_film_apply(slim_std_last[next]);
 }
 
 static MENU_UPDATE_FUNC(slim_crop_standard_update)
 {
+    if (slim_canon)
+    {
+        MENU_SET_VALUE("CANON");
+        MENU_SET_HELP("CANON: the camera's own H.264 recording (8 bit). Raw recording is off.");
+        MENU_SET_ENABLED(1);
+        return;
+    }
     slim_crop_sync_from_backend();
     slim_film_sync();
     slim_standard_ui = film_standard(slim_film_fmt);
@@ -6114,6 +6234,13 @@ static MENU_UPDATE_FUNC(slim_crop_standard_update)
 /* "Mode" row = Film Format */
 static MENU_SELECT_FUNC(slim_crop_mode_select)
 {
+    if (slim_canon)
+    {
+        /* Resolution: 1080p -> 720p -> 480p (Canon's movie sizes) */
+        slim_canon_res = MOD(slim_canon_res + (delta < 0 ? -1 : 1), 3);
+        slim_canon_fix();
+        return;
+    }
     slim_crop_sync_from_backend();
     int fmt = slim_film_sync();
     if (fmt < 0)
@@ -6128,6 +6255,15 @@ static MENU_SELECT_FUNC(slim_crop_mode_select)
 
 static MENU_UPDATE_FUNC(slim_crop_mode_update)
 {
+    if (slim_canon)
+    {
+        slim_canon_fix();
+        MENU_SET_NAME("Resolution");
+        MENU_SET_VALUE("%s", slim_canon_res_short[slim_canon_res]);
+        MENU_SET_HELP("Canon's movie size (Canon's Movie rec. size). 720p gives 50 / 59.94 fps.");
+        MENU_SET_ENABLED(1);
+        return;
+    }
     slim_crop_sync_from_backend();
     int fmt = slim_film_sync();
     MENU_SET_NAME(film_is_cm(slim_film_fmt) ? "Mode" : film_is_video(slim_film_fmt) ? "Sensor Size" : "Film Format");
@@ -6158,6 +6294,12 @@ static MENU_SELECT_FUNC(slim_crop_size_select)
 
 static MENU_SELECT_FUNC(slim_crop_preset_select)
 {
+    if (slim_canon)
+    {
+        /* Frame Guide: Off -> 2.35:1 -> 1.85:1 -> 4:3 -> 3:2 */
+        slim_canon_mask = MOD(slim_canon_mask + (delta < 0 ? -1 : 1), 5);
+        return;
+    }
     int film_fmt = slim_film_sync();
     if (film_fmt >= 0 && film_formats[film_fmt].count > 1)
     {
@@ -6213,6 +6355,15 @@ static void slim_crop_shown_res(int *w, int *h)
 
 static MENU_UPDATE_FUNC(slim_crop_preset_update)
 {
+    if (slim_canon)
+    {
+        slim_canon_fix();
+        MENU_SET_NAME("Recorded Size");
+        MENU_SET_VALUE("%s", slim_canon_res_name[slim_canon_res]);
+        MENU_SET_HELP("Canon H.264, 8 bit. The frame guide only helps framing: the whole picture is recorded.");
+        MENU_SET_ENABLED(0);
+        return;
+    }
     slim_crop_sync_from_backend();
 
     {
@@ -6268,6 +6419,15 @@ static MENU_UPDATE_FUNC(slim_crop_preset_update)
 /* "Aspect Ratio" row = Frame */
 static MENU_UPDATE_FUNC(slim_crop_ar_update)
 {
+    if (slim_canon)
+    {
+        slim_canon_fix();
+        MENU_SET_NAME("Frame Guide");
+        MENU_SET_VALUE("%s", slim_canon_mask_name[slim_canon_mask]);
+        MENU_SET_HELP("See-through bands outside this shape, to frame for it. They are not recorded.");
+        MENU_SET_ENABLED(1);
+        return;
+    }
     slim_crop_sync_from_backend();
     int fmt = slim_film_sync();
     MENU_SET_NAME("Frame");
@@ -6294,6 +6454,11 @@ static MENU_SELECT_FUNC(slim_crop_ar_select)
 static MENU_UPDATE_FUNC(slim_crop_res_update)
 {
     int w, h;
+    if (slim_canon)
+    {
+        MENU_SET_SHIDDEN(1);
+        return;
+    }
     slim_crop_sync_from_backend();
     slim_crop_expected_res(&w, &h);
     if (slim_film_sync() >= 0)
@@ -6387,6 +6552,14 @@ __attribute__((unused)) static void slim_crop_touch_res_select(int delta)
 
 static MENU_SELECT_FUNC(slim_crop_fps_select)
 {
+    if (slim_canon)
+    {
+        int l[2];
+        slim_canon_fix();
+        if (slim_canon_fps_list(slim_canon_res, l) > 1)
+            slim_canon_fps = (slim_canon_fps == l[0]) ? l[1] : l[0];
+        return;
+    }
     if (slim_mode_ui == 3)
         return; /* LV: 3 fps only */
 
@@ -6412,6 +6585,16 @@ static MENU_SELECT_FUNC(slim_crop_fps_select)
 
 static MENU_UPDATE_FUNC(slim_crop_fps_update)
 {
+    if (slim_canon)
+    {
+        int l[2];
+        slim_canon_fix();
+        MENU_SET_VALUE("%s", slim_canon_fps_name(slim_canon_fps));
+        MENU_SET_HELP(video_system_pal ? "Canon's frame rates (PAL). For 29.97 / 59.94 set NTSC in Canon's menu."
+                                       : "Canon's frame rates (NTSC). For 25 / 50 set PAL in Canon's menu.");
+        MENU_SET_ENABLED(slim_canon_fps_list(slim_canon_res, l) > 1);
+        return;
+    }
     slim_crop_clamp_fps();
 
     if (slim_mode_ui == 3 || (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res_menu == 5))
@@ -6466,6 +6649,8 @@ static MENU_UPDATE_FUNC(slim_crop_fps_update)
 
 static MENU_SELECT_FUNC(slim_crop_bit_select)
 {
+    if (slim_canon)
+        return;     /* Canon's H.264 is 8 bit */
     /* Direct-touch arrows and menu L/R move in opposite directions:
      * 10 <-> 11 <-> 12 <-> 14, wrapping at the ends. */
     slim_bit_depth_ui = MOD(slim_bit_depth_ui + (delta < 0 ? -1 : 1), 4);
@@ -6474,6 +6659,13 @@ static MENU_SELECT_FUNC(slim_crop_bit_select)
 
 static MENU_UPDATE_FUNC(slim_crop_bit_update)
 {
+    if (slim_canon)
+    {
+        MENU_SET_VALUE("8 Bit");
+        MENU_SET_HELP("Canon's H.264 is 8 bit 4:2:0.");
+        MENU_SET_ENABLED(0);
+        return;
+    }
     slim_crop_sync_from_backend();
     MENU_SET_VALUE("%s",
         slim_bit_depth_ui == 0 ? "10 Bit" :
@@ -6555,6 +6747,32 @@ int crop_rec_touch_get_value(int control, int slot, char *value, int size,
         return 0;
 
     value[0] = '\0';
+
+    if (slim_canon)
+    {
+        /* CANON standard: format = H.264 and its size, fps, 8 bit, frame guide */
+        slim_canon_fix();
+        if (control == 0)
+            snprintf(value, size, "%s", slot == 0 ? "H.264" : slim_canon_res_name[slim_canon_res]);
+        else if (control == 1)
+        {
+            int l[2];
+            snprintf(value, size, "%s", slim_canon_fps_name(slim_canon_fps));
+            enabled = slim_canon_fps_list(slim_canon_res, l) > 1;
+        }
+        else if (control == 2)
+        {
+            snprintf(value, size, "8 Bit");
+            enabled = 0;
+        }
+        else if (control == 3)
+            snprintf(value, size, "%s", slim_canon_mask_name[slim_canon_mask]);
+        else
+            return 0;
+        *enabled_out = enabled;
+        return 1;
+    }
+
     slim_crop_sync_from_backend();
 
     if (control == 0)
@@ -8525,6 +8743,51 @@ static struct menu_entry tour_menu_entries[] =
     },
 };
 
+/* CANON standard upkeep (one-off branch): raw off, preset off, the framing guide as the movie crop
+ * marks (drawn see-through, film_mask_style), Live View at x1 and Canon's movie size as chosen. */
+static void slim_canon_step(void)
+{
+    if (film_mask_style != slim_canon)
+    {
+        film_mask_style = slim_canon;
+        reset_movie_cropmarks();
+        crop_set_dirty(10);
+    }
+    mlv_lite_set_raw_video(!slim_canon);     /* only takes effect while raw is idle */
+    if (!slim_canon)
+        return;
+    if (crop_preset_index != 0)
+        crop_preset_index = 0;
+    slim_canon_fix();
+    if (!lv || !is_movie_mode() || gui_menu_shown())
+        return;
+
+    /* the framing guide (not in the magnified view) */
+    int x, y, w, h;
+    if (lv_dispsize == 1 && slim_canon_mask_rect(&x, &y, &w, &h))
+        set_movie_cropmarks(x, y, w, h);
+    else
+        reset_movie_cropmarks();
+
+    if (RECORDING || patch_active)
+        return;     /* the preset is still being taken off: the refresh below does it */
+
+    /* back to x1 (the presets keep Live View at x5) */
+    if (lv_dispsize == 5)
+    {
+        set_zoom(1);
+        return;
+    }
+
+    /* Canon's movie size and frame rate, as chosen (at most every 1.5 s, in case Canon refuses) */
+    if (lv_dispsize == 1 && (video_mode_resolution != slim_canon_res || video_mode_fps != slim_canon_fps))
+    {
+        static int last = 0;
+        if (should_run_polling_action(1500, &last))
+            canon_video_mode_set(slim_canon_res, slim_canon_fps);
+    }
+}
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
     slim_main_dial_apply();     /* V10: dial steps counted by the key handler */
@@ -8572,6 +8835,9 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         slim_canvas_pending = 0;
         return CBR_RET_CONTINUE;
     }
+
+    if (is_EOSM)
+        slim_canon_step();
 
     /* A format change waits under the cover for the new frame's crop marks (slim_cover_hold_and_release):
      * lift it once they are placed, or after SLIM_CANVAS_WAIT_MS.  Return in between, so mlv_lite's
@@ -9370,8 +9636,8 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
                 if (info == -1) return 1;
             }
 
-            /* Quick x10 mode */
-            if (lv_dispsize == 5 && !RECORDING)
+            /* Quick x10 mode (from x1 in the CANON standard) */
+            if ((lv_dispsize == 5 || (slim_canon && lv_dispsize == 1)) && !RECORDING)
             {
                 if (((key == MODULE_KEY_PRESS_SET         ) && SET_button  == 1)                 ||
                     ((key == MODULE_KEY_INFO              ) && !is_EOSM && INFO_button == 1)     ||
@@ -9403,8 +9669,11 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
                     (!is_EOSM && (key == MODULE_KEY_PRESS_HALFSHUTTER ) && Half_Shutter == 3 && is_manual_focus()) )
                 {
                     set_zoom(1); // Get to x1 first, sometime we get black preview when going x10 --> x5
-                    msleep(50);
-                    set_zoom(5);
+                    if (!slim_canon)    /* CANON standard: x1 is home */
+                    {
+                        msleep(50);
+                        set_zoom(5);
+                    }
 
                     /* Disable Canon overlays in x5 mode */
                     kill_canon_gui_mode = 1;
@@ -9647,6 +9916,11 @@ static void slim_film_label(char * buffer, int size)
 static LVINFO_UPDATE_FUNC(crop_info)
 {
     LVINFO_BUFFER(16);
+    if (slim_canon && is_movie_mode())
+    {
+        snprintf(buffer, sizeof(buffer), "H.264");
+        return;
+    }
     
     if (patch_active)
     {
@@ -9759,6 +10033,11 @@ static LVINFO_UPDATE_FUNC(crop_info)
 static LVINFO_UPDATE_FUNC(frame_info)
 {
     LVINFO_BUFFER(16);
+    if (slim_canon && is_movie_mode())
+    {
+        snprintf(buffer, sizeof(buffer), "%s", slim_canon_res_short[COERCE(video_mode_resolution, 0, 2)]);
+        return;
+    }
     int fmt = slim_film_active();
     if (patch_active && fmt >= 0)
     {
@@ -9788,6 +10067,11 @@ static LVINFO_UPDATE_FUNC(bitdepth_info)
     /* which_output_format() == 0 means 14-bit uncompressed
      * which_output_format() == 1 means 12-bit uncompressed
      * which_output_format() == 2 means 10-bit uncompressed  */
+    if (slim_canon && is_movie_mode())
+    {
+        snprintf(buffer, sizeof(buffer), "8" LVINFO_UNIT " BIT");
+        return;
+    }
     if (patch_active && is_movie_mode())
     {
         if ((OUTPUT_14BIT && lossless_format) || which_output_format() == 0) snprintf(buffer, sizeof(buffer), "14" LVINFO_UNIT " BIT");
@@ -9920,6 +10204,10 @@ static const struct setting_range crop_settings[] = {
     SETTING(crop_preset_fps_reduce,     0,       1,      1),
     SETTING(slim_film_fmt,              0,       FILM_FORMAT_COUNT - 1, 0),
     SETTING(slim_film_frames,           0,       (1 << (2 * FILM_FORMAT_COUNT)) - 1, 0),
+    SETTING(slim_canon,                 0,       1,      0),
+    SETTING(slim_canon_res,             0,       2,      0),
+    SETTING(slim_canon_fps,             24,      60,     24),
+    SETTING(slim_canon_mask,            0,       4,      0),
     SETTING(bit_depth_analog,           0,       3,      1),
     SETTING(shutter_range,              0,       1,      0),
     SETTING(fix_dual_iso_flicker,       0,       1,      1),
@@ -10162,6 +10450,12 @@ static unsigned int crop_rec_init()
         slim_film_sync();   /* saved Film Format / Frame agree with the saved readout from the start */
         slim_crop_apply_mode();
         slim_crop_apply_bit_depth();
+        if (slim_canon)
+        {
+            /* CANON standard saved: preset off (the settings table keeps 1..3 for the raw modes) */
+            crop_preset_index = 0;
+            film_mask_style = 1;
+        }
 
         /* EOS M slim: fixed, not user choices */
         more_hacks = 1;
@@ -10218,6 +10512,10 @@ MODULE_CONFIGS_START()
     MODULE_CONFIG(crop_preset_fps_reduce)
     MODULE_CONFIG(slim_film_fmt)
     MODULE_CONFIG(slim_film_frames)
+    MODULE_CONFIG(slim_canon)
+    MODULE_CONFIG(slim_canon_res)
+    MODULE_CONFIG(slim_canon_fps)
+    MODULE_CONFIG(slim_canon_mask)
     MODULE_CONFIG(fix_dual_iso_flicker)
     MODULE_CONFIG(brighten_lv_method)
     MODULE_CONFIG(Half_Shutter)

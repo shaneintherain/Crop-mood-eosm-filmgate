@@ -172,11 +172,30 @@ PROP_HANDLER(PROP_DISPSENSOR_CTRL)
 volatile int video_mode_crop = 0;
 volatile int video_mode_fps = 0;
 volatile int video_mode_resolution = 0; // 0 if full hd, 1 if 720p, 2 if 480p
+static int video_mode_buf[8];
+static int video_mode_len = 0;
 PROP_HANDLER(PROP_VIDEO_MODE)
 {
     video_mode_crop = buf[0];
     video_mode_resolution = buf[1];
     video_mode_fps = buf[2];
+    video_mode_len = MIN(len, sizeof(video_mode_buf));
+    memcpy(video_mode_buf, buf, video_mode_len);
+}
+
+/* Canon's movie size and frame rate (Canon's own Movie rec. size setting), as Canon's menu sets
+ * it: resolution 0 = 1080p, 1 = 720p, 2 = 480p; fps 24 (23.976), 25, 30 (29.97), 50, 60.
+ * 1 = asked, 0 = not now (recording, or the property was never seen). */
+int canon_video_mode_set(int resolution, int fps)
+{
+    if (!video_mode_len || RECORDING)
+        return 0;
+    int vm[8];
+    memcpy(vm, video_mode_buf, sizeof(vm));
+    vm[1] = resolution;
+    vm[2] = fps;
+    prop_request_change(PROP_VIDEO_MODE, vm, video_mode_len);
+    return 1;
 }
 
 #ifdef CONFIG_LIVEVIEW
