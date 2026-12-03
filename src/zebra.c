@@ -2303,34 +2303,6 @@ static void focus_boxes_clear(int erase)
     fb_valid = 0;
 }
 
-/* TEST log ML/LOGS/FOCUSBX.LOG: every 3 s, at most 8 times per power-on, either why nothing was
- * computed (SKIP ...) or the grid with each cell's fine-detail energy and sharpness ratio. */
-static int fb_log_ok(void)
-{
-    static int lines = 0, last = 0;
-    if (lines >= 8 || !should_run_polling_action(3000, &last)) return 0;
-    lines++;
-    return 1;
-}
-
-static void fb_log(const char * buf, int len)
-{
-    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/FOCUSBX.LOG");
-    if (f) { FIO_WriteFile(f, (void *) buf, len); FIO_CloseFile(f); }
-}
-
-static void fb_log_skip(int why)
-{
-    if (!fb_log_ok()) return;
-    char line[200];
-    struct vram_info * vr = get_yuv422_vram();
-    int len = snprintf(line, sizeof(line),
-        "=== %d SKIP why=%d lv=%d idle=%d gd=%d menu=%d rec=%d hdmi=%d vram=%x %dx%d\n",
-        get_ms_clock(), why, lv, liveview_display_idle(), get_global_draw(), gui_menu_shown(),
-        RECORDING, ext_monitor_hdmi, vr ? (int) vr->vram : 0, vr ? vr->width : 0, vr ? vr->height : 0);
-    fb_log(line, len);
-}
-
 /* Sharpness of one cell, contrast-independent: wherever the brightness changes by a real amount
  * over three steps (an edge), how much of that change happens in the single biggest step.  A sharp
  * edge makes the whole jump in one step (close to 100%); blur spreads it evenly over the three
@@ -2406,27 +2378,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     static int was_menu = 0, quiet_until = 0;
 
     /* While recording (V10 test 6): a lighter pass (2 bands per cell instead of 4), as often as
-     * in standby (V10 test 8: 500, then 250 ms felt laggy; one pass took 19 ms on average).
-     * No log writes to the card while recording: the time each pass takes is kept here and
-     * written to FOCUSBX.LOG once the clip stops. */
-    static int rec_was = 0, rec_last = 0, rec_n = 0, rec_sum = 0, rec_max = 0, rec_logs = 0;
-    if (RECORDING)
-    {
-        if (!rec_was) { rec_was = 1; rec_n = rec_sum = rec_max = 0; rec_last = 0; }
-        (void) rec_last;
-    }
-    else if (rec_was)
-    {
-        rec_was = 0;
-        if (rec_n && rec_logs < 8)
-        {
-            rec_logs++;
-            char line[120];
-            int len = snprintf(line, sizeof(line), "=== %d REC passes=%d avg=%dms max=%dms hdmi=%d\n",
-                t0, rec_n, rec_sum / rec_n, rec_max, ext_monitor_hdmi);
-            fb_log(line, len);
-        }
-    }
+     * in standby (V10 test 8: 500, then 250 ms felt laggy; one pass took 19 ms on average). */
 
     /* menus: no boxes, and none for 400 ms after one closes (the screen is held black, then
      * repainted: V10 test 4 drew boxes on the black) */
@@ -2434,7 +2386,6 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     /* not in the magnified view (SET, x10): that is for checking focus by eye (V10 test 10) */
     if (!focus_boxes || !lv || lv_dispsize == 10 || !liveview_display_idle() || !get_global_draw())
     {
-        if (focus_boxes && !RECORDING) fb_log_skip(1);
         focus_boxes_clear(was_menu ? 0 : 1);
         was_menu = 0;
         return;
@@ -2450,7 +2401,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     }
     x1 += 4; y1 += 4; x2 -= 4; y2 -= 4;
     int w = x2 - x1, h = y2 - y1;
-    if (w < 40 || h < 30) { fb_log_skip(2); focus_boxes_clear(1); return; }
+    if (w < 40 || h < 30) { focus_boxes_clear(1); return; }
 
     /* about 20 cells across the frame, whatever its size (S8 gets as many as A35) */
     int cols = FB_MAXC;
@@ -2458,7 +2409,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int rows = h / MAX(cell, 1);
     if (rows > FB_MAXR) { rows = FB_MAXR; cell = h / rows; cols = MIN(w / cell, FB_MAXC); }
     if (cell < 8) { cell = 8; cols = MIN(w / cell, FB_MAXC); rows = MIN(h / cell, FB_MAXR); }
-    if (cols < 1 || rows < 1) { fb_log_skip(3); focus_boxes_clear(1); return; }
+    if (cols < 1 || rows < 1) { focus_boxes_clear(1); return; }
     int gx0 = x1 + (w - cols * cell) / 2;
     int gy0 = y1 + (h - rows * cell) / 2;
 
@@ -2467,25 +2418,23 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         focus_boxes_clear(1);
 
     struct vram_info * vr = get_yuv422_vram();
-    if (!vr || !vr->vram || vr->width < 100 || vr->height < 100 || vr->pitch < vr->width * 2) { fb_log_skip(4); return; }
+    if (!vr || !vr->vram || vr->width < 100 || vr->height < 100 || vr->pitch < vr->width * 2) { return; }
     {
         /* a buffer that is not in the camera's RAM (being set up): do not read it */
         uint32_t a = ((uint32_t) vr->vram) & ~0x40000000;
-        if (a < 0x100000 || a + (uint32_t) vr->pitch * vr->height > 0x20000000) { fb_log_skip(5); return; }
+        if (a < 0x100000 || a + (uint32_t) vr->pitch * vr->height > 0x20000000) { return; }
     }
     uint8_t * lvb = (uint8_t *) vr->vram;
     int pitch = vr->pitch;
     int lw = vr->width, lh = vr->height;
     /* HDMI 1080i: the buffer says 1920x1080, but the picture is in its first 540 rows (one field);
-     * the screen-to-buffer mapping assumes 1080, so halve it (FOCUSBX.LOG test 1) */
+     * the screen-to-buffer mapping assumes 1080, so halve it (V10 test 1) */
     int field = (ext_monitor_hdmi && lh >= 1000);
     if (field) lh /= 2;
     int d = MAX(lw / 960, 1);       /* step across: 1 on the 720-wide LCD buffer, 2 at 1920 */
     int dv = 1;                     /* step down: 480 rows on the LCD, 540 in the HDMI field */
 
-    static uint16_t ns[FB_MAXR][FB_MAXC];
     static uint8_t  rat[FB_MAXR][FB_MAXC];
-    int best = 0;
     for (int r = 0; r < rows; r++)
     {
         for (int c = 0; c < cols; c++)
@@ -2498,9 +2447,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             ly0 = COERCE(ly0, 0, lh - 1); ly1 = COERCE(ly1, 0, lh - 1);
             int score, n;
             fb_cell_measure(lvb, pitch, lx0, lx1, ly0, ly1, d, dv, RECORDING ? 2 : 4, &score, &n);
-            ns[r][c] = MIN(n, 9999);
             rat[r][c] = MIN(score, 99);
-            best = MAX(best, rat[r][c]);
         }
     }
 
@@ -2526,7 +2473,6 @@ static void __attribute__((noinline)) focus_boxes_step(void)
 
     /* each cell's size level from its own score (no comparison with the rest of the frame), with a
      * little hysteresis so a box does not flicker between two sizes */
-    int thr = FB_ON;
     if (!fb_valid) memset(fb_lvl, 0, sizeof(fb_lvl));
     static uint8_t lvl[FB_MAXR][FB_MAXC];
     for (int r = 0; r < rows; r++)
@@ -2567,28 +2513,6 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         want[pick_r][pick_c] = 1;
     }
 
-    if (!RECORDING && fb_log_ok())
-    {
-        int bufsz = 8192;
-        char * buf = malloc(bufsz);
-        if (buf)
-        {
-            int len = snprintf(buf, bufsz, "=== %d vram=%dx%d pitch=%d field=%d d=%d grid=%d,%d cell=%d %dx%d best=%d thr=%d took=%dms\n",
-                get_ms_clock(), vr->width, vr->height, pitch, field, d, gx0, gy0, cell, cols, rows, best, thr, get_ms_clock() - t0);
-            for (int r = 0; r < rows && len < bufsz - 300; r++)
-            {
-                for (int c = 0; c < cols; c++)
-                    len += snprintf(buf + len, bufsz - len, "%3d", rat[r][c]);
-                len += snprintf(buf + len, bufsz - len, "   |");
-                for (int c = 0; c < cols; c++)
-                    len += snprintf(buf + len, bufsz - len, "%4d", (int) ns[r][c]);
-                buf[len++] = '\n';
-            }
-            fb_log(buf, len);
-            free(buf);
-        }
-    }
-
     fb_x0 = gx0; fb_y0 = gy0; fb_cell = cell; fb_cols = cols; fb_rows = rows;
     for (int r = 0; r < rows; r++)
     {
@@ -2606,11 +2530,6 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
     fb_valid = 1;
-    if (RECORDING)
-    {
-        int took = get_ms_clock() - t0;
-        rec_n++; rec_sum += took; rec_max = MAX(rec_max, took);
-    }
 }
 #endif
 

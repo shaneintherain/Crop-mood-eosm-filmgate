@@ -7196,14 +7196,10 @@ static int slim_canvas_t0 = 0;
 
 /* Format change (V10): instead of always holding the black SLIM_FILM_COVER_MS (1.3 s), lift it once
  * Canon has been quiet for SLIM_FILM_QUIET_MS (it no longer draws into the overlay), but not before
- * SLIM_FILM_MIN_MS.  The cover task notes each time Canon wiped or drew over the black.  Each hold
- * is written to ML/LOGS/COVER.LOG (test builds) to see what Canon does and when. */
+ * SLIM_FILM_MIN_MS.  The cover task notes each time Canon wiped or drew over the black. */
 #define SLIM_FILM_MIN_MS    300
 #define SLIM_FILM_QUIET_MS  250
 static volatile int slim_cover_touch_ms = 0;    /* last time Canon touched the cover */
-static volatile int slim_cover_touches = 0;
-static volatile int slim_cover_touch_t[8];      /* first few touches, ms after the cover went up */
-static volatile int slim_cover_t_start = 0;
 
 extern int boot_logo_is_active(void);
 extern int get_global_draw_setting();
@@ -7270,11 +7266,7 @@ static void slim_cover_task(void *unused)
         int now = get_ms_clock();
         int intact = slim_cover_intact();
         if (!intact)
-        {
-            if (slim_cover_touches < 8) slim_cover_touch_t[slim_cover_touches] = now - slim_cover_t_start;
-            slim_cover_touches++;
             slim_cover_touch_ms = now;
-        }
         if (now - last_fill >= 100 || !intact)
         {
             slim_cover_black();
@@ -7295,10 +7287,7 @@ static void slim_cover_start(void)
     slim_cover_up = 1;
     slim_canvas_pending = 0;    /* this cover's own release takes over */
     if (!slim_cover_task_alive)
-    {
-        slim_cover_t_start = slim_cover_touch_ms = get_ms_clock();
-        slim_cover_touches = 0;
-    }
+        slim_cover_touch_ms = get_ms_clock();
     if (slim_cover_task_alive)
         return;
     /* no spare task slot (the camera must keep some for itself): no cover */
@@ -7320,29 +7309,6 @@ static void slim_cover_start(void)
  * crop_rec_polling_cbr finishes the job.  The wait must not block: mlv_lite moves the crop marks
  * from the same polling task (CBR_SHOOT_TASK), so blocking here held them back until the wait
  * ran out (V10 test: 3 s of black, then the old frame). */
-
-/* The wait ran out: note why in ML/LOGS/CANVAS.LOG (which frame was expected, what the crop
- * marks were placed for, whether their copy was rebuilt), so the case can be fixed.  Small file. */
-static void slim_canvas_log_timeout(void)
-{
-    int frame = 0;
-    int fmt = film_pick(slim_film_active_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
-    int idx = fmt >= 0 ? film_frame_index(fmt, frame) : -1;
-    int mw = 0, mh = 0;
-    int have = mlv_lite_cropmarks_size(&mw, &mh);
-    char line[160];
-    int len = snprintf(line, sizeof(line),
-        "%08d TIMEOUT fmt=%d frame=%d idx=%d want=%dx%d marks=%d %dx%d canvas=%d ro=%d crop=%d zoom=%d\n",
-        get_ms_clock(), fmt, frame, idx,
-        idx > 0 ? film_frames[idx].w : 0, idx > 0 ? film_frames[idx].h : 0,
-        have, mw, mh, film_canvas_ready(), slim_film_active_readout(), CROP_PRESET_MENU, lv_dispsize);
-    unsigned size = 0;
-    FIO_GetFileSize("ML/LOGS/CANVAS.LOG", &size);
-    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/CANVAS.LOG") : FIO_CreateFileOrAppend("ML/LOGS/CANVAS.LOG");
-    if (!f) return;
-    FIO_WriteFile(f, line, len);
-    FIO_CloseFile(f);
-}
 
 static int slim_canvas_wanted(void)
 {
@@ -7377,12 +7343,10 @@ static void slim_cover_finish(void)
     lens_display_set_dirty();
 }
 
-static void slim_cover_log_line(char * line, int len);
-
-/* V10 (test): after a format change, paint the new frame straight away from the format tables
+/* V10: after a format change, paint the new frame straight away from the format tables
  * (mlv_lite_film_rect_direct) instead of waiting 0.3-0.6 s for the crop marks to follow.  Only
  * when the readout stays the same.  When the crop marks catch up, their frame is compared with
- * the one painted (COVER.LOG: DIRECT ... then MATCH or DIFF); on a difference theirs is painted. */
+ * the one painted; on a difference theirs is painted (in testing they always matched). */
 static int slim_direct_t = 0;           /* painted directly at this time, check pending (0 = none) */
 static int slim_direct_r[4];
 
@@ -7394,7 +7358,6 @@ static int slim_canvas_direct(void)
     if (!mlv_lite_film_rect_direct(&x1, &y1, &x2, &y2))
         return 0;
 
-    int waited = get_ms_clock() - slim_canvas_t0;
     slim_canvas_pending = 0;
     slim_cover_on = 0;
     int n = 0;
@@ -7411,10 +7374,6 @@ static int slim_canvas_direct(void)
 
     slim_direct_t = get_ms_clock() | 1;
     slim_direct_r[0] = x1; slim_direct_r[1] = y1; slim_direct_r[2] = x2; slim_direct_r[3] = y2;
-    char line[96];
-    int len = snprintf(line, sizeof(line), "%08d DIRECT after=%d rect=%d,%d-%d,%d\n",
-        get_ms_clock(), waited, x1, y1, x2, y2);
-    slim_cover_log_line(line, len);
     return 1;
 }
 
@@ -7426,49 +7385,18 @@ static void slim_canvas_direct_check(void)
     if (!(slim_film_marks_ready() && film_canvas_ready() == 1))
     {
         if (age > 3000)
-        {
-            char line[64];
-            int len = snprintf(line, sizeof(line), "%08d DIRECT no marks after 3 s\n", get_ms_clock());
-            slim_cover_log_line(line, len);
             slim_direct_t = 0;
-        }
         return;
     }
     slim_direct_t = 0;
     int r[4];
     film_canvas_current_rect(&r[0], &r[1], &r[2], &r[3]);
     int same = r[0] == slim_direct_r[0] && r[1] == slim_direct_r[1] && r[2] == slim_direct_r[2] && r[3] == slim_direct_r[3];
-    char line[112];
-    int len = snprintf(line, sizeof(line), "%08d %s after=%d marks=%d,%d-%d,%d\n",
-        get_ms_clock(), same ? "MATCH" : "DIFF ", age, r[0], r[1], r[2], r[3]);
-    slim_cover_log_line(line, len);
     if (!same)
     {
         BMP_LOCK( film_canvas_paint(1); )
         crop_set_dirty(1);
     }
-}
-
-static void slim_cover_log_line(char * line, int len)
-{
-    unsigned size = 0;
-    FIO_GetFileSize("ML/LOGS/COVER.LOG", &size);
-    FILE * f = size > 16 * 1024 ? FIO_CreateFile("ML/LOGS/COVER.LOG") : FIO_CreateFileOrAppend("ML/LOGS/COVER.LOG");
-    if (!f) return;
-    FIO_WriteFile(f, line, len);
-    FIO_CloseFile(f);
-}
-
-static void slim_cover_log(int held, int why)
-{
-    char line[160];
-    int n = slim_cover_touches;
-    int len = snprintf(line, sizeof(line), "%08d FORMAT held=%d why=%s touches=%d:",
-        get_ms_clock(), held, why == 1 ? "quiet" : why == 2 ? "left" : "full", n);
-    for (int i = 0; i < n && i < 8 && len < (int)sizeof(line) - 8; i++)
-        len += snprintf(line + len, sizeof(line) - len, " %d", slim_cover_touch_t[i]);
-    if (len < (int)sizeof(line) - 1) line[len++] = '\n';
-    slim_cover_log_line(line, len);
 }
 
 static void slim_cover_hold_and_release(int hold_ms)
@@ -7479,21 +7407,18 @@ static void slim_cover_hold_and_release(int hold_ms)
 
     int t = get_ms_clock();
     int film = (hold_ms == SLIM_FILM_COVER_MS);
-    int why = 0;    /* 0 = full hold, 1 = Canon quiet, 2 = left Live View / menu / recording */
     while (get_ms_clock() - t < hold_ms)
     {
-        if (!(lv && !gui_menu_shown() && !RECORDING)) { why = 2; break; }
+        if (!(lv && !gui_menu_shown() && !RECORDING)) break;
         if (!slim_cover_task_alive)
             slim_cover_black();     /* no task (no free slot): keep it black from here */
         else if (film)
         {
             int now = get_ms_clock();
-            if (now - t >= SLIM_FILM_MIN_MS && now - slim_cover_touch_ms >= SLIM_FILM_QUIET_MS) { why = 1; break; }
+            if (now - t >= SLIM_FILM_MIN_MS && now - slim_cover_touch_ms >= SLIM_FILM_QUIET_MS) break;
         }
         msleep(film ? 10 : 40);
     }
-    if (film)
-        slim_cover_log(get_ms_clock() - t, why);
 
     /* After a format change the crop marks still describe the previous frame for about half a
      * second: painting then showed the old, nearly full-width frame (over HDMI with the purple /
@@ -7604,19 +7529,11 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         }
         else if (!(slim_film_marks_ready() && film_canvas_ready() != 0) && slim_canvas_direct())
         {
-            /* painted from the format tables (V10 test) */
+            /* painted from the format tables */
         }
         else if ((slim_film_marks_ready() && film_canvas_ready() != 0) ||
                  get_ms_clock() - slim_canvas_t0 > SLIM_CANVAS_WAIT_MS)
         {
-            if (!(slim_film_marks_ready() && film_canvas_ready() != 0))
-                slim_canvas_log_timeout();
-            {
-                char line[64];
-                int len = snprintf(line, sizeof(line), "%08d CANVAS waited=%d\n",
-                    get_ms_clock(), get_ms_clock() - slim_canvas_t0);
-                slim_cover_log_line(line, len);
-            }
             slim_cover_finish();
         }
         else
