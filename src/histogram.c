@@ -684,8 +684,12 @@ void hist_draw_image(
     uint8_t * const bvram = bmp_vram();
     if (!bvram) return;
 
+#ifndef CONFIG_SLIM_MENUS
     // Align the x origin, just in case
     x_origin &= ~3;
+#endif
+    /* Slim: no rounding (every pixel is written one by one), so the graph
+     * sits exactly where it is placed, the same distance from every edge. */
     scale = COERCE(scale, 1, 2);
 
 #ifdef FEATURE_RAW_HISTOGRAM
@@ -798,7 +802,15 @@ void hist_draw_image(
     }
 
     /* draw histogram border */
+#ifdef CONFIG_SLIM_MENUS
+    /* One box around the graph and the shadow meter under it (the same
+     * outer box the placement measures from); fill the rows between them. */
+    for (unsigned r = graph_height; r < hist_height * scale; r++)
+        memset(bvram + x_origin + (y_origin + r) * BMPPITCH, HIST_BG, hist_width);
+    bmp_draw_rect(60, x_origin-1, y_origin-1, hist_width+2, hist_height * scale + 2);
+#else
     bmp_draw_rect(60, x_origin-1, y_origin-1, hist_width+2, graph_height+2);
+#endif
 
     #ifdef FEATURE_RAW_HISTOGRAM
     if (histogram.is_raw)

@@ -1471,18 +1471,26 @@ static void waveform_draw_clip_points(unsigned x_origin, unsigned y_origin,
                                       unsigned scale)
 {
     uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
+#ifdef CONFIG_SLIM_MENUS
+    /* Inside the box at its right edge (as in full screen), so the box is
+     * all there is to the graph: the trace is redrawn under them each time. */
+    int x = x_origin + width - 9;
+#else
     int x = x_origin + width + 8;
+#endif
     int radius = 5;
     /* evenly spaced around the middle */
     int ym = y_origin + height / 2;
     int step = height / 4;
 
     (void) scale;
+#ifndef CONFIG_SLIM_MENUS
     /* Clear only the three former round points. A filled vertical lane made
      * the external clipping area visibly darker than the rest of the UI. */
     monitoring_fill_dot(x, ym - step, radius, 0);
     monitoring_fill_dot(x, ym,        radius, 0);
     monitoring_fill_dot(x, ym + step, radius, 0);
+#endif
 
     /* Same round RGB clip indicators as the histogram, positioned as a
      * vertical stack just outside the waveform's right border. */
@@ -1588,8 +1596,12 @@ waveform_draw_image(
 #endif
     }
 
+#ifndef CONFIG_SLIM_MENUS
     // Ensure that x_origin is quad-word aligned
     x_origin &= ~3;
+#endif
+    /* Slim writes pixel by pixel: no rounding, so it sits exactly where it
+     * is placed. */
     scale = COERCE(scale, 1, 2);
     
     uint8_t * const bvram = bmp_vram();
@@ -1680,6 +1692,13 @@ waveform_draw_image(
                     count = waveform_bg; // transparent
 #endif
 
+#ifdef CONFIG_SLIM_MENUS
+                if (scale == 1)
+                {
+                    row[i] = count;
+                }
+                else
+#endif
                 if (scale == 1)
                 {
                     pixel |= (count << ((i & 3)<<3));
@@ -1699,7 +1718,12 @@ waveform_draw_image(
                 }
             }
         }
+#ifdef CONFIG_SLIM_MENUS
+        /* 1 px box all round, like the histogram's */
+        bmp_draw_rect(60, x_origin-1, y_origin-1, draw_width+2, height+2);
+#else
         bmp_draw_rect(60, x_origin-1, y_origin-1, draw_width+1, height+1);
+#endif
     }
     waveform_draw_clip_points(x_origin, y_origin, draw_width, height, scale);
 }
@@ -4884,7 +4908,8 @@ static int graph_next_corner(int c, int taken)
 
 /* Place a graph.  ext_* describe everything it draws relative to its origin
  * (border, clip dots): ext_l/ext_t px to the left/above, ext_w x ext_h in
- * all.  Returns the origin (x is a multiple of 4, as the graphs draw). */
+ * all.  Returns the origin; the visible box then sits GRAPH_EDGE px from
+ * the frame edges in that corner, whichever graph it is. */
 static void graph_slim_place(int corner, int ext_l, int ext_t, int ext_w, int ext_h,
                              int * px, int * py)
 {
@@ -4906,8 +4931,7 @@ static void graph_slim_place(int corner, int ext_l, int ext_t, int ext_w, int ex
     int bx = right ? (x2 + 1 - GRAPH_EDGE - ext_w) : (x1 + GRAPH_EDGE);
     int by = bottom ? (y2 + 1 - GRAPH_EDGE - ext_h) : (y1 + GRAPH_EDGE);
 
-    int x = bx + ext_l;
-    x = right ? (x & ~3) : ((x + 3) & ~3);   /* round towards the inside */
+    int x = bx + ext_l;   /* exact: the graphs are not rounded to 4 px any more */
     int y = by + ext_t;
 
     /* (on HDMI the picture can reach left of x = 0: BMP_W_MINUS is the limit) */
@@ -5169,10 +5193,10 @@ void draw_histogram_and_waveform(int allow_play)
             else
             {
                 int ww = WAVEFORM_WIDTH, wh = 54;
-                /* border 1 px left/top, clip dots out to 14 px right of the graph */
-                graph_slim_place(graph_wf_corner(), 1, 1, ww + 15, wh + 1, &wf_x, &wf_y);
+                /* 1 px box all round (clip dots are inside it) */
+                graph_slim_place(graph_wf_corner(), 1, 1, ww + 2, wh + 2, &wf_x, &wf_y);
                 wf_w = ww; wf_h = wh;
-                BMP_LOCK( graph_footprint(&wf_fp, wf_x - 1, wf_y - 1, ww + 15, wh + 1); )
+                BMP_LOCK( graph_footprint(&wf_fp, wf_x - 1, wf_y - 1, ww + 2, wh + 2); )
             }
         }
         else
@@ -5206,9 +5230,9 @@ void draw_histogram_and_waveform(int allow_play)
             int hw = HIST_WIDTH * hist_scale, hh = hist_height * hist_scale;
             int hx, hy;
             /* border: 1 px all round (the bottom one is inside hh) */
-            graph_slim_place(COERCE(hist_corner, 0, 3), 1, 1, hw + 2, hh + 1, &hx, &hy);
+            graph_slim_place(COERCE(hist_corner, 0, 3), 1, 1, hw + 2, hh + 2, &hx, &hy);
             BMP_LOCK(
-                graph_footprint(&hist_fp, hx - 1, hy - 1, hw + 2, hh + 1);
+                graph_footprint(&hist_fp, hx - 1, hy - 1, hw + 2, hh + 2);
                 hist_draw_image(hx, hy, hist_scale);
             )
         }
