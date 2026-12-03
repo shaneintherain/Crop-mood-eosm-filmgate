@@ -1208,6 +1208,68 @@ static int raw_zebra_color_at(int x, int y, int white, int underexposed)
 #endif
 }
 
+#ifdef CONFIG_SLIM_MENUS
+/* Slim RAW zebras (V10).  Each screen cell is coloured from the 2x2 Bayer
+ * quad (R, G, G, B) under the cell's centre, so the zebras sit where the
+ * clipping is.  Cells: 4 px wide on every row; while recording 8 px x 2 rows
+ * to keep the load down.  Only the film frame's picture area is scanned. */
+static int raw_zebra_quad_color(int x, int y, int white, int underexposed)
+{
+    int xe = x & ~1, ye = y & ~1;
+    if (xe < raw_info.active_area.x1 || xe + 1 > raw_info.active_area.x2) return 0;
+    if (ye < raw_info.active_area.y1 || ye + 1 > raw_info.active_area.y2) return 0;
+    int r  = raw_get_pixel(xe,     ye);
+    int g1 = raw_get_pixel(xe + 1, ye);
+    int g2 = raw_get_pixel(xe,     ye + 1);
+    int b  = raw_get_pixel(xe + 1, ye + 1);
+    int g  = MAX(g1, g2);
+    return zebra_rgb_solid_color(g <= underexposed, r > white, g > white, b > white);
+}
+
+static void FAST draw_zebras_raw_lv_cells(uint8_t * bvram, uint8_t * bvram_mirror,
+                                          int white, int underexposed, int off)
+{
+    int rec = RECORDING;
+    int cw = rec ? 8 : 4;         /* cell width, screen px (multiple of 4) */
+    int ch = rec ? 2 : 1;         /* cell height, screen rows */
+
+    int i0 = os.y0 + off, i1 = os.y_max - off;
+    int j0 = os.x0, j1 = os.x_max;
+    int fx1, fy1, fx2, fy2;
+    if (film_canvas_current_rect(&fx1, &fy1, &fx2, &fy2) && fx2 > fx1 && fy2 > fy1)
+    {
+        i0 = MAX(i0, fy1); i1 = MIN(i1, fy2 + 1);
+        j0 = MAX(j0, fx1); j1 = MIN(j1, fx2 + 1);
+    }
+    j0 &= ~3;
+
+    for (int i = i0; i < i1; i += ch)
+    {
+        int y = BM2RAW_Y(i + ch / 2);
+        if (y < raw_info.active_area.y1 || y > raw_info.active_area.y2) continue;
+
+        for (int j = j0; j < j1; j += cw)
+        {
+            int x = BM2RAW_X(j + cw / 2);       /* the cell's centre */
+            int c = raw_zebra_quad_color(x, y, white, underexposed);
+
+            for (int r = 0; r < ch && i + r < i1; r++)
+            {
+                uint32_t * bp = (uint32_t *)(bvram        + BM_R(i + r)) + (j >> 2);
+                uint32_t * mp = (uint32_t *)(bvram_mirror + BM_R(i + r)) + (j >> 2);
+                for (int w = 0; w < cw / 4; w++, bp++, mp++)
+                {
+                    if (*bp != 0 && *bp != *mp) { little_cleanup(bp, mp); continue; }  /* someone else drew here */
+                    if (*mp & 0x80808080) continue;                                   /* frame / mask pixels */
+                    if (!c) { if (*bp) *bp = *mp = 0; continue; }
+                    *bp = *mp = c;
+                }
+            }
+        }
+    }
+}
+#endif
+
 static void FAST draw_zebras_raw_lv()
 {
     static int raw_zebra_aux = INT_MIN;
@@ -1240,7 +1302,12 @@ static void FAST draw_zebras_raw_lv()
 
     int off = get_y_skip_offset_for_overlays();
 #ifdef CONFIG_SLIM_MENUS
-    int row_step = monitoring_precision(zebra_draw) ? 1 : 2;
+    if (!monitoring_precision(zebra_draw))
+    {
+        draw_zebras_raw_lv_cells(bvram, bvram_mirror, white, underexposed, off);
+        return;
+    }
+    int row_step = 1;
 #else
     int row_step = 2;
 #endif
@@ -1288,42 +1355,7 @@ static void FAST draw_zebras_raw_lv()
         }
         else
         {
-        /* dannephoto-style 8px row writes; alignment comes from lv2raw geometry in raw.c */
-        uint64_t * const b_row = (uint64_t*)( bvram        + BM_R(i) );
-        uint64_t * const m_row = (uint64_t*)( bvram_mirror + BM_R(i) );
-
-        for (int j = os.x0; j < os.x_max; j += 8)
-        {
-            int x = BM2RAW_X(j);
-            if (x < raw_info.active_area.x1 || x > raw_info.active_area.x2) continue;
-
-            uint64_t* bp = b_row + (j >> 3);
-            uint64_t* mp = m_row + (j >> 3);
-
-            #define BP (*bp)
-            #define MP (*mp)
-
-            if (BP != 0 && BP != MP)
-            {
-                little_cleanup(bp, mp);
-                little_cleanup((uint8_t*)bp + 4, (uint8_t*)mp + 4);
-                continue;
-            }
-
-            int c = raw_zebra_color_at(x, y, white, underexposed);
-            if (!c)
-            {
-                if (BP != 0) BP = MP = 0;
-                continue;
-            }
-            if (MP & 0x8080808080808080ULL) continue;
-
-            uint32_t c32 = (uint32_t)c;
-            BP = MP = c32 | ((uint64_t)c32 << 32);
-
-            #undef MP
-            #undef BP
-        }
+            /* handled below, outside this per-row loop (slim cells) */
         }
 #else
         int y2 = BM2RAW_Y(i + 1);
@@ -5760,7 +5792,8 @@ livev_hipriority_task( void* unused )
                 BMP_LOCK(
                     if (lv)
                         draw_zebra_and_focus(
-                            k % (focus_peaking ? 5 : 3) == 0, /* zebras retain their normal refresh rate */
+                            /* zebras: every 2nd pass in standby (was every 3rd), 3rd while recording */
+                            k % (focus_peaking ? 5 : (RECORDING ? 3 : 2)) == 0,
                             k % (RECORDING ? 3 : 2) == 1  /* should redraw focus peaking? */
                         );
                 )
