@@ -3243,6 +3243,14 @@ skip_name:
     int ring_after_value = draw_tri_arrows && info->value[0] && shutter_row_angle_first(entry);
     if (ring_after_value)
         val_width += 10;
+    /* Monitoring Histogram / Waveform rows: a corner arrow after "ON" on the
+     * selected row, showing where the graph sits (none on the other rows). */
+    extern int monitoring_menu_corner(struct menu_entry * e);
+    int corner_arrow = (draw_tri_arrows && SLIM_ROW_SEL(entry) && info->value[0])
+        ? monitoring_menu_corner(entry) : -1;
+    int corner_arrow_s = MAX((fonth * 11) / 20, 10);
+    if (corner_arrow >= 0)
+        val_width += corner_arrow_s + 10;
 #endif
 #ifdef CONFIG_SLIM_MENUS
     if (reserve_lut_marker && draw_tri_arrows)
@@ -3347,6 +3355,24 @@ skip_name:
     );
 
 #ifdef CONFIG_SLIM_MENUS
+    if (corner_arrow >= 0)
+    {
+        /* diagonal arrow pointing at the corner: 0 bottom right, 1 top
+         * right, 2 top left, 3 bottom left */
+        int sz = corner_arrow_s;
+        int cx = x_value + bmp_string_width(fnt, info->value) + 10 + sz / 2;
+        int cy = y + y_font_offset + (fonth * 9) / 20;
+        int dx = (corner_arrow == 0 || corner_arrow == 1) ? 1 : -1;
+        int dy = (corner_arrow == 0 || corner_arrow == 3) ? 1 : -1;
+        int tx = cx + dx * sz / 2, ty = cy + dy * sz / 2;
+        int head = MAX(sz / 2, 5);
+        for (int t = 0; t < 2; t++)
+        {
+            draw_line(cx - dx * sz / 2 + t, cy - dy * sz / 2, tx + t, ty, ring_color);
+            draw_line(tx, ty + t * -dy, tx - dx * head, ty + t * -dy, ring_color);
+            draw_line(tx + t * -dx, ty, tx + t * -dx, ty - dy * head, ring_color);
+        }
+    }
     if (ring_after_value)
     {
         /* same ring as the one drawn after the angle digits in the other standard */
@@ -5755,13 +5781,6 @@ static void
 menu_redraw_do()
 {
         menu_damage = 0;
-#ifdef CONFIG_SLIM_MENUS
-        {
-            /* Monitoring: the Histogram/Waveform Corner rows follow their graph */
-            extern void monitoring_menu_visibility(void);
-            monitoring_menu_visibility();
-        }
-#endif
         //~ g_submenu_width = 720;
         
         if (!DISPLAY_IS_ON) return;
