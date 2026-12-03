@@ -5781,6 +5781,13 @@ static void
 menu_redraw_do()
 {
         menu_damage = 0;
+#ifdef CONFIG_SLIM_MENUS
+        {
+            /* Monitoring: the Filter Lab rows follow Focus Assist (V10 test) */
+            extern void focus_lab_menu_visibility(void);
+            focus_lab_menu_visibility();
+        }
+#endif
         //~ g_submenu_width = 720;
         
         if (!DISPLAY_IS_ON) return;

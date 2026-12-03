@@ -3042,6 +3042,15 @@ static void preview_contrast_n_saturation_step()
         desired_saturation = 0;
     
     #ifdef FEATURE_DIGIC_FOCUS_PEAKING
+#ifdef CONFIG_SLIM_MENUS
+    {
+        /* V10 test: Filter Lab, black-and-white picture */
+        extern int focus_lab_active(void);
+        extern int focus_lab_bw;
+        if (focus_lab_active() && focus_lab_bw && !preview_peaking_force_normal_image && !preview_peaking_paused)
+            desired_saturation = 0;
+    }
+#endif
     if (preview_peaking == 2 && !preview_peaking_force_normal_image && !preview_peaking_paused)
         desired_saturation = 0;
     else if (preview_peaking == 3 && !preview_peaking_force_normal_image && !preview_peaking_paused)
@@ -3142,6 +3151,28 @@ static void preview_contrast_n_saturation_step()
             filter_dirty = preview_peaking;
         }
     }
+#ifdef CONFIG_SLIM_MENUS
+    {
+        /* V10 test: Filter Lab, try the HDMI filter register (0xC0F1423C on
+         * the 5D3).  Its own value is remembered and put back when off. */
+        extern int focus_lab_active(void);
+        extern int focus_lab_hdmi;
+        const int hdmi_filter_register = 0xC0F1423C;
+        static int hdmi_orig = -1;
+        int want = focus_lab_active() && focus_lab_hdmi && EXT_MONITOR_CONNECTED;
+        if (want)
+        {
+            if (hdmi_orig < 0) hdmi_orig = (int) shamem_read(hdmi_filter_register);
+            if ((int) shamem_read(hdmi_filter_register) != desired_filter_value)
+                EngDrvOutLV(hdmi_filter_register, desired_filter_value);
+        }
+        else if (hdmi_orig >= 0)
+        {
+            EngDrvOutLV(hdmi_filter_register, hdmi_orig);
+            hdmi_orig = -1;
+        }
+    }
+#endif
 #endif
 }
 
