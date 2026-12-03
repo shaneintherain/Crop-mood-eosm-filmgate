@@ -183,20 +183,6 @@ PROP_HANDLER(PROP_VIDEO_MODE)
     memcpy(video_mode_buf, buf, video_mode_len);
 }
 
-/* Canon's movie size and frame rate (Canon's own Movie rec. size setting), as Canon's menu sets
- * it: resolution 0 = 1080p, 1 = 720p, 2 = 480p; fps 24 (23.976), 25, 30 (29.97), 50, 60.
- * 1 = asked, 0 = not now (recording, or the property was never seen). */
-int canon_video_mode_set(int resolution, int fps)
-{
-    if (!video_mode_len || RECORDING)
-        return 0;
-    int vm[8];
-    memcpy(vm, video_mode_buf, sizeof(vm));
-    vm[1] = resolution;
-    vm[2] = fps;
-    prop_request_change(PROP_VIDEO_MODE, vm, video_mode_len);
-    return 1;
-}
 
 #ifdef CONFIG_LIVEVIEW
 PROP_HANDLER( PROP_LV_ACTION )
@@ -333,4 +319,19 @@ char* get_display_device_name()
         _ext_monitor_rca && !video_system_pal           ? "SD-NTSC"  : "UNK";   /* SD monitor (RCA cable), NTSC selected in Canon menu */
     
     return display_device;
+}
+
+/* Canon's movie size and frame rate (Canon's own Movie rec. size setting), as Canon's menu sets
+ * it: resolution 0 = 1080p, 1 = 720p, 2 = 480p; fps 24 (23.976), 25, 30 (29.97), 50, 60.
+ * 1 = asked, 0 = not now (recording, or the property was never seen). */
+int canon_video_mode_set(int resolution, int fps)
+{
+    if (!video_mode_len || RECORDING)
+        return 0;
+    int vm[8];
+    memcpy(vm, video_mode_buf, sizeof(vm));
+    vm[1] = resolution;
+    vm[2] = fps;
+    prop_request_change(PROP_VIDEO_MODE, vm, video_mode_len);
+    return 1;
 }
