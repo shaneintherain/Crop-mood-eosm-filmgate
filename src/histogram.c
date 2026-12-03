@@ -712,7 +712,7 @@ void hist_draw_image(
             int pixel = histogram.is_rgb ? hist_rgb_color(y, sizeR, sizeG, sizeB) :
                 y > size ? HIST_BG :
 #if defined(CONFIG_SLIM_MENUS)
-                                             COLOR_ORANGE;   /* the curve (was white) */
+                                             COLOR_WHITE;   /* the curve (orange was tried: too much) */
 #elif defined(FEATURE_FALSE_COLOR)
                                              falsecolor_fordraw(((i << 8) / HIST_WIDTH) & 0xFF);
 #else

@@ -1491,7 +1491,7 @@ static void waveform_draw_clip_points(unsigned x_origin, unsigned y_origin,
 }
 
 #ifdef CONFIG_SLIM_MENUS
-#define WF_TRACE_COLOR COLOR_ORANGE   /* the waveform trace (was white) */
+#define WF_TRACE_COLOR COLOR_WHITE    /* the waveform trace (orange was tried: too much) */
 
 /* Columns that got no samples this refresh (the sampling is coarser than the
  * 180 columns in some modes, and while recording) borrow the column to their
