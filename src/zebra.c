@@ -2504,6 +2504,26 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
 
+    /* Steadier scores (V10 test 11: on a still, sharp frame the boxes danced, from sensor noise,
+     * strongest in the 1:1 modes): each cell's score is averaged over the last few passes, but a
+     * change of 10 points or more (focus moving) is taken at once, so the boxes still follow the
+     * focus ring as quickly.  sm[] keeps the average in 1/8 points. */
+    static uint16_t sm[FB_MAXR][FB_MAXC];
+    static uint8_t  sc[FB_MAXR][FB_MAXC];
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            int v8 = rat[r][c] * 8;
+            int d8 = v8 - (int) sm[r][c];
+            if (!fb_valid || rat[r][c] == 0 || d8 >= 80 || d8 <= -80)
+                sm[r][c] = v8;
+            else
+                sm[r][c] = (int) sm[r][c] + d8 / 4;
+            sc[r][c] = (sm[r][c] + 4) / 8;
+        }
+    }
+
     /* each cell's size level from its own score (no comparison with the rest of the frame), with a
      * little hysteresis so a box does not flicker between two sizes */
     int thr = FB_ON;
@@ -2513,7 +2533,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     {
         for (int c = 0; c < cols; c++)
         {
-            int v = rat[r][c], old = fb_lvl[r][c], L = 0;
+            int v = sc[r][c], old = fb_lvl[r][c], L = 0;
             while (L < 4 && v >= fb_steps[L]) L++;
             if (old && L == old - 1 && v >= fb_steps[old - 1] - FB_HYST) L = old;  /* going down: 3 below the step */
             if (L == old + 1 && v < fb_steps[old] + FB_HYST && old) L = old;      /* going up: 3 above the step */
@@ -2523,7 +2543,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                 int ok = 0;
                 for (int rr = MAX(r - 1, 0); rr <= MIN(r + 1, rows - 1) && !ok; rr++)
                     for (int cc = MAX(c - 1, 0); cc <= MIN(c + 1, cols - 1); cc++)
-                        if ((rr != r || cc != c) && rat[rr][cc] >= FB_ON - FB_HYST) { ok = 1; break; }
+                        if ((rr != r || cc != c) && sc[rr][cc] >= FB_ON - FB_HYST) { ok = 1; break; }
                 if (!ok) L = 0;
             }
             lvl[r][c] = L;
@@ -2540,7 +2560,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             for (int c = 0; c < cols; c++)
             {
                 if (want[r][c] || !lvl[r][c]) continue;
-                int rank = rat[r][c] + (fb_lvl[r][c] ? FB_HYST : 0);
+                int rank = sc[r][c] + (fb_lvl[r][c] ? FB_HYST : 0);
                 if (rank > pick_v) { pick_v = rank; pick_r = r; pick_c = c; }
             }
         if (pick_r < 0) break;
