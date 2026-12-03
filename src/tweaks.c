@@ -863,13 +863,7 @@ tweak_task( void* unused)
             display_countdown = 40;
         else if (display_countdown) display_countdown--;
         
-#ifdef CONFIG_SLIM_MENUS
-        extern int focus_lab_active(void);   /* V10 test: Filter Lab steps quickly */
-        int lab_fast = focus_lab_active();
-#else
-        int lab_fast = 0;
-#endif
-        msleep(display_countdown || RECORDING || halfshutter_sticky || dofpreview_sticky || lab_fast ? 50 : 500);
+        msleep(display_countdown || RECORDING || halfshutter_sticky || dofpreview_sticky ? 50 : 500);
         
         extern void movtweak_step();
         movtweak_step();

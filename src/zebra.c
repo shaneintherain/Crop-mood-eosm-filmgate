@@ -362,7 +362,7 @@ static int focus_boxes = 0;
 #define FOCUS_LAB_N (3 + 24 + 12)
 static int focus_lab_list[FOCUS_LAB_N];
 int focus_lab_idx = 0;
-int focus_lab_auto = 0;          /* 0 OFF, 1 list every 3 s, 2 sweep a part, 3 sweep all */
+int focus_lab_auto = 0;          /* 0 OFF, 1 list every 3 s, 2 sweep */
 int focus_lab_range = 0;         /* sweep: 0x000-0x1FF ... 0xE00-0xFFF */
 static int focus_lab_sweep_pos = -1;   /* -1: not started */
 static int focus_lab_sweep_done;
@@ -387,8 +387,6 @@ int focus_lab_value(void)
     if (!focus_lab_list[0]) focus_lab_build_list();
     if (focus_lab_auto == 2 && focus_lab_sweep_pos >= 0)
         return (COERCE(focus_lab_range, 0, 7) << 9) | (focus_lab_sweep_pos & 511);
-    if (focus_lab_auto == 3 && focus_lab_sweep_pos >= 0)
-        return focus_lab_sweep_pos & 0xFFF;
     return focus_lab_list[COERCE(focus_lab_idx, 0, FOCUS_LAB_N - 1)];
 }
 
@@ -467,26 +465,22 @@ void focus_lab_tick(void)
         slim_focus_assist_apply_mode();
         last_step = now;
     }
-    if (focus_lab_auto == 2 || focus_lab_auto == 3)
+    if (focus_lab_auto == 2)
     {
-        /* Sweep a part: 512 values, half a second each (about 4.5 min).
-         * Sweep all: 4096 values, a quarter second each (about 17 min).
-         * A 3 s countdown first, then it stops on the last value. */
-        int last = focus_lab_auto == 3 ? 4095 : 511;
-        int period = focus_lab_auto == 3 ? 250 : 500;
+        /* Sweep: 512 values, half a second each (about 4.5 minutes); a
+         * 3 s countdown first, then it stops on the last value. */
         int done = focus_lab_sweep_done;
         if (focus_lab_sweep_pos < 0)
         {
             focus_lab_sweep_pos = 0;
             last_step = now + 3000;
         }
-        if (!done && now - last_step >= period && focus_lab_sweep_pos < last)
+        if (!done && now - last_step >= 500 && focus_lab_sweep_pos < 511)
         {
             focus_lab_sweep_pos++;
-            last_step += period;              /* steady pace, no drift */
-            if (now - last_step > period) last_step = now;
+            last_step = now;
         }
-        if (focus_lab_sweep_pos >= last) done = focus_lab_sweep_done = 1;
+        if (focus_lab_sweep_pos >= 511) done = focus_lab_sweep_done = 1;
         if (now - last_label >= 100)
         {
             last_label = now;
@@ -514,7 +508,7 @@ void focus_lab_tick(void)
 
 static MENU_SELECT_FUNC(focus_lab_auto_select)
 {
-    focus_lab_auto = MOD(focus_lab_auto + (delta < 0 ? -1 : 1), 4);
+    focus_lab_auto = MOD(focus_lab_auto + (delta < 0 ? -1 : 1), 3);
     focus_lab_sweep_pos = -1;      /* a sweep starts over */
     focus_lab_sweep_done = 0;
 }
@@ -3918,8 +3912,8 @@ struct menu_entry zebra_menus[] = {
         .name = "Lab Auto",
         .priv = &focus_lab_auto,
         .select = focus_lab_auto_select,
-        .max = 3,
-        .choices = CHOICES("OFF", "Every 3 s", "Sweep Part", "Sweep All"),
+        .max = 2,
+        .choices = CHOICES("OFF", "Every 3 s", "Sweep"),
         .edit_mode = EM_INLINE_ADJUST,
         .shidden = 1,
         .help = "Filter Lab: step to the next value every 3 seconds.",
