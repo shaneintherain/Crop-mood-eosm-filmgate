@@ -4584,16 +4584,17 @@ static struct menu_entry expo_shutter_range_eosm[] = {
 static MENU_SELECT_FUNC(slim_info_button_select)
 {
     int dir = delta < 0 ? -1 : 1;
-    int v = INFO_button + dir;
-    if (v == 5)
-        v += dir;
-    INFO_button = MOD(v, 7);
+    int v = MOD(INFO_button + dir, 7);
+    /* hidden choices: 3 Zebras (removed in V10), 5 Framing */
+    while (v == 3 || v == 5)
+        v = MOD(v + dir, 7);
+    INFO_button = v;
 }
 
 static MENU_UPDATE_FUNC(slim_info_button_update)
 {
     static int last_info_button = -1;
-    if (INFO_button == 5)
+    if (INFO_button == 5 || INFO_button == 3)   /* Framing / Zebras: hidden */
         INFO_button = 0;
     if (last_info_button == 5 && INFO_button != 5)
         mlv_lite_info_framing_reset();
@@ -8880,6 +8881,9 @@ static void crop_settings_load(void)
     /* version 4: Framing is hidden from the INFO button list (value 5 stays unused): -> OFF.
      * Checked on every load, so a stray 5 can never come back. */
     if (INFO_button == 5)
+        INFO_button = 0;
+    /* V10: Zebras removed (value 3 stays unused): -> OFF, on every load. */
+    if (INFO_button == 3)
         INFO_button = 0;
     if (crop_settings_ver < 4)
         crop_settings_ver = 4;

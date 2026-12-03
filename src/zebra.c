@@ -4013,7 +4013,10 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_ZEBRA
 #ifdef CONFIG_SLIM_MENUS
     {
+        /* V10: no Zebras row (not reliable for RAW exposure; the clip dots
+         * and the waveform are).  Kept hidden so nothing can turn it on. */
         .name = "Zebras",
+        .shidden    = 1,
         .priv       = &zebra_draw,
         .max = ZEBRA_MODE_MAX,
         .icon_type = IT_DICE,
@@ -5932,7 +5935,11 @@ void update_disp_mode_params_from_bits()
                     disp_mode == 3 ? disp_mode_c : disp_mode_x;
 
     int global_draw_0    = bits & (1<<0) ? 1 : 0;
+#ifdef CONFIG_SLIM_MENUS
+    zebra_draw           = 0;   /* V10: zebras removed */
+#else
     zebra_draw           = bits & (1<<1) ? 1 : 0;
+#endif
 #ifdef FEATURE_HISTOGRAM
     hist_draw            = bits & (1<<2) ? 1 : 0;
 #endif
@@ -6119,7 +6126,7 @@ static void zebra_init()
     hist_log = 0;
     hist_meter = 0;
     hist_warn = 1; /* slim has no Clip warning menu; dots always follow histogram */
-    if (zebra_draw > ZEBRA_MODE_MAX) zebra_draw = ZEBRA_MODE_OVER;
+    zebra_draw = 0;   /* V10: zebras removed from Slim */
     if (hist_draw > MONITOR_PERFORMANCE) hist_draw = MONITOR_PERFORMANCE;
     if (waveform_draw > MONITOR_PERFORMANCE) waveform_draw = MONITOR_PERFORMANCE;
     /* Bitmap cropmarks have no menu row any more: never leave one on. */
@@ -6138,9 +6145,8 @@ static void zebra_init()
     menu_add( "Overlay", zebra_menus, COUNT(zebra_menus) );
     #ifdef CONFIG_SLIM_MENUS
     /* Monitoring page grouped by use: focus, then exposure tools
-     * (Zebras, False Color, Waveform, Histogram, Spot Meter), then framing and look. */
-    menu_move_entry_after("Overlay", "Zebras", "Focus Assist");
-    menu_move_entry_after("Overlay", "False Color", "Zebras");
+     * (False Color, Waveform, Histogram, Spot Meter), then framing and look. */
+    menu_move_entry_after("Overlay", "False Color", "Focus Assist");
     menu_move_entry_after("Overlay", "Waveform", "False Color");
     #endif
     menu_add( "Debug", livev_dbg_menus, COUNT(livev_dbg_menus) );
