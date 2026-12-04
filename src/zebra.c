@@ -388,10 +388,15 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     int *value = priv;
     if (!value) return;
 
-    int mode = *value + delta;
-    while (mode < FOCUS_ASSIST_OFF) mode += FOCUS_ASSIST_LAST + 1;
-    while (mode > FOCUS_ASSIST_LAST) mode -= FOCUS_ASSIST_LAST + 1;
-    *value = focus_assist_mode = mode;
+    /* the menu order (the saved numbers stay as they were, so no setting changes meaning):
+     * OFF, Sharper Image, Boxes I, Boxes II, Edge Detect */
+    static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_BOXES,
+                                 FOCUS_ASSIST_BOXES_II, FOCUS_ASSIST_EDGE_DETECT };
+    int n = COUNT(order), pos = 0;
+    for (int k = 0; k < n; k++)
+        if (order[k] == *value) pos = k;
+    pos = MOD(pos + (delta < 0 ? -1 : 1), n);
+    *value = focus_assist_mode = order[pos];
     slim_focus_assist_apply_mode();
 }
 #else
