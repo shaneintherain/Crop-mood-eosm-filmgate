@@ -1492,8 +1492,14 @@ static void waveform_draw_clip_points(unsigned x_origin, unsigned y_origin,
 {
     uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
 #ifdef CONFIG_SLIM_MENUS
-    /* Inside the box at its right edge (as in full screen), so the box is
-     * all there is to the graph: the trace is redrawn under them each time. */
+    /* V10 style A: small dots in the top-right corner, as on the histogram (the trace is redrawn
+     * under them each time) */
+    (void) height; (void) scale;
+    monitoring_clip_corner(x_origin + width, y_origin, waveform_clip_r > threshold,
+                           waveform_clip_g > threshold, waveform_clip_b > threshold);
+    return;
+#endif
+#ifdef CONFIG_SLIM_MENUS
     int x = x_origin + width - 9;
 #else
     int x = x_origin + width + 8;
@@ -1551,6 +1557,15 @@ static int waveform_slim_color(uint32_t count)
     return waveform_bg;
 }
 
+/* V10 style A: faint dotted guide lines across the empty background, every 3 stops (the rows a
+ * quarter, half and three quarters down: -3, -6 and -9 stops on the raw scale), like the
+ * histogram's long ticks */
+#define WF_GUIDE_COLOR COLOR_FILM_MUTED
+static inline int wf_guide(int color, int x)
+{
+    return (color == waveform_bg && !(x & 1)) ? WF_GUIDE_COLOR : color;
+}
+
 /* Full-screen waveform: the trace fills the whole box x,y,w,h (the film
  * frame's picture area; the frame line is its border), with the clip dots
  * drawn over it at the right edge. */
@@ -1576,17 +1591,18 @@ static void waveform_draw_full(int x, int y, int w, int h)
         uint8_t * row = bvram + x + yb * BMPPITCH;
         int r = WAVEFORM_HEIGHT - 1 - oy * WAVEFORM_HEIGHT / h;
         const uint8_t * src = waveform + r * WAVEFORM_WIDTH;
+        int guide = (oy == h / 4 || oy == h / 2 || oy == h * 3 / 4);
         for (int ox = 0; ox < gw; ox++)
-            row[ox] = waveform_slim_color(src[col_of[ox]]);
+        {
+            int c = waveform_slim_color(src[col_of[ox]]);
+            row[ox] = guide ? wf_guide(c, ox) : c;
+        }
     }
 
-    /* clip dots, evenly spaced, same size as everywhere else */
+    /* clip dots: the same small corner dots as everywhere else (inset from the frame line) */
     uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
-    int dx = x + w - 14;
-    int ym = y + h / 2, step = 16;
-    if (waveform_clip_r > threshold) monitoring_fill_dot(dx, ym - step, 5, COLOR_RED);
-    if (waveform_clip_g > threshold) monitoring_fill_dot(dx, ym,        5, COLOR_GREEN2);
-    if (waveform_clip_b > threshold) monitoring_fill_dot(dx, ym + step, 5, COLOR_CYAN);
+    monitoring_clip_corner(x + w - 6, y + 6, waveform_clip_r > threshold,
+                           waveform_clip_g > threshold, waveform_clip_b > threshold);
 }
 #endif
 
@@ -1739,12 +1755,21 @@ waveform_draw_image(
             }
         }
 #ifdef CONFIG_SLIM_MENUS
-        /* 1 px box all round, like the histogram's */
-        bmp_draw_rect(60, x_origin-1, y_origin-1, draw_width+2, height+2);
+        /* V10 style A: no border; the guide lines go over the empty background afterwards */
 #else
         bmp_draw_rect(60, x_origin-1, y_origin-1, draw_width+1, height+1);
 #endif
     }
+#ifdef CONFIG_SLIM_MENUS
+    for (int q = 1; q <= 3; q++)
+    {
+        int yb = y_origin + height * q / 4;
+        if (yb < BMP_H_MINUS || yb >= BMP_H_PLUS) continue;
+        uint8_t * row = bvram + x_origin + yb * pitch;
+        for (unsigned gx = 0; gx < draw_width; gx++)
+            row[gx] = wf_guide(row[gx], gx);
+    }
+#endif
     waveform_draw_clip_points(x_origin, y_origin, draw_width, height, scale);
 }
 #endif

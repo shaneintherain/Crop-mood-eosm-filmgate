@@ -53,6 +53,8 @@ void histogram_touch_set_expanded(int expanded);
 extern int hist_corner;
 int histogram_touch_poll(void);
 void monitoring_fill_dot(int x, int y, int r, int color);
+#define MONITOR_CLIP_R 3    /* V10 style A: clip dot radius, histogram and waveform alike */
+void monitoring_clip_corner(int x_right, int y_top, int r, int g, int b);
 #endif
 
 int raw_hist_get_percentile_level(int percentile, int gray_projection, int speed);
