@@ -4047,7 +4047,11 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_FALSE_COLOR
 #ifdef CONFIG_SLIM_MENUS
     {
+        /* V10: False Color removed from Slim (it reads Canon's processed preview, not the raw,
+         * so it cannot be trusted for raw exposure, like the zebras).  Kept hidden so nothing
+         * can turn it on. */
         .name = "False Color",
+        .shidden    = 1,
         .priv       = &falsecolor_draw,
         .max = 1,
         .icon_type = IT_BOOL,
@@ -6058,7 +6062,11 @@ void update_disp_mode_params_from_bits()
     crop_enabled         = bits & (1<<3) ? 1 : 0;
 #endif
     waveform_draw        = bits & (1<<4) ? 1 : 0;
+#ifdef CONFIG_SLIM_MENUS
+    falsecolor_draw      = 0;   /* V10: False Color removed */
+#else
     falsecolor_draw      = bits & (1<<5) ? 1 : 0;
+#endif
     spotmeter_draw       = bits & (1<<6) ? 1 : 0;
     int global_draw_1    = bits & (1<<7) ? 1 : 0;
     focus_peaking        = bits & (1<<8) ? 1 : 0;
@@ -6236,6 +6244,7 @@ static void zebra_init()
     hist_meter = 0;
     hist_warn = 1; /* slim has no Clip warning menu; dots always follow histogram */
     zebra_draw = 0;   /* V10: zebras removed from Slim */
+    falsecolor_draw = 0;   /* V10: False Color removed from Slim */
     if (hist_draw > MONITOR_PERFORMANCE) hist_draw = MONITOR_PERFORMANCE;
     if (waveform_draw > MONITOR_PERFORMANCE) waveform_draw = MONITOR_PERFORMANCE;
     /* Bitmap cropmarks have no menu row any more: never leave one on. */

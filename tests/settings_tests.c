@@ -68,7 +68,7 @@ int main(void)
     /* --- config from the oldest builds (version 0): INFO and arrows are converted --- */
     static const struct { int old_info, new_info; const char * what; } info_map[] = {
         /* OFF and every choice that became OFF end up as Quick Panel (6): the default since version 5 */
-        { 0, 6, "OFF -> Quick Panel" }, { 1, 6, "Aperture -> OFF -> Quick Panel" }, { 2, 4, "False Color" }, { 3, 6, "Dual ISO -> OFF -> Quick Panel" }, { 4, 6, "Framing -> OFF -> Quick Panel" },
+        { 0, 6, "OFF -> Quick Panel" }, { 1, 6, "Aperture -> OFF -> Quick Panel" }, { 2, 6, "False Color -> OFF (removed in V10) -> Quick Panel" }, { 3, 6, "Dual ISO -> OFF -> Quick Panel" }, { 4, 6, "Framing -> OFF -> Quick Panel" },
     };
     for (int i = 0; i < COUNT(info_map); i++)
     {
@@ -91,7 +91,7 @@ int main(void)
         crop_settings_load();
         int expect = (v <= 1) ? 0 : v - 1;
         if (expect == 5) expect = 0;                 /* old framing: hidden since version 4 */
-        if (expect == 3) expect = 0;                 /* Zebras: removed in V10 */
+        if (expect == 3 || expect == 4) expect = 0;  /* Zebras, False Color: removed in V10 */
         if (expect == 0) expect = 6;                 /* OFF: Quick Panel since version 5 */
         CHECK(INFO_button == expect, "v2 INFO %d -> %d, expected %d", v, INFO_button, expect);
     }
@@ -101,7 +101,7 @@ int main(void)
     {
         reset_defaults(); crop_settings_ver = 3; INFO_button = v; Shutter_rec = 1;
         crop_settings_load();
-        int expect = (v == 5 || v == 3) ? 0 : v;     /* Framing hidden; Zebras removed in V10 */
+        int expect = (v >= 3 && v <= 5) ? 0 : v;     /* Framing hidden; Zebras, False Color removed in V10 */
         if (expect == 0) expect = 6;                 /* OFF: Quick Panel since version 5 */
         CHECK(INFO_button == expect, "v3 INFO %d -> %d, expected %d", v, INFO_button, expect);
         CHECK(Shutter_rec == 1, "v3 Half-Shutter Record must stay on");
@@ -112,7 +112,7 @@ int main(void)
     {
         reset_defaults(); crop_settings_ver = 4; INFO_button = v;
         crop_settings_load();
-        int expect = (v == 5 || v == 3) ? 6 : (v == 0 ? 6 : v);   /* Zebras (3) removed in V10 */
+        int expect = (v >= 3 && v <= 5) ? 6 : (v == 0 ? 6 : v);   /* Zebras (3), False Color (4) removed in V10 */
         CHECK(INFO_button == expect, "v4 INFO %d -> %d, expected %d", v, INFO_button, expect);
         CHECK(crop_settings_ver == CROP_SETTINGS_VERSION, "v4 config must be raised to the current version");
     }
@@ -122,7 +122,7 @@ int main(void)
     {
         reset_defaults(); crop_settings_ver = CROP_SETTINGS_VERSION; INFO_button = v; Shutter_rec = 1;
         crop_settings_load();
-        CHECK(INFO_button == ((v == 5 || v == 3) ? 0 : v), "v%d INFO %d -> %d", CROP_SETTINGS_VERSION, v, INFO_button);
+        CHECK(INFO_button == ((v >= 3 && v <= 5) ? 0 : v), "v%d INFO %d -> %d", CROP_SETTINGS_VERSION, v, INFO_button);
         CHECK(Shutter_rec == 1, "current Half-Shutter Record must stay on");
         int after = INFO_button;
         crop_settings_load();

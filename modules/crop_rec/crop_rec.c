@@ -379,7 +379,7 @@ static void crop_rec_adjust_iso(int sign)
 }
 
 /* EOS M Settings → INFO Button:
- * 0=OFF, 1=Histogram, 2=Waveform, 3=Zebras, 4=False Color,
+ * 0=OFF, 1=Histogram, 2=Waveform, 3=Zebras (removed), 4=False Color (removed),
  * 5=Framing, 6=Quick Panel.
  * Returns: 1 = handled (block Canon), -1 = pass to Canon, 0 = not our INFO mapping. */
 static int slim_handle_info_button(unsigned int key)
@@ -417,18 +417,6 @@ static int slim_handle_info_button(unsigned int key)
             return 1;
         }
 
-        case 4: /* False Color toggle */
-        {
-            extern int falsecolor_draw;
-            if (!falsecolor_draw)
-                falsecolor_draw = 1;
-            else
-            {
-                falsecolor_draw = 0;
-                redraw();
-            }
-            return 1;
-        }
 
         case 5: /* Framing ↔ real-time (MLV Lite Preview → Framing) */
             mlv_lite_info_framing_toggle();
@@ -4585,8 +4573,8 @@ static MENU_SELECT_FUNC(slim_info_button_select)
 {
     int dir = delta < 0 ? -1 : 1;
     int v = MOD(INFO_button + dir, 7);
-    /* hidden choices: 3 Zebras (removed in V10), 5 Framing */
-    while (v == 3 || v == 5)
+    /* hidden choices: 3 Zebras, 4 False Color (both removed in V10), 5 Framing */
+    while (v == 3 || v == 4 || v == 5)
         v = MOD(v + dir, 7);
     INFO_button = v;
 }
@@ -4594,7 +4582,7 @@ static MENU_SELECT_FUNC(slim_info_button_select)
 static MENU_UPDATE_FUNC(slim_info_button_update)
 {
     static int last_info_button = -1;
-    if (INFO_button == 5 || INFO_button == 3)   /* Framing / Zebras: hidden */
+    if (INFO_button >= 3 && INFO_button <= 5)   /* Zebras / False Color / Framing: hidden */
         INFO_button = 0;
     if (last_info_button == 5 && INFO_button != 5)
         mlv_lite_info_framing_reset();
@@ -8882,8 +8870,8 @@ static void crop_settings_load(void)
      * Checked on every load, so a stray 5 can never come back. */
     if (INFO_button == 5)
         INFO_button = 0;
-    /* V10: Zebras removed (value 3 stays unused): -> OFF, on every load. */
-    if (INFO_button == 3)
+    /* V10: Zebras and False Color removed (values 3 and 4 stay unused): -> OFF, on every load. */
+    if (INFO_button == 3 || INFO_button == 4)
         INFO_button = 0;
     if (crop_settings_ver < 4)
         crop_settings_ver = 4;
