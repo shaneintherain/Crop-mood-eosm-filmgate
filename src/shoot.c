@@ -6664,8 +6664,10 @@ static void shoot_init()
 
     menu_add( "Expo", expo_menus, COUNT(expo_menus) );
 #ifdef CONFIG_SLIM_MENUS
-    /* Exposure page order: ISO, Shutter, Aperture, White Balance */
-    menu_move_entry_after("Expo", "White Balance", "Aperture");
+    /* Exposure page order (V10): Shutter, Aperture, ISO, White Balance, as the Up/Down Button
+     * choices */
+    menu_move_entry_after("Expo", "ISO", "Aperture");
+    menu_move_entry_after("Expo", "White Balance", "ISO");
 #endif
 #ifndef CONFIG_SLIM_MENUS
     menu_add( "Movie", expo_menus2, COUNT(expo_menus2) );

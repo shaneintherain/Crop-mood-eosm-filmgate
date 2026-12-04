@@ -5879,11 +5879,12 @@ static unsigned int raw_rec_init()
     }
     else
     {
-        /* Flat Small Hacks on Settings; Kill Global Draw on Movie (was under RAW video). */
+        /* Flat Small Hacks on Settings; Kill Global Draw at the end of Monitoring (V10: it decides
+         * whether the monitoring tools stay on screen while recording; was on Movie). */
         if (small_hacks > 2)
             small_hacks = 2;
         menu_add("Settings", slim_small_hacks_menu, COUNT(slim_small_hacks_menu));
-        menu_add("Movie", slim_kill_gd_menu, COUNT(slim_kill_gd_menu));
+        menu_add("Overlay", slim_kill_gd_menu, COUNT(slim_kill_gd_menu));
         menu_add("Settings", slim_rec_border_menu, COUNT(slim_rec_border_menu));
         menu_add("Settings", slim_clip_names_menu, COUNT(slim_clip_names_menu));
     }

@@ -6434,7 +6434,7 @@ int handle_overlays_playback(struct event * event)
 static void zebra_init()
 {
 #ifdef CONFIG_SLIM_MENUS
-    /* Keep LiveView overlays available; use Movie → Kill Global Draw for rec. */
+    /* Keep LiveView overlays available; use Monitoring → Kill Global Draw for rec. */
     if (global_draw > 1)
         global_draw = 1;
     if (!global_draw)
