@@ -346,25 +346,22 @@ enum slim_focus_assist_mode
     FOCUS_ASSIST_OFF = 0,
     FOCUS_ASSIST_SHARPER_IMAGE,
     FOCUS_ASSIST_EDGE_DETECT,
-    FOCUS_ASSIST_BOXES,         /* V10: white boxes on the in-focus parts of the frame */
-    FOCUS_ASSIST_BOXES_FINE,    /* V10 test: in-focus cells split into four smaller boxes */
-    FOCUS_ASSIST_BOXES_FINE23,  /* V10 test: Fine, keeping only the sharpest 2/3 of its boxes */
-    FOCUS_ASSIST_BOXES_MEDIUM,  /* V10 test: a grid 1.5x finer than Focus Boxes (about 30 across) */
+    FOCUS_ASSIST_BOXES,         /* V10 Boxes I: white boxes on the in-focus parts of the frame */
+    FOCUS_ASSIST_BOXES_II,      /* V10 Boxes II: in-focus cells split into four smaller boxes,
+                                 * keeping only the sharpest two thirds of them */
 };
-#define FOCUS_ASSIST_LAST FOCUS_ASSIST_BOXES_MEDIUM
+#define FOCUS_ASSIST_LAST FOCUS_ASSIST_BOXES_II
 static int focus_boxes = 0;
-static int fb_variant = 0;      /* 0 boxes, 1 fine, 2 fine 2/3, 3 medium */
+static int fb_variant = 0;      /* 0 Boxes I, 1 Boxes II */
 
 static int focus_boxes_mode_of(int mode)
 {
-    return mode >= FOCUS_ASSIST_BOXES && mode <= FOCUS_ASSIST_BOXES_MEDIUM;
+    return mode == FOCUS_ASSIST_BOXES || mode == FOCUS_ASSIST_BOXES_II;
 }
 
 static int fb_variant_of(int mode)
 {
-    return mode == FOCUS_ASSIST_BOXES_FINE ? 1 :
-           mode == FOCUS_ASSIST_BOXES_FINE23 ? 2 :
-           mode == FOCUS_ASSIST_BOXES_MEDIUM ? 3 : 0;
+    return mode == FOCUS_ASSIST_BOXES_II ? 1 : 0;
 }
 
 /* Keep the menu's plain-language order independent from the original DIGIC
@@ -2447,19 +2444,14 @@ draw_zebra_and_focus( int Z, int F );
  * that is in focus gets a white box whose size shows how sharp it is: a dot just in focus, a
  * big box for the sharpest (like the Varicam LT).  At most FB_MAXBOX, the sharpest first.  Drawn
  * on ML's overlay, so it shows over HDMI too.  While recording, a lighter pass. */
-#define FB_COLS 20          /* cells across (Focus Boxes, Fine) */
-#define FB_ROWS 14          /* at most, down */
+#define FB_MAXC 20
+#define FB_MAXR 14
 #define FB_MAXBOX 30
-#define FB_MED_COLS 30      /* Boxes: Medium (V10 test): 1.5x finer, cells 2/3 the size */
-#define FB_MED_ROWS 21
-#define FB_MED_MAXBOX 45
-#define FB_MAXC FB_MED_COLS /* array sizes: the finest measuring grid */
-#define FB_MAXR FB_MED_ROWS
 
-/* What is drawn, on the drawing grid: the measuring grid itself, or (Boxes: Fine) a grid twice
- * as fine, each measured cell split in four. */
-#define FBD_MAXR (FB_ROWS * 2)
-#define FBD_MAXC (FB_COLS * 2)
+/* What is drawn, on the drawing grid: the measuring grid itself (Boxes I), or (Boxes II) a grid
+ * twice as fine, each measured cell split in four. */
+#define FBD_MAXR (FB_MAXR * 2)
+#define FBD_MAXC (FB_MAXC * 2)
 static uint8_t fb_lvl[FBD_MAXR][FBD_MAXC];  /* box size level drawn in each cell (0 = none, 1 = dot .. 4) */
 static int fb_valid = 0;
 static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;   /* the drawing grid */
@@ -2624,20 +2616,18 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         fb_cell_measure(lvb, pitch, _lx0, _lx1, _ly0, _ly1, d, dv, (bands), &(score), &(n)); \
     } while (0)
 
-    /* about 20 cells across the frame (Medium: 30), whatever its size (S8 gets as many as A35) */
-    int medium = (fb_variant == 3);
-    int maxc = medium ? FB_MED_COLS : FB_COLS, maxr = medium ? FB_MED_ROWS : FB_ROWS;
-    int cols = maxc;
+    /* about 20 cells across the frame, whatever its size (S8 gets as many as A35) */
+    int cols = FB_MAXC;
     int cell = w / cols;
     int rows = h / MAX(cell, 1);
-    if (rows > maxr) { rows = maxr; cell = h / rows; cols = MIN(w / cell, maxc); }
-    if (cell < 8) { cell = 8; cols = MIN(w / cell, maxc); rows = MIN(h / cell, maxr); }
+    if (rows > FB_MAXR) { rows = FB_MAXR; cell = h / rows; cols = MIN(w / cell, FB_MAXC); }
+    if (cell < 8) { cell = 8; cols = MIN(w / cell, FB_MAXC); rows = MIN(h / cell, FB_MAXR); }
     if (cols < 1 || rows < 1) { focus_boxes_clear(1); return; }
     int gx0 = x1 + (w - cols * cell) / 2;
     int gy0 = y1 + (h - rows * cell) / 2;
 
-    /* the drawing grid: the same, or twice as fine (Boxes: Fine) */
-    int fine = (fb_variant == 1 || fb_variant == 2);
+    /* the drawing grid: the same, or twice as fine (Boxes II) */
+    int fine = (fb_variant == 1);
     int dcell = fine ? cell / 2 : cell;
     int dcols = fine ? cols * 2 : cols, drows = fine ? rows * 2 : rows;
 
@@ -2680,7 +2670,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int sure = FB_SURE;
 
     /* each cell's size level from its score, with a little hysteresis so a box does not flicker
-     * between two sizes (the level drawn before is the parent's in Fine) */
+     * between two sizes (the level drawn before is the parent's in Boxes II) */
     if (!fb_valid) memset(fb_lvl, 0, sizeof(fb_lvl));
     static uint8_t prev_lvl[FB_MAXR][FB_MAXC];
     if (!fb_valid) memset(prev_lvl, 0, sizeof(prev_lvl));
@@ -2706,11 +2696,10 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
 
-    /* at most FB_MAXBOX boxes (Medium: FB_MED_MAXBOX), the sharpest first (a box already shown wins ties) */
+    /* at most FB_MAXBOX boxes, the sharpest first (a box already shown wins ties) */
     static uint8_t want[FB_MAXR][FB_MAXC];
     memset(want, 0, sizeof(want));
-    int maxbox = medium ? FB_MED_MAXBOX : FB_MAXBOX;
-    for (int k = 0; k < maxbox; k++)
+    for (int k = 0; k < FB_MAXBOX; k++)
     {
         int pick_r = -1, pick_c = -1, pick_v = 0;
         for (int r = 0; r < rows; r++)
@@ -2738,10 +2727,10 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     }
     else
     {
-        /* Boxes: Fine: each in-focus cell is measured again as four quarters, and each quarter that
+        /* Boxes II: each in-focus cell is measured again as four quarters, and each quarter that
          * is sharp itself gets its own (smaller) box; if none is, the sharpest quarter gets a dot */
         static uint16_t qsm[FBD_MAXR][FBD_MAXC];
-        static uint8_t  qv[FBD_MAXR][FBD_MAXC];     /* each quarter's smoothed score, for Fine 2/3 */
+        static uint8_t  qv[FBD_MAXR][FBD_MAXC];     /* each quarter's smoothed score, for the 2/3 cut */
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++)
             {
@@ -2772,9 +2761,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                 if (!any) dl[2 * r + best_q / 2][2 * c + best_q % 2] = 1;
             }
 
-        if (fb_variant == 2)
         {
-            /* Boxes: Fine 2/3 (V10 test): keep only the sharpest two thirds of those boxes (rounded
+            /* Boxes II: keep only the sharpest two thirds of those boxes (rounded
              * up); a box already on screen counts FB_HYST points sharper, so the cut does not flicker */
             static uint16_t cnt[100 + FB_HYST];
             memset(cnt, 0, sizeof(cnt));
@@ -3853,11 +3841,10 @@ struct menu_entry zebra_menus[] = {
         .min            = 0,
         .max            = FOCUS_ASSIST_LAST,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)", "Focus Boxes",
-                           "Boxes: Fine", "Boxes: Fine 2/3", "Boxes: Medium"),
+        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)", "Boxes I", "Boxes II"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "Focus Boxes: white boxes on the parts of the frame in focus.",
+        .help2 = "Boxes I / II: white boxes on the parts in focus (II: smaller, finer).",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
