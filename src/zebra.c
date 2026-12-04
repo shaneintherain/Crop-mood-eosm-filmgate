@@ -583,18 +583,11 @@ static void waveform_touch_tap(void);
 static CONFIG_INT( "waveform.corner", wf_corner, 3 );
 static MENU_SELECT_FUNC(hist_slim_select);
 static MENU_SELECT_FUNC(wf_slim_select);
-/* Full-screen waveform (a single tap on the waveform): fills the frame and
- * hides the other exposure tools (histogram, zebras, false color, spot meter)
- * and the focus aids that would draw over it. */
+/* Large waveform (a single tap on the waveform, or INFO): twice the size in its corner, like the
+ * histogram's Large.  (The V10 full-screen waveform was removed.) */
 static int wf_full;
-static int wf_full_active(void)
-{
-    return wf_full && monitoring_enabled(waveform_draw) && lv && !gui_menu_shown();
-}
-#define WF_FULL_ACTIVE wf_full_active()
-#else
-#define WF_FULL_ACTIVE 0
 #endif
+#define WF_FULL_ACTIVE 0
 static uint32_t waveform_clip_r, waveform_clip_g, waveform_clip_b, waveform_clip_total;
 
 /* After a graph resize, the cleared area can hold part of the white video frame (crop marks),
@@ -1568,7 +1561,7 @@ static inline int wf_guide(int color, int x)
     return (color == waveform_bg && !(x & 1)) ? WF_GUIDE_COLOR : color;
 }
 
-/* V10 waveform (small and full screen), drawn into the box x,y,w,h:
+/* V10 waveform (small and Large), drawn into the box x,y,w,h:
  *  - persistence: each raw scan is added to half of what was shown before, so the sparse
  *    samples of one pass fill in into a solid trace (a trace settles in 2-3 passes);
  *  - every source row is counted: when the box is shorter than the 120 rows, the rows that
@@ -5287,29 +5280,6 @@ static void graph_slim_place(int corner, int ext_l, int ext_t, int ext_w, int ex
     *py = COERCE(y, BMP_H_MINUS + ext_t, BMP_H_PLUS - ext_h + ext_t);
 }
 
-/* The full-screen waveform's box: the picture area inside the film frame
- * (clear of the info bars), 4 px in; x and w are multiples of 4. */
-static void graph_full_box(int * px, int * py, int * pw, int * ph)
-{
-    int bar_top = get_ml_topbar_pos() + 32;
-    int bar_bot = get_ml_bottombar_pos();
-    int x1, y1, x2, y2;
-    if (!film_canvas_current_rect(&x1, &y1, &x2, &y2) || x2 <= x1 || y2 <= y1)
-    {
-        x1 = os.x0; x2 = os.x_max - 1;
-        y1 = bar_top; y2 = bar_bot - 1;
-    }
-    y1 = MAX(y1, bar_top);
-    y2 = MIN(y2, bar_bot - 1);
-    /* the whole picture area: on HDMI it can start left of x = 0 */
-    int x = MAX(x1, BMP_W_MINUS);
-    int w = MIN(x2, BMP_W_PLUS - 1) - x + 1;
-    int y = MAX(y1, BMP_H_MINUS);
-    int h = MIN(y2, BMP_H_PLUS - 1) - y + 1;
-    *px = x; *py = y;
-    *pw = MAX(w, 64); *ph = MAX(h, 64);
-}
-
 /* Remember where a graph was drawn.  When it moves or changes size, paint the
  * old spot back exactly as the film frame shows it (black mask, white line,
  * clear picture) so nothing of the mask or the line goes missing. */
@@ -5359,8 +5329,7 @@ static void waveform_touch_tap(void)
     if (wf_tap_pending && now - wf_tap_time <= WF_TAP_WINDOW_MS)
     {
         wf_tap_pending = 0;
-        if (!wf_full)   /* no corner to move to while it fills the frame */
-            wf_corner = graph_next_corner(graph_wf_corner(), graph_hist_corner());
+        wf_corner = graph_next_corner(graph_wf_corner(), graph_hist_corner());
     }
     else
     {
@@ -5440,7 +5409,7 @@ int monitoring_menu_corner(struct menu_entry * e)
 /* INFO button (Settings > INFO Button = Histogram / Waveform), for HDMI
  * where there is no touch screen:
  *   Histogram: OFF -> ON -> Large -> OFF
- *   Waveform:  OFF -> ON -> Full screen -> OFF
+ *   Waveform:  OFF -> ON -> Large -> OFF
  * Only one graph is enlarged at a time. */
 void monitoring_info_cycle(int tool)
 {
@@ -5522,7 +5491,7 @@ void draw_histogram_and_waveform(int allow_play)
     int waveform_scale = waveform_touch_expanded ? 2 : 1;
 
 #if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_WAVEFORM)
-    /* Slim waveform box first: when it shrinks back from full screen, the
+    /* Slim waveform box first: when it shrinks back from Large, the
      * frame is repainted under it before the histogram is drawn again. */
     int wf_slim = 0, wf_x = 0, wf_y = 0, wf_w = 0, wf_h = 0;
     if (monitoring_enabled(waveform_draw))
@@ -5533,15 +5502,10 @@ void draw_histogram_and_waveform(int allow_play)
             WAVEFORM_FACTOR == 1 && !WAVEFORM_FULLSCREEN)
         {
             wf_slim = 1;
-            if (wf_full)
             {
-                graph_full_box(&wf_x, &wf_y, &wf_w, &wf_h);
-                BMP_LOCK( graph_footprint(&wf_fp, wf_x, wf_y, wf_w, wf_h); )
-            }
-            else
-            {
-                int ww = WAVEFORM_WIDTH, wh = 54;
-                /* 1 px box all round (clip dots are inside it) */
+                /* Large: twice the size (360 x 108), in the same corner, like the histogram */
+                int ww = WAVEFORM_WIDTH * (wf_full ? 2 : 1), wh = 54 * (wf_full ? 2 : 1);
+                /* 1 px margin all round (where the border used to be) */
                 graph_slim_place(graph_wf_corner(), 1, 1, ww + 2, wh + 2, &wf_x, &wf_y);
                 wf_w = ww; wf_h = wh;
                 BMP_LOCK( graph_footprint(&wf_fp, wf_x - 1, wf_y - 1, ww + 2, wh + 2); )
@@ -5559,19 +5523,16 @@ void draw_histogram_and_waveform(int allow_play)
     {
         extern int console_visible;
 #ifdef CONFIG_SLIM_MENUS
-        if (histogram_touch_poll() == 2)
+        int hist_tap = histogram_touch_poll();
+        if (hist_tap == 2)
         {
             int wfc = graph_wf_corner();
             hist_corner = graph_next_corner(hist_corner, wfc);
         }
         hist_scale = histogram_touch_scale();
 #ifdef FEATURE_WAVEFORM
-        if (wf_slim && wf_full)
-        {
-            /* hidden under the full-screen waveform */
-            graph_footprint_forget(&hist_fp);
-        }
-        else
+        /* only one graph enlarged at a time */
+        if (hist_tap == 1 && hist_scale == 2) wf_full = 0;
 #endif
         if (lv && !gui_menu_shown() && !console_visible)
         {
@@ -5622,10 +5583,7 @@ void draw_histogram_and_waveform(int allow_play)
 #ifdef CONFIG_SLIM_MENUS
         if (wf_slim)
         {
-            if (wf_full)
-                BMP_LOCK( waveform_draw_slim(wf_x, wf_y, wf_w, wf_h, 1); )
-            else
-                BMP_LOCK( waveform_draw_slim(wf_x, wf_y, wf_w, wf_h, 0); )
+            BMP_LOCK( waveform_draw_slim(wf_x, wf_y, wf_w, wf_h, 0); )
         }
         else
         {
@@ -6120,7 +6078,7 @@ livev_hipriority_task( void* unused )
         // update spotmeter every second, not more often than that
         static int spotmeter_aux = 0;
 #ifdef CONFIG_SLIM_MENUS
-        /* raw Spot Meter: 4 readings a second; erased when turned off or under the full-screen waveform */
+        /* raw Spot Meter: 4 readings a second; erased when turned off */
         if (!spotmeter_draw || WF_FULL_ACTIVE)
             BMP_LOCK( spotmeter_slim_hide(); )
         else if (should_run_polling_action(SM_REFRESH, &spotmeter_aux))
@@ -6509,9 +6467,10 @@ static void zebra_init()
     menu_add( "Overlay", zebra_menus, COUNT(zebra_menus) );
     #ifdef CONFIG_SLIM_MENUS
     /* Monitoring page grouped by use: focus, then exposure tools
-     * (False Color, Waveform, Histogram, Spot Meter), then framing and look. */
+     * (Histogram, Waveform, Spot Meter; False Color is hidden), then framing and look. */
     menu_move_entry_after("Overlay", "False Color", "Focus Assist");
-    menu_move_entry_after("Overlay", "Waveform", "False Color");
+    menu_move_entry_after("Overlay", "Histogram", "False Color");
+    menu_move_entry_after("Overlay", "Waveform", "Histogram");
     #endif
     menu_add( "Debug", livev_dbg_menus, COUNT(livev_dbg_menus) );
     //~ menu_add( "Movie", movie_menus, COUNT(movie_menus) );
