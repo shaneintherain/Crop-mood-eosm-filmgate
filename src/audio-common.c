@@ -1037,7 +1037,7 @@ static MENU_UPDATE_FUNC(audio_tc_update)
 
 static struct menu_entry audio_tc_menus[] = {
     {
-        .name       = "Timecode In",
+        .name       = "Timecode",
         .priv       = &audio_tc_input,
         .max        = 2,
         .choices    = CHOICES("OFF", "L Channel", "R Channel"),

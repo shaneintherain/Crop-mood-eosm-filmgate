@@ -1315,7 +1315,7 @@ static struct menu_entry fps_menu[] = {
             },
             #ifndef FRAME_SHUTTER_BLANKING_WRITE
             {
-                .name = "Shutter range",
+                .name = "Shutter Range",
                 .update = shutter_range_print,
                 .select = fps_timer_fine_tune_a_big,
                 .icon_type = IT_ALWAYS_ON,

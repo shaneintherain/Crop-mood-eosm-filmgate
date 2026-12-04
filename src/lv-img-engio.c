@@ -875,7 +875,7 @@ static struct menu_entry lv_img_menu[] =
 {
     {
 #ifdef CONFIG_SLIM_MENUS
-    .name = "Shutter tuning",
+    .name = "Shutter Tuning",
     .icon_type = IT_PERCENT_LOG,
     .depends_on = 0,
 #else

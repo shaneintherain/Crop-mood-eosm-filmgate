@@ -4556,7 +4556,7 @@ static struct menu_entry slim_more_hacks_menu[] = {
 /* Expo → Shutter range (EOS M slim; dial L/R like Mode / Aspect). */
 static struct menu_entry expo_shutter_range_eosm[] = {
     {
-        .name       = "Shutter range",
+        .name       = "Shutter Range",
         .priv       = &shutter_range,
         .min        = 0,
         .max        = 1,
@@ -6468,7 +6468,7 @@ static struct menu_entry crop_rec_menu[] =
             static struct menu_entry movie_menu_shutter_range[] =
             {
                 {
-                    .name       = "Shutter range",
+                    .name       = "Shutter Range",
                     .priv       = &shutter_range,
                     .max        = 1,
                     .choices    = CHOICES("Original", "Full range"),

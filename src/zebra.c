@@ -3640,14 +3640,14 @@ static void spotmeter_slim_step(void)
         snprintf(txt, sizeof(txt), "%s%d.%d", t > 0 ? "+" : t < 0 ? "-" : "", ABS(t) / 10, ABS(t) % 10);
     }
 
-    /* V10 style A, like the graphs: no border; the reading on the see-through box, a small scale
-     * under it (a tick per stop from -3 to +3, longer at middle grey) with a white mark at the
-     * reading, and clipping as the same small red / green / blue dots in the top-right corner. */
+    /* V10 style A, like the graphs: no border; the reading on the see-through box, and clipping as
+     * the same small red / green / blue dots in the top-right corner (a -3..+3 scale was tried and
+     * removed). */
     int fnt = FONT(FONT_MED, COLOR_WHITE, COLOR_BG);
     int tw = bmp_string_width(fnt, "-0.0");
     int dots_w = 3 * (2 * MONITOR_CLIP_R + 3) + 3;
     int bw = 6 + tw + 6 + dots_w;
-    int bh = font_med.height + 12;
+    int bh = font_med.height + 4;
     int bx = xcb - bw / 2, by = ycb + SM_HALF + 6;
 
     if (sm_drawn && (xcb != sm_sx || ycb != sm_sy || bw != sm_bw)) spotmeter_slim_hide();
@@ -3657,18 +3657,6 @@ static void spotmeter_slim_step(void)
     bmp_fill(COLOR_BG, bx, by, bw, bh);
     bmp_printf(fnt, bx + 6 + tw - bmp_string_width(fnt, txt), by + 2, "%s", txt);   /* right-aligned digits */
 
-    /* the scale: -3 .. +3 stops across the box */
-    int sx0 = bx + 6, sw = bw - 12, sy = by + bh - 6;
-    for (int k = -3; k <= 3; k++)
-    {
-        int tx = sx0 + (k + 3) * (sw - 1) / 6;
-        bmp_fill(COLOR_FILM_DIM, tx, sy + (k == 0 ? 0 : 2), 1, k == 0 ? 5 : 3);
-    }
-    if (ok)
-    {
-        int mx = sx0 + COERCE((t + 30) * (sw - 1) / 60, 0, sw - 1);
-        bmp_fill(COLOR_WHITE, MAX(mx - 1, sx0), sy - 1, 2, 6);
-    }
     monitoring_clip_corner(bx + bw, by, clip & 1, clip & 2, clip & 4);
     sm_drawn = 1;
 }

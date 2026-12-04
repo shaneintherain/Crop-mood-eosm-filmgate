@@ -22,8 +22,8 @@ static struct menu_entry custom_menu_placeholders[] =
     { .name = "HDMI Resolution",     .placeholder = 1 },
     { .name = "REC Border",          .placeholder = 1 },
     /* exposure, set once */
-    { .name = "Shutter range",       .placeholder = 1 },
-    { .name = "Shutter tuning",      .placeholder = 1 },
+    { .name = "Shutter Range",       .placeholder = 1 },
+    { .name = "Shutter Tuning",      .placeholder = 1 },
     { .name = "Expo Override",       .placeholder = 1 },
     /* other */
     { .name = "Small Hacks",         .placeholder = 1 },

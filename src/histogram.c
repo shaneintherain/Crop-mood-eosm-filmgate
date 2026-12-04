@@ -209,7 +209,7 @@ static void hist_draw_shadow_meter(uint8_t *bvram, unsigned x_origin,
     int width;
     int hist_width = HIST_WIDTH * scale;
 #ifdef CONFIG_SLIM_MENUS
-    int y = y_origin + graph_height + 4 * scale;    /* V10 style A: a thin line under the stop ticks */
+    int y = y_origin + graph_height + 3 * scale;    /* V10 style A: a thin line under the curve */
     const int rows = scale;
 #else
     int y = y_origin + graph_height + 3 * scale;
@@ -840,15 +840,7 @@ void hist_draw_image(
      * outer box the placement measures from); fill the rows between them. */
     for (unsigned r = graph_height; r < hist_height * scale; r++)
         memset(bvram + x_origin + (y_origin + r) * BMPPITCH, HIST_BG, hist_width);
-    /* V10 style A: no border; a tick under each stop (12 across), longer every third stop */
-    for (int k = 0; k <= 12; k++)
-    {
-        int tx = x_origin + (k * (HIST_WIDTH - 1) / 12) * scale;
-        int th = (k % 3 == 0 ? 3 : 2) * scale;
-        for (int r = 0; r < th; r++)
-            for (int sx = 0; sx < (int) scale; sx++)
-                bvram[tx + sx + (y_origin + graph_height + r) * BMPPITCH] = COLOR_FILM_DIM;
-    }
+    /* V10 style A: no border (the stop ticks were tried and removed) */
 #else
     bmp_draw_rect(60, x_origin-1, y_origin-1, hist_width+2, graph_height+2);
 #endif

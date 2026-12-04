@@ -304,15 +304,15 @@ static void shutter_lock_step()
          * replace the held value. */
         int exposure_menu =
             is_menu_entry_selected("Expo", "Shutter") ||
-            is_menu_entry_selected("Movie", "Shutter range") ||
-            is_menu_entry_selected("Expo", "Shutter range") ||
-            is_menu_entry_selected("Movie", "Shutter tuning") ||
-            is_menu_entry_selected("Expo", "Shutter tuning") ||
+            is_menu_entry_selected("Movie", "Shutter Range") ||
+            is_menu_entry_selected("Expo", "Shutter Range") ||
+            is_menu_entry_selected("Movie", "Shutter Tuning") ||
+            is_menu_entry_selected("Expo", "Shutter Tuning") ||
             is_menu_entry_selected("Movie", "Shutter fine-tuning") ||
             is_menu_entry_selected("Expo", "Shutter fine-tuning") ||
             is_menu_entry_selected("Expo", "Expo override") ||
-            is_menu_entry_selected("Settings", "Shutter range") ||
-            is_menu_entry_selected("Settings", "Shutter tuning") ||
+            is_menu_entry_selected("Settings", "Shutter Range") ||
+            is_menu_entry_selected("Settings", "Shutter Tuning") ||
             is_menu_entry_selected("Settings", "Expo Override");
 #ifdef CONFIG_EOSM
         if (exposure_menu)
