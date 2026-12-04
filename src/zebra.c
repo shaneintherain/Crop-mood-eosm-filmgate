@@ -3455,6 +3455,119 @@ int get_spot_focus(int dxb)
 
 #ifdef FEATURE_SPOTMETER
 
+#ifdef CONFIG_SLIM_MENUS
+/* V10 Spot Meter: a raw stop meter, like a handheld light meter.  It reads the raw sensor data in a
+ * small square (the focus point, or the centre) and shows how many stops brighter or darker than
+ * middle grey it is: 0.0 is middle grey, +1.5 is 1 1/2 stops brighter, -2.0 two stops darker.
+ * Middle grey is a fixed point SM_GREY below raw clipping: 18 % grey when the raw is developed with
+ * clipping at 1.0 (MLV App, Resolve, at exposure 0), which is log2(1 / 0.18) = 2.47 stops.  So the
+ * reading never depends on Picture Style or the preview.  The green channel is read (most of the
+ * brightness), and CLIP shows when any channel in the square reaches raw clipping (the same rule
+ * as the histogram's clip dots).  No raw data (H.264, a menu, the x10 view): no reading. */
+#define SM_GREY_X100 247        /* middle grey, in 1/100 stops below raw clipping */
+#define SM_HALF      8          /* the square: 17 x 17 screen pixels */
+#define SM_REFRESH   250        /* ms */
+
+static int sm_drawn = 0;
+static int sm_sx, sm_sy;                    /* square centre (screen) */
+static int sm_bx, sm_by, sm_bw, sm_bh;      /* label box */
+
+static void sm_restore(int x, int y, int w, int h)
+{
+    if (!film_canvas_restore_area(x, y, w, h))
+        bmp_fill(COLOR_EMPTY, x, y, w, h);
+}
+
+static void spotmeter_slim_hide(void)
+{
+    if (!sm_drawn) return;
+    sm_drawn = 0;
+    sm_restore(sm_sx - SM_HALF - 1, sm_sy - SM_HALF - 1, 2 * SM_HALF + 3, 2 * SM_HALF + 3);
+    sm_restore(sm_bx, sm_by, sm_bw, sm_bh);
+}
+
+/* raw reading of the square: 1/100 stops from middle grey, *clip = 1 when a channel is clipped;
+ * returns 0 when there is no raw data to read */
+static int spotmeter_slim_read(int xcb, int ycb, int * stops100, int * clip)
+{
+    if (!can_use_raw_overlays() || !raw_update_params() || !raw_overlay_calibration_ready()) return 0;
+    int white = raw_info.white_level;
+    if (white > 16383) white = 15000;
+    int xcr = BM2RAW_X(xcb), ycr = BM2RAW_Y(ycb);
+    int dxr = MAX(BM2RAW_DX(SM_HALF), 4), dyr = MAX(BM2RAW_DY(SM_HALF), 2);
+    int64_t sum = 0; int n = 0, c = 0;
+    for (int y = (ycr - dyr) & ~1; y <= ycr + dyr; y += 2)
+    {
+        if (y < raw_info.active_area.y1 + 2 || y > raw_info.active_area.y2 - 2) continue;
+        for (int x = (xcr - dxr) & ~7; x <= xcr + dxr; x += 8)    /* one sample per 8-pixel block */
+        {
+            if (x < raw_info.active_area.x1 || x > raw_info.active_area.x2 - 8) continue;
+            int g = raw_green_pixel_dark(x, y);
+            if (g >= white || raw_red_pixel_dark(x, y) >= white || raw_blue_pixel_dark(x, y) >= white) c = 1;
+            sum += g; n++;
+        }
+    }
+    if (!n) return 0;
+    int g = (int) (sum / n);
+    *stops100 = (int) (raw_to_ev(g) * 100.0f) + SM_GREY_X100;
+    *clip = c;
+    return 1;
+}
+
+static void spotmeter_slim_step(void)
+{
+    if (gui_menu_shown() || !lv || !get_global_draw() || lv_dispsize == 10 || digic_zoom_overlay_enabled())
+    {
+        if (!gui_menu_shown()) spotmeter_slim_hide(); else sm_drawn = 0;   /* a menu repaints the screen */
+        return;
+    }
+
+    /* where: the focus point (1x view), else the centre of the picture */
+    int xcb = os.x0 + os.x_ex / 2, ycb = os.y0 + os.y_ex / 2;
+    if (spotmeter_position == 1 && lv_dispsize == 1)
+    {
+        int ax = 360, ay = 240;
+        get_afframe_pos(720, 480, &ax, &ay);
+        xcb = N2BM_X(ax); ycb = N2BM_Y(ay);
+    }
+    xcb = COERCE(xcb, os.x0 + 50, os.x_max - 50);
+    ycb = COERCE(ycb, os.y0 + 50, os.y_max - 50);
+
+    int v100 = 0, clip = 0;
+    int ok = spotmeter_slim_read(xcb, ycb, &v100, &clip);
+
+    /* steadier: averaged over the last few readings, but a change of half a stop is taken at once */
+    static int s100 = 0, have = 0;
+    if (!ok) have = 0;
+    else if (!have || ABS(v100 - s100) >= 50) { s100 = v100; have = 1; }
+    else s100 += (v100 - s100) / 2;
+
+    char txt[8];
+    if (!ok)            snprintf(txt, sizeof(txt), "--");
+    else if (clip)      snprintf(txt, sizeof(txt), "CLIP");
+    else
+    {
+        int t = COERCE((s100 >= 0 ? s100 + 5 : s100 - 5) / 10, -99, 99);   /* tenths, rounded */
+        snprintf(txt, sizeof(txt), "%s%d.%d", t > 0 ? "+" : t < 0 ? "-" : "", ABS(t) / 10, ABS(t) % 10);
+    }
+
+    /* label box under the square, a fixed size so it does not jump */
+    int fnt = FONT(FONT_MED, COLOR_WHITE, COLOR_BG);
+    int bw = bmp_string_width(fnt, "-0.0") + 12;
+    bw = MAX(bw, bmp_string_width(fnt, "CLIP") + 12);
+    int bh = font_med.height + 4;
+    int bx = xcb - bw / 2, by = ycb + SM_HALF + 6;
+
+    if (sm_drawn && (xcb != sm_sx || ycb != sm_sy || bw != sm_bw)) spotmeter_slim_hide();
+    sm_sx = xcb; sm_sy = ycb; sm_bx = bx; sm_by = by; sm_bw = bw; sm_bh = bh;
+
+    bmp_draw_rect(COLOR_WHITE, xcb - SM_HALF, ycb - SM_HALF, 2 * SM_HALF, 2 * SM_HALF);
+    bmp_fill(COLOR_BG, bx, by, bw, bh);
+    bmp_printf(fnt, bx + (bw - bmp_string_width(fnt, txt)) / 2, by + 2, "%s", txt);
+    sm_drawn = 1;
+}
+#endif
+
 static int spot_prev_xcb = 0;
 static int spot_prev_ycb = 0;
 static int spotmeter_dirty = 0;
@@ -3464,6 +3577,9 @@ static int spotmeter_dirty = 0;
 void
 spotmeter_erase()
 {
+#ifdef CONFIG_SLIM_MENUS
+    return;     /* the raw Spot Meter moves itself to the new focus point at its next reading */
+#endif
     if (!spotmeter_dirty) return;
     spotmeter_dirty = 0;
 
@@ -3497,6 +3613,10 @@ static int spotmeter_playback_offset_y = 0;
 
 static void spotmeter_step()
 {
+#ifdef CONFIG_SLIM_MENUS
+    spotmeter_slim_step();
+    return;
+#endif
     if (gui_menu_shown()) return;
     if (!get_global_draw()) return;
     if (digic_zoom_overlay_enabled()) return; // incorrect readings
@@ -4001,7 +4121,7 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Exposure aid: display brightness from a small spot.",
+        .help = "Raw stops from middle grey at the focus point (0 = grey, CLIP = clipped).",
         .help2 = "Dial L/R toggles ON/OFF.",
     },
 #else
@@ -5886,8 +6006,16 @@ livev_hipriority_task( void* unused )
         #ifdef FEATURE_SPOTMETER
         // update spotmeter every second, not more often than that
         static int spotmeter_aux = 0;
+#ifdef CONFIG_SLIM_MENUS
+        /* raw Spot Meter: 4 readings a second; erased when turned off or under the full-screen waveform */
+        if (!spotmeter_draw || WF_FULL_ACTIVE)
+            BMP_LOCK( spotmeter_slim_hide(); )
+        else if (should_run_polling_action(SM_REFRESH, &spotmeter_aux))
+            BMP_LOCK( spotmeter_step(); )
+#else
         if (spotmeter_draw && !WF_FULL_ACTIVE && should_run_polling_action(1000, &spotmeter_aux))
             BMP_LOCK( if (lv) spotmeter_step(); )
+#endif
         #endif
 
         #ifdef CONFIG_ELECTRONIC_LEVEL
