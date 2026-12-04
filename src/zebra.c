@@ -726,6 +726,7 @@ static inline void waveform_add_clip_pixel(uint32_t pixel)
 
 #if defined(CONFIG_SLIM_MENUS)
 static int slim_wf_from_raw_scan = 0;
+static int wf_scan_seq = 0;         /* counts finished raw scans, for the waveform's persistence */
 
 void waveform_slim_scan_begin(void)
 {
@@ -733,6 +734,7 @@ void waveform_slim_scan_begin(void)
     if (!monitoring_enabled(waveform_draw) || !can_use_raw_overlays()) return;
     waveform_init();
     slim_wf_from_raw_scan = 1;
+    wf_scan_seq++;
 }
 
 /* Screen columns (inclusive) the waveform's width stands for: the part of
@@ -1566,15 +1568,69 @@ static inline int wf_guide(int color, int x)
     return (color == waveform_bg && !(x & 1)) ? WF_GUIDE_COLOR : color;
 }
 
-/* Full-screen waveform: the trace fills the whole box x,y,w,h (the film
- * frame's picture area; the frame line is its border), with the clip dots
- * drawn over it at the right edge. */
-static void waveform_draw_full(int x, int y, int w, int h)
+/* V10 waveform (small and full screen), drawn into the box x,y,w,h:
+ *  - persistence: each raw scan is added to half of what was shown before, so the sparse
+ *    samples of one pass fill in into a solid trace (a trace settles in 2-3 passes);
+ *  - every source row is counted: when the box is shorter than the 120 rows, the rows that
+ *    land on one screen line are added together (before, only one of them was shown, so most
+ *    of the samples were lost and the trace looked speckled);
+ *  - brightness grades with how many samples land on a pixel (grey, light grey, white), like a
+ *    real scope; red stays for clipping only (the dense-area red is gone).
+ * The clip dots go in the top-right corner, the guides every 3 stops on the background. */
+static uint8_t * wf_persist = 0;
+static int wf_persist_seq = -1;
+
+static void wf_persist_update(void)
+{
+    if (!wf_persist)
+    {
+        wf_persist = malloc(WAVEFORM_WIDTH * WAVEFORM_HEIGHT);
+        if (!wf_persist) return;
+        bzero32(wf_persist, WAVEFORM_WIDTH * WAVEFORM_HEIGHT);
+        wf_persist_seq = -1;
+    }
+    if (!slim_wf_from_raw_scan)
+    {
+        memcpy(wf_persist, waveform, WAVEFORM_WIDTH * WAVEFORM_HEIGHT);   /* no raw: as it is */
+        return;
+    }
+    if (wf_persist_seq == wf_scan_seq) return;     /* this scan is in already */
+    wf_persist_seq = wf_scan_seq;
+    for (int i = 0; i < WAVEFORM_WIDTH * WAVEFORM_HEIGHT; i++)
+    {
+        int v = (wf_persist[i] >> 1) + waveform[i];
+        wf_persist[i] = MIN(v, 255);
+    }
+}
+
+static inline int wf_level_color(int sum)
+{
+    if (sum <= 0) return waveform_bg;
+    if (sum == 1) return COLOR_FILM_MUTED;
+    if (sum <= 3) return COLOR_FILM_DIM;
+    return WF_TRACE_COLOR;
+}
+
+static void waveform_draw_slim(int x, int y, int w, int h, int full)
 {
     uint8_t * const bvram = bmp_vram();
     if (!bvram || !waveform) return;
-    waveform_build_col_src();
-    if (w < 32 || h < 32) return;
+    if (w < 32 || h < 16) return;
+    wf_persist_update();
+    if (!wf_persist) return;
+
+    /* columns with no samples borrow their left neighbour (no see-through gaps) */
+    {
+        int last = -1;
+        for (int c = 0; c < WAVEFORM_WIDTH; c++)
+        {
+            int any = 0;
+            for (int r = 0; r < WAVEFORM_HEIGHT && !any; r++)
+                any = wf_persist[c + r * WAVEFORM_WIDTH];
+            if (any || last < 0) last = c;
+            wf_col_src[c] = last;
+        }
+    }
 
     waveform_touch_x = x; waveform_touch_y = y;
     waveform_touch_w = w; waveform_touch_h = h;
@@ -1589,20 +1645,28 @@ static void waveform_draw_full(int x, int y, int w, int h)
         int yb = y + oy;
         if (yb < BMP_H_MINUS || yb >= BMP_H_PLUS) continue;
         uint8_t * row = bvram + x + yb * BMPPITCH;
-        int r = WAVEFORM_HEIGHT - 1 - oy * WAVEFORM_HEIGHT / h;
-        const uint8_t * src = waveform + r * WAVEFORM_WIDTH;
+        /* source rows (from the top) that land on this line */
+        int r0 = oy * WAVEFORM_HEIGHT / h;
+        int r1 = (oy + 1) * WAVEFORM_HEIGHT / h;
+        if (r1 <= r0) r1 = r0 + 1;
         int guide = (oy == h / 4 || oy == h / 2 || oy == h * 3 / 4);
         for (int ox = 0; ox < gw; ox++)
         {
-            int c = waveform_slim_color(src[col_of[ox]]);
+            int col = col_of[ox], sum = 0;
+            for (int rr = r0; rr < r1; rr++)
+                sum += wf_persist[col + (WAVEFORM_HEIGHT - 1 - rr) * WAVEFORM_WIDTH];
+            int c = wf_level_color(sum);
             row[ox] = guide ? wf_guide(c, ox) : c;
         }
     }
 
-    /* clip dots: the same small corner dots as everywhere else (inset from the frame line) */
     uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
-    monitoring_clip_corner(x + w - 6, y + 6, waveform_clip_r > threshold,
-                           waveform_clip_g > threshold, waveform_clip_b > threshold);
+    if (full)   /* inset from the frame line */
+        monitoring_clip_corner(x + w - 6, y + 6, waveform_clip_r > threshold,
+                               waveform_clip_g > threshold, waveform_clip_b > threshold);
+    else
+        monitoring_clip_corner(x + w, y, waveform_clip_r > threshold,
+                               waveform_clip_g > threshold, waveform_clip_b > threshold);
 }
 #endif
 
@@ -3486,13 +3550,13 @@ int get_spot_focus(int dxb)
 #ifdef FEATURE_SPOTMETER
 
 #ifdef CONFIG_SLIM_MENUS
-/* V10 Spot Meter: a raw stop meter, like a handheld light meter.  It reads the raw sensor data in a
+/* (style A: see spotmeter_slim_step) V10 Spot Meter: a raw stop meter, like a handheld light meter.  It reads the raw sensor data in a
  * small square (the focus point, or the centre) and shows how many stops brighter or darker than
  * middle grey it is: 0.0 is middle grey, +1.5 is 1 1/2 stops brighter, -2.0 two stops darker.
  * Middle grey is a fixed point SM_GREY below raw clipping: 18 % grey when the raw is developed with
  * clipping at 1.0 (MLV App, Resolve, at exposure 0), which is log2(1 / 0.18) = 2.47 stops.  So the
  * reading never depends on Picture Style or the preview.  The green channel is read (most of the
- * brightness), and CLIP shows when any channel in the square reaches raw clipping (the same rule
+ * brightness), and a red / green / blue dot shows when that channel reaches raw clipping (the same rule
  * as the histogram's clip dots).  No raw data (H.264, a menu, the x10 view): no reading. */
 #define SM_GREY_X100 247        /* middle grey, in 1/100 stops below raw clipping */
 #define SM_HALF      8          /* the square: 17 x 17 screen pixels */
@@ -3516,7 +3580,7 @@ static void spotmeter_slim_hide(void)
     sm_restore(sm_bx, sm_by, sm_bw, sm_bh);
 }
 
-/* raw reading of the square: 1/100 stops from middle grey, *clip = 1 when a channel is clipped;
+/* raw reading of the square: 1/100 stops from middle grey, *clip = clipped channels (1 R, 2 G, 4 B);
  * returns 0 when there is no raw data to read */
 static int spotmeter_slim_read(int xcb, int ycb, int * stops100, int * clip)
 {
@@ -3533,7 +3597,9 @@ static int spotmeter_slim_read(int xcb, int ycb, int * stops100, int * clip)
         {
             if (x < raw_info.active_area.x1 || x > raw_info.active_area.x2 - 8) continue;
             int g = raw_green_pixel_dark(x, y);
-            if (g >= white || raw_red_pixel_dark(x, y) >= white || raw_blue_pixel_dark(x, y) >= white) c = 1;
+            if (raw_red_pixel_dark(x, y) >= white)  c |= 1;
+            if (g >= white)                         c |= 2;
+            if (raw_blue_pixel_dark(x, y) >= white) c |= 4;
             sum += g; n++;
         }
     }
@@ -3573,19 +3639,22 @@ static void spotmeter_slim_step(void)
     else s100 += (v100 - s100) / 2;
 
     char txt[8];
-    if (!ok)            snprintf(txt, sizeof(txt), "--");
-    else if (clip)      snprintf(txt, sizeof(txt), "CLIP");
+    int t = 0;
+    if (!ok) snprintf(txt, sizeof(txt), "--");
     else
     {
-        int t = COERCE((s100 >= 0 ? s100 + 5 : s100 - 5) / 10, -99, 99);   /* tenths, rounded */
+        t = COERCE((s100 >= 0 ? s100 + 5 : s100 - 5) / 10, -99, 99);   /* tenths, rounded */
         snprintf(txt, sizeof(txt), "%s%d.%d", t > 0 ? "+" : t < 0 ? "-" : "", ABS(t) / 10, ABS(t) % 10);
     }
 
-    /* label box under the square, a fixed size so it does not jump */
+    /* V10 style A, like the graphs: no border; the reading on the see-through box, a small scale
+     * under it (a tick per stop from -3 to +3, longer at middle grey) with a white mark at the
+     * reading, and clipping as the same small red / green / blue dots in the top-right corner. */
     int fnt = FONT(FONT_MED, COLOR_WHITE, COLOR_BG);
-    int bw = bmp_string_width(fnt, "-0.0") + 12;
-    bw = MAX(bw, bmp_string_width(fnt, "CLIP") + 12);
-    int bh = font_med.height + 4;
+    int tw = bmp_string_width(fnt, "-0.0");
+    int dots_w = 3 * (2 * MONITOR_CLIP_R + 3) + 3;
+    int bw = 6 + tw + 6 + dots_w;
+    int bh = font_med.height + 12;
     int bx = xcb - bw / 2, by = ycb + SM_HALF + 6;
 
     if (sm_drawn && (xcb != sm_sx || ycb != sm_sy || bw != sm_bw)) spotmeter_slim_hide();
@@ -3593,7 +3662,21 @@ static void spotmeter_slim_step(void)
 
     bmp_draw_rect(COLOR_WHITE, xcb - SM_HALF, ycb - SM_HALF, 2 * SM_HALF, 2 * SM_HALF);
     bmp_fill(COLOR_BG, bx, by, bw, bh);
-    bmp_printf(fnt, bx + (bw - bmp_string_width(fnt, txt)) / 2, by + 2, "%s", txt);
+    bmp_printf(fnt, bx + 6 + tw - bmp_string_width(fnt, txt), by + 2, "%s", txt);   /* right-aligned digits */
+
+    /* the scale: -3 .. +3 stops across the box */
+    int sx0 = bx + 6, sw = bw - 12, sy = by + bh - 6;
+    for (int k = -3; k <= 3; k++)
+    {
+        int tx = sx0 + (k + 3) * (sw - 1) / 6;
+        bmp_fill(COLOR_FILM_DIM, tx, sy + (k == 0 ? 0 : 2), 1, k == 0 ? 5 : 3);
+    }
+    if (ok)
+    {
+        int mx = sx0 + COERCE((t + 30) * (sw - 1) / 60, 0, sw - 1);
+        bmp_fill(COLOR_WHITE, MAX(mx - 1, sx0), sy - 1, 2, 6);
+    }
+    monitoring_clip_corner(bx + bw, by, clip & 1, clip & 2, clip & 4);
     sm_drawn = 1;
 }
 #endif
@@ -4151,7 +4234,7 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Raw stops from middle grey at the focus point (0 = grey, CLIP = clipped).",
+        .help = "Raw stops from middle grey at the focus point (0.0 = grey; dots = clipped).",
         .help2 = "Dial L/R toggles ON/OFF.",
     },
 #else
@@ -5540,9 +5623,9 @@ void draw_histogram_and_waveform(int allow_play)
         if (wf_slim)
         {
             if (wf_full)
-                BMP_LOCK( waveform_draw_full(wf_x, wf_y, wf_w, wf_h); )
+                BMP_LOCK( waveform_draw_slim(wf_x, wf_y, wf_w, wf_h, 1); )
             else
-                BMP_LOCK( waveform_draw_image(wf_x, wf_y, wf_h, 1); )
+                BMP_LOCK( waveform_draw_slim(wf_x, wf_y, wf_w, wf_h, 0); )
         }
         else
         {
@@ -6152,6 +6235,11 @@ livev_lopriority_task( void* unused )
             continue;
         }
 
+#ifdef CONFIG_SLIM_MENUS
+        /* V10: with the histogram or waveform on, one sleep per pass in standby (about twice as
+         * many refreshes); while recording, the same as before */
+        if (RECORDING || !(monitoring_enabled(hist_draw) || monitoring_enabled(waveform_draw)))
+#endif
         loprio_sleep();
 
         if (!gui_menu_shown())
