@@ -20,22 +20,51 @@ static struct menu_entry custom_menu_placeholders[] =
     { .name = "Screen Layout",       .placeholder = 1 },
     { .name = "HDMI Output",         .placeholder = 1 },
     { .name = "HDMI Resolution",     .placeholder = 1 },
+    { .name = "REC Border",          .placeholder = 1 },
     /* exposure, set once */
-    { .name = "Shutter range",       .placeholder = 1 },
-    { .name = "Shutter tuning",      .placeholder = 1 },
+    { .name = "Shutter Range",       .placeholder = 1 },
+    { .name = "Shutter Tuning",      .placeholder = 1 },
     { .name = "Expo Override",       .placeholder = 1 },
     /* other */
     { .name = "Small Hacks",         .placeholder = 1 },
     { .name = "More Hacks",          .placeholder = 1 },
-    /* card */
+    /* files and card */
+    { .name = "Clip Names",          .placeholder = 1 },
     { .name = "Card Benchmark",      .placeholder = 1 },
     { .name = "SD Overclock",        .placeholder = 1 },
     { .name = "SD Access Mode",      .placeholder = 1 },
+    /* last */
+    { .name = "Canon Menu",          .placeholder = 1 },
 };
+
+#ifdef CONFIG_EOSM
+/* V10: MENU opens the FilmGate menu on the shooting screen; Canon's own menu is here (or MENU
+ * pressed twice quickly). */
+extern void menu_request_canon_menu(void);
+
+static MENU_SELECT_FUNC(canon_menu_select)
+{
+    menu_request_canon_menu();
+}
+
+static struct menu_entry canon_menu_entry[] =
+{
+    {
+        .name       = "Canon Menu",
+        .select     = canon_menu_select,
+        .icon_type  = IT_ACTION,
+        .help       = "Open Canon's own menu (sound, AF, card format, date ...).",
+        .help2      = "Shortcut: press MENU twice quickly on the shooting screen.",
+    },
+};
+#endif
 
 static void custom_menu_init(void)
 {
     menu_add("Settings", custom_menu_placeholders, COUNT(custom_menu_placeholders));
+#ifdef CONFIG_EOSM
+    menu_add("Settings", canon_menu_entry, COUNT(canon_menu_entry));
+#endif
 }
 
 INIT_FUNC(__FILE__, custom_menu_init);

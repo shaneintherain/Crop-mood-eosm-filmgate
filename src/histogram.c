@@ -16,6 +16,7 @@
 
 #include "zebra.h"
 #include "falsecolor.h"
+#include "cropmarks.h"
 
 
 #if defined(FEATURE_HISTOGRAM)
@@ -36,6 +37,10 @@ CONFIG_INT( "hist.meter", hist_meter,  0);
 
 struct Histogram histogram;
 
+/* Graph background: semi-transparent black (the picture shows through,
+ * darkened).  It was opaque for a while; COLOR_ALMOST_BLACK brings that back. */
+#define HIST_BG COLOR_BG
+
 #ifdef FEATURE_RAW_HISTOGRAM
 
 #define HIST_METER_DYNAMIC_RANGE 1
@@ -48,12 +53,66 @@ static int r2ev_white_level = -1;
 static int r2ev_black_level = -1;
 static char r2ev[16384];
 static int hist_shadow_meter_risk = -1; /* 0=safe, 1000=noise-floor loss */
+#ifdef CONFIG_SLIM_MENUS
+static int hist_clip_r, hist_clip_g, hist_clip_b;  /* clipped channels, for the corner dots */
+#endif
 static int hist_touch_expanded;
 static int hist_touch_x, hist_touch_y, hist_touch_w, hist_touch_h;
 
 int histogram_touch_scale(void)
 {
     return hist_touch_expanded ? 2 : 1;
+}
+
+#ifdef CONFIG_SLIM_MENUS
+/* Corner of the frame the histogram sits in: 0 bottom right, 1 top right,
+ * 2 top left, 3 bottom left (a double tap moves it counter-clockwise). */
+CONFIG_INT( "hist.corner", hist_corner, 0);
+
+/* One tap enlarges/shrinks, two quick taps move it to the next corner.
+ * The single tap waits out the double-tap window first, so a double tap
+ * never flashes the big graph. */
+#define HIST_TAP_WINDOW_MS 350
+static int hist_tap_pending;
+static int hist_tap_time;
+static int hist_move_pending;
+
+/* Returns 1 when a single tap resized the graph, 2 when a double tap asks
+ * for the next corner (the caller picks it, avoiding the waveform's). */
+int histogram_touch_poll(void)
+{
+    if (hist_move_pending)
+    {
+        hist_move_pending = 0;
+        return 2;
+    }
+    if (hist_tap_pending &&
+        get_ms_clock() - hist_tap_time > HIST_TAP_WINDOW_MS)
+    {
+        hist_tap_pending = 0;
+        hist_touch_expanded = !hist_touch_expanded;
+        return 1;
+    }
+    return 0;
+}
+#endif
+
+/* Large (1) or normal (0) size, e.g. from the INFO button. */
+void histogram_touch_set_expanded(int expanded)
+{
+    hist_touch_expanded = expanded ? 1 : 0;
+#ifdef CONFIG_SLIM_MENUS
+    hist_tap_pending = 0;
+#endif
+}
+
+/* Back to normal size (the full-screen waveform took over the screen). */
+void histogram_touch_shrink(void)
+{
+    hist_touch_expanded = 0;
+#ifdef CONFIG_SLIM_MENUS
+    hist_tap_pending = 0;
+#endif
 }
 
 int histogram_touch_toggle_at(int x, int y)
@@ -64,12 +123,28 @@ int histogram_touch_toggle_at(int x, int y)
         y < hist_touch_y || y >= hist_touch_y + hist_touch_h)
         return 0;
 
+#ifdef CONFIG_SLIM_MENUS
+    /* Only remember the tap here.  The overlay task moves/resizes the graph
+     * and puts the film frame back where it used to be. */
+    int now = get_ms_clock();
+    if (hist_tap_pending && now - hist_tap_time <= HIST_TAP_WINDOW_MS)
+    {
+        hist_tap_pending = 0;
+        hist_move_pending = 1;
+    }
+    else
+    {
+        hist_tap_pending = 1;
+        hist_tap_time = now;
+    }
+#else
     /* Histograms are direct bitmap pixels rather than retained UI widgets.
      * Clear the previous full footprint first; otherwise shrinking leaves the
      * old right/top part of the 2x graph on screen until another UI redraw. */
     monitoring_graph_clear_region(hist_touch_x - 1, hist_touch_y - 1,
                                   hist_touch_w + 2, hist_touch_h + 2);
     hist_touch_expanded = !hist_touch_expanded;
+#endif
     return 1;
 }
 
@@ -133,7 +208,13 @@ static void hist_draw_shadow_meter(uint8_t *bvram, unsigned x_origin,
     int color;
     int width;
     int hist_width = HIST_WIDTH * scale;
+#ifdef CONFIG_SLIM_MENUS
+    int y = y_origin + graph_height + 3 * scale;    /* V10 style A: a thin line under the curve */
+    const int rows = scale;
+#else
     int y = y_origin + graph_height + 3 * scale;
+    const int rows = 2 * scale;
+#endif
 
     /* 0-1% at the floor: safe. 1-10%: caution. Red requires both 10%+
      * coverage and the darkest tenth at the floor, so a narrow intentional
@@ -168,10 +249,10 @@ static void hist_draw_shadow_meter(uint8_t *bvram, unsigned x_origin,
     width = COERCE(width, 1, hist_width);
 
     /* Clear the old length first, then draw the current centered solid bar. */
-    for (int row = 0; row < 2 * scale; row++)
+    for (int row = 0; row < rows; row++)
         for (int x = 0; x < hist_width; x++)
-            bvram[x_origin + x + (y + row) * BMPPITCH] = COLOR_ALMOST_BLACK;
-    for (int row = 0; row < 2 * scale; row++)
+            bvram[x_origin + x + (y + row) * BMPPITCH] = HIST_BG;
+    for (int row = 0; row < rows; row++)
         for (int x = (hist_width - width) / 2;
              x < (hist_width + width) / 2; x++)
             bvram[x_origin + x + (y + row) * BMPPITCH] = color;
@@ -249,10 +330,39 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
     int precision_scan = monitoring_slim_precision_scan();
     int step = lv ? (precision_scan ? 2 : 4) : 2;
     int x_step = precision_scan ? 4 : 8;
+    /* Outside recording: twice as many samples across each row, for both
+     * the histogram (finer, steadier curve) and the waveform (every column
+     * of the waveform gets data, instead of every other one). */
+    int scan_x_step = RECORDING ? x_step : x_step / 2;
+    /* Columns to scan: the Live View area, widened to the film frame when
+     * the frame reaches past it (HDMI: the picture can start left of x = 0).
+     * Columns without RAW data are skipped below either way. */
+    int scan_x0 = os.x0, scan_x1 = os.x_max;
+    {
+        int fx1, fy1, fx2, fy2;
+        if (film_canvas_current_rect(&fx1, &fy1, &fx2, &fy2) && fx2 > fx1)
+        {
+            scan_x0 = MAX(MIN(scan_x0, fx1), BMP_W_MINUS);
+            scan_x1 = MIN(MAX(scan_x1, fx2 + 1), BMP_W_PLUS);
+        }
+    }
     hist_build_r2ev_cache();
 
 #if defined(FEATURE_WAVEFORM)
     waveform_slim_scan_begin();
+    {
+        /* The screen columns that really hold RAW data: the waveform spreads
+         * exactly these (within the film frame) across its full width. */
+        int lo = os.x_max, hi = os.x0 - 1;
+        for (int j = scan_x0; j < scan_x1; j += scan_x_step)
+        {
+            int x = BM2RAW_X(j);
+            if (x < raw_info.active_area.x1+8 || x > raw_info.active_area.x2-8) continue;
+            if (j < lo) lo = j;
+            hi = j;
+        }
+        waveform_slim_scan_range(lo, hi);
+    }
 #endif
 
     for (int i = os.y0; i < os.y_max; i += step)
@@ -260,7 +370,7 @@ static int hist_slim_scan_raw_pixels(int accumulate_hist)
         int y = BM2RAW_Y(i);
         if (y < raw_info.active_area.y1+8 || y > raw_info.active_area.y2-8) continue;
 
-        for (int j = os.x0; j < os.x_max; j += x_step)
+        for (int j = scan_x0; j < scan_x1; j += scan_x_step)
         {
             int x = BM2RAW_X(j);
             if (x < raw_info.active_area.x1+8 || x > raw_info.active_area.x2-8) continue;
@@ -459,17 +569,54 @@ static int hist_rgb_color(int y, int sizeR, int sizeG, int sizeB)
 #define HIST_CLIP_DOT_RADIUS 5
 #endif
 
+#ifdef CONFIG_SLIM_MENUS
+/* A round filled dot (the CHDK fill_circle looks like a diamond at this
+ * size): every pixel within r of the centre, measured to the pixel centre. */
+void monitoring_fill_dot(int x, int y, int r, int color)
+{
+    uint8_t * const bvram = bmp_vram();
+    if (!bvram) return;
+    int lim = r * r + r;
+    for (int dy = -r; dy <= r; dy++)
+    {
+        int yy = y + dy;
+        if (yy < BMP_H_MINUS || yy >= BMP_H_PLUS) continue;
+        int half = 0;
+        while ((half + 1) * (half + 1) + dy * dy <= lim) half++;
+        for (int dx = -half; dx <= half; dx++)
+        {
+            int xx = x + dx;
+            if (xx < BMP_W_MINUS || xx >= BMP_W_PLUS) continue;
+            bvram[xx + yy * BMPPITCH] = color;
+        }
+    }
+}
+
+/* V10 style A: clipping shown as small dots in the graph's top-right corner, one fixed place per
+ * channel (red, green, blue from left to right), so a dot never jumps; the same size everywhere. */
+void monitoring_clip_corner(int x_right, int y_top, int r, int g, int b)
+{
+    int y = y_top + MONITOR_CLIP_R + 3;
+    int x = x_right - MONITOR_CLIP_R - 3;
+    int step = 2 * MONITOR_CLIP_R + 3;
+    if (r) monitoring_fill_dot(x - 2 * step, y, MONITOR_CLIP_R, COLOR_RED);
+    if (g) monitoring_fill_dot(x - step,     y, MONITOR_CLIP_R, COLOR_GREEN2);
+    if (b) monitoring_fill_dot(x,            y, MONITOR_CLIP_R, COLOR_CYAN);
+}
+#endif
+
 static void hist_dot(int x, int y, int fg_color, int bg_color, int radius, int label)
 {
-    x &= ~3;
-    y &= ~3;
 #ifdef CONFIG_SLIM_MENUS
     if (radius == HIST_CLIP_DOT_RADIUS && !label)
     {
-        fill_circle(x, y, radius, fg_color);
+        /* no rounding of the centre: the three dots stay evenly spaced */
+        monitoring_fill_dot(x, y, radius, fg_color);
         return;
     }
 #endif
+    x &= ~3;
+    y &= ~3;
     for (int r = 0; r < radius; r++)
     {
         draw_circle(x, y, r, fg_color);
@@ -533,6 +680,7 @@ static int hist_clip_dot_label(int over, int hist_total_px)
 
 static int (*auto_ettr_export_correction)(int* out) = MODULE_FUNCTION(auto_ettr_export_correction);
 
+
 /** Draw the histogram image into the bitmap framebuffer.
  *
  * Draw one pixel at a time; it seems to be ok with err70.
@@ -557,8 +705,12 @@ void hist_draw_image(
     uint8_t * const bvram = bmp_vram();
     if (!bvram) return;
 
+#ifndef CONFIG_SLIM_MENUS
     // Align the x origin, just in case
     x_origin &= ~3;
+#endif
+    /* Slim: no rounding (every pixel is written one by one), so the graph
+     * sits exactly where it is placed, the same distance from every edge. */
     scale = COERCE(scale, 1, 2);
 
 #ifdef FEATURE_RAW_HISTOGRAM
@@ -601,12 +753,28 @@ void hist_draw_image(
         const uint32_t sizeB = hist_log ? log_length(histogram.hist_b[i]) * graph_height / log_max : (histogram.hist_b[i] * graph_height) / histogram.max;
 
         uint8_t * col = row + i * scale;
+#if defined(CONFIG_SLIM_MENUS)
+        /* V10 style A: the curve is a white line (with short uprights joining it to its neighbours,
+         * so it never breaks) over a faint grey fill.  Sizes of the columns either side: */
+        uint32_t edge_lo = size;
+        for (int nb = -1; nb <= 1; nb += 2)
+        {
+            int j = (int) i + nb;
+            if (j < 0 || j >= HIST_WIDTH) continue;
+            uint32_t vj = histogram.is_rgb ? histogram.hist[j] : hist_smooth[j];
+            uint32_t sj = hist_log ? log_length(vj) * graph_height / log_max : (vj * graph_height) / histogram.max;
+            edge_lo = MIN(edge_lo, sj);
+        }
+        edge_lo = MIN(edge_lo, size > scale ? size - scale : 0);
+#endif
         // vertical line up to the hist size
         for( y=graph_height ; y>0 ; y-- , col += BMPPITCH )
         {
             int pixel = histogram.is_rgb ? hist_rgb_color(y, sizeR, sizeG, sizeB) :
-                y > size ? COLOR_ALMOST_BLACK :   /* opaque: COLOR_BG let the live-view picture show through */
-#if defined(FEATURE_FALSE_COLOR)
+                y > size ? HIST_BG :
+#if defined(CONFIG_SLIM_MENUS)
+                y > edge_lo ? COLOR_WHITE : COLOR_FILM_FAINT;
+#elif defined(FEATURE_FALSE_COLOR)
                                              falsecolor_fordraw(((i << 8) / HIST_WIDTH) & 0xFF);
 #else
                                              COLOR_WHITE;
@@ -638,11 +806,9 @@ void hist_draw_image(
                 unsigned int over_b = histogram.hist_b[i];
 
 #ifdef CONFIG_SLIM_MENUS
-                /* Keep clipping points at their normal physical size when the
-                 * graph grows; only their positions follow the graph scale. */
-                if (over_r > thr) hist_dot(x_origin + HIST_WIDTH*scale/2 - 25*scale, yw, COLOR_RED,   bg, hist_clip_dot_radius(over_r, histogram.total_px), hist_clip_dot_label(over_r, histogram.total_px));
-                if (over_g > thr) hist_dot(x_origin + HIST_WIDTH*scale/2           , yw, COLOR_GREEN2, bg, hist_clip_dot_radius(over_g, histogram.total_px), hist_clip_dot_label(over_g, histogram.total_px));
-                if (over_b > thr) hist_dot(x_origin + HIST_WIDTH*scale/2 + 25*scale, yw, COLOR_CYAN,  bg, hist_clip_dot_radius(over_b, histogram.total_px), hist_clip_dot_label(over_b, histogram.total_px));
+                /* V10 style A: small dots in the top-right corner (drawn after the box, below) */
+                hist_clip_r = over_r > thr; hist_clip_g = over_g > thr; hist_clip_b = over_b > thr;
+                (void) yw; (void) bg;
 #else
                 if (over_r > thr) hist_dot(x_origin + HIST_WIDTH/2 - 25, yw, COLOR_RED,        bg, hist_clip_dot_radius(over_r, histogram.total_px), hist_clip_dot_label(over_r, histogram.total_px));
                 if (over_g > thr) hist_dot(x_origin + HIST_WIDTH/2     , yw, COLOR_GREEN1,     bg, hist_clip_dot_radius(over_g, histogram.total_px), hist_clip_dot_label(over_g, histogram.total_px));
@@ -669,11 +835,26 @@ void hist_draw_image(
     }
 
     /* draw histogram border */
+#ifdef CONFIG_SLIM_MENUS
+    /* One box around the graph and the shadow meter under it (the same
+     * outer box the placement measures from); fill the rows between them. */
+    for (unsigned r = graph_height; r < hist_height * scale; r++)
+        memset(bvram + x_origin + (y_origin + r) * BMPPITCH, HIST_BG, hist_width);
+    /* V10 style A: no border (the stop ticks were tried and removed) */
+#else
     bmp_draw_rect(60, x_origin-1, y_origin-1, hist_width+2, graph_height+2);
+#endif
 
     #ifdef FEATURE_RAW_HISTOGRAM
     if (histogram.is_raw)
         hist_draw_shadow_meter(bvram, x_origin, y_origin, graph_height, scale);
+    #endif
+#ifdef CONFIG_SLIM_MENUS
+    if (monitoring_enabled(hist_draw))
+        monitoring_clip_corner(x_origin + hist_width, y_origin, hist_clip_r, hist_clip_g, hist_clip_b);
+    hist_clip_r = hist_clip_g = hist_clip_b = 0;
+#endif
+    #ifdef FEATURE_RAW_HISTOGRAM
 
     if (histogram.is_raw && hist_meter)
     {

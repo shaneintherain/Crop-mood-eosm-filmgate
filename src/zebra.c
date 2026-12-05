@@ -346,9 +346,23 @@ enum slim_focus_assist_mode
     FOCUS_ASSIST_OFF = 0,
     FOCUS_ASSIST_SHARPER_IMAGE,
     FOCUS_ASSIST_EDGE_DETECT,
-    FOCUS_ASSIST_BOXES,         /* V10: white boxes on the in-focus parts of the frame */
+    FOCUS_ASSIST_BOXES,         /* V10 Boxes I: white boxes on the in-focus parts of the frame */
+    FOCUS_ASSIST_BOXES_II,      /* V10 Boxes II: in-focus cells split into four smaller boxes,
+                                 * keeping only the sharpest two thirds of them */
 };
+#define FOCUS_ASSIST_LAST FOCUS_ASSIST_BOXES_II
 static int focus_boxes = 0;
+static int fb_variant = 0;      /* 0 Boxes I, 1 Boxes II */
+
+static int focus_boxes_mode_of(int mode)
+{
+    return mode == FOCUS_ASSIST_BOXES || mode == FOCUS_ASSIST_BOXES_II;
+}
+
+static int fb_variant_of(int mode)
+{
+    return mode == FOCUS_ASSIST_BOXES_II ? 1 : 0;
+}
 
 /* Keep the menu's plain-language order independent from the original DIGIC
  * register values. The dot-overlay Focus Peaking was removed (not useful);
@@ -356,9 +370,10 @@ static int focus_boxes = 0;
 static void slim_focus_assist_apply_mode(void)
 {
     if (focus_assist_mode < FOCUS_ASSIST_OFF ||
-        focus_assist_mode > FOCUS_ASSIST_BOXES)
+        focus_assist_mode > FOCUS_ASSIST_LAST)
         focus_assist_mode = FOCUS_ASSIST_OFF;
-    focus_boxes = (focus_assist_mode == FOCUS_ASSIST_BOXES);
+    focus_boxes = focus_boxes_mode_of(focus_assist_mode);
+    fb_variant = fb_variant_of(focus_assist_mode);
 
     /* The dot overlay is never enabled in slim builds. */
     focus_peaking = 0;
@@ -373,10 +388,15 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     int *value = priv;
     if (!value) return;
 
-    int mode = *value + delta;
-    while (mode < FOCUS_ASSIST_OFF) mode += FOCUS_ASSIST_BOXES + 1;
-    while (mode > FOCUS_ASSIST_BOXES) mode -= FOCUS_ASSIST_BOXES + 1;
-    *value = focus_assist_mode = mode;
+    /* the menu order (the saved numbers stay as they were, so no setting changes meaning):
+     * OFF, Boxes I, Boxes II, Sharper Image, Edge Detect (the two LCD-only filters last) */
+    static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_BOXES, FOCUS_ASSIST_BOXES_II,
+                                 FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_EDGE_DETECT };
+    int n = COUNT(order), pos = 0;
+    for (int k = 0; k < n; k++)
+        if (order[k] == *value) pos = k;
+    pos = MOD(pos + (delta < 0 ? -1 : 1), n);
+    *value = focus_assist_mode = order[pos];
     slim_focus_assist_apply_mode();
 }
 #else
@@ -557,6 +577,17 @@ static uint8_t* waveform = 0;
 #define WAVEFORM(x,y) (waveform[COERCE((x), 0, WAVEFORM_WIDTH-1) + COERCE((y), 0, WAVEFORM_HEIGHT-1) * WAVEFORM_WIDTH])
 static int waveform_touch_expanded;
 static int waveform_touch_x, waveform_touch_y, waveform_touch_w, waveform_touch_h;
+#ifdef CONFIG_SLIM_MENUS
+static void waveform_touch_tap(void);
+/* Waveform corner (0 bottom right, 1 top right, 2 top left, 3 bottom left). */
+static CONFIG_INT( "waveform.corner", wf_corner, 3 );
+static MENU_SELECT_FUNC(hist_slim_select);
+static MENU_SELECT_FUNC(wf_slim_select);
+/* Large waveform (a single tap on the waveform, or INFO): twice the size in its corner, like the
+ * histogram's Large.  (The V10 full-screen waveform was removed.) */
+static int wf_full;
+#endif
+#define WF_FULL_ACTIVE 0
 static uint32_t waveform_clip_r, waveform_clip_g, waveform_clip_b, waveform_clip_total;
 
 /* After a graph resize, the cleared area can hold part of the white video frame (crop marks),
@@ -573,14 +604,29 @@ static void monitoring_graph_restore_frame(void)
 
 int monitoring_graph_touch_toggle(int x, int y)
 {
+#ifdef CONFIG_SLIM_MENUS
+    if (WF_FULL_ACTIVE)
+    {
+        if (x < waveform_touch_x || x >= waveform_touch_x + waveform_touch_w ||
+            y < waveform_touch_y || y >= waveform_touch_y + waveform_touch_h)
+            return 0;
+        waveform_touch_tap();
+        return 1;
+    }
+#endif
     if (histogram_touch_toggle_at(x, y))
     {
+#ifdef CONFIG_SLIM_MENUS
+        /* Slim: the tap is only recorded; the overlay task resizes/moves the
+         * graph and repaints the film frame exactly where it used to be. */
+#else
         /* histogram_touch_toggle_at already clears the previous footprint.
          * The normal overlay task will draw the new size without asking Canon
          * to redraw its dialog/front buffer.  The cleared area can also hold part of
          * the white video frame (crop marks), and that clear also wipes the saved copy of
          * the crop marks: mark the saved copy invalid so they are rebuilt, not just re-copied. */
         monitoring_graph_restore_frame();
+#endif
         return 1;
     }
 
@@ -589,6 +635,11 @@ int monitoring_graph_touch_toggle(int x, int y)
         y < waveform_touch_y || y >= waveform_touch_y + waveform_touch_h)
         return 0;
 
+#ifdef CONFIG_SLIM_MENUS
+    /* Slim: only record the tap; the overlay task resizes/moves the graph
+     * and repaints the film frame exactly where it used to be. */
+    waveform_touch_tap();
+#else
     /* Like the histogram, remove every pixel of the old graph, including
      * the external clipping-dot lane, before switching its scale. */
     monitoring_graph_clear_region(waveform_touch_x - 1,
@@ -601,6 +652,7 @@ int monitoring_graph_touch_toggle(int x, int y)
      * The cleared area can hold part of the white video frame, and the clear also wipes the
      * saved copy of the crop marks: invalidate it so they are rebuilt. */
     monitoring_graph_restore_frame();
+#endif
     return 1;
 }
 
@@ -667,6 +719,7 @@ static inline void waveform_add_clip_pixel(uint32_t pixel)
 
 #if defined(CONFIG_SLIM_MENUS)
 static int slim_wf_from_raw_scan = 0;
+static int wf_scan_seq = 0;         /* counts finished raw scans, for the waveform's persistence */
 
 void waveform_slim_scan_begin(void)
 {
@@ -674,13 +727,38 @@ void waveform_slim_scan_begin(void)
     if (!monitoring_enabled(waveform_draw) || !can_use_raw_overlays()) return;
     waveform_init();
     slim_wf_from_raw_scan = 1;
+    wf_scan_seq++;
+}
+
+/* Screen columns (inclusive) the waveform's width stands for: the part of
+ * the picture with RAW data, inside the film frame. */
+static int slim_wf_lo, slim_wf_hi = -1;
+
+void waveform_slim_scan_range(int lo, int hi)
+{
+    int x1, y1, x2, y2;
+    if (film_canvas_current_rect(&x1, &y1, &x2, &y2) && x2 > x1)
+    {
+        lo = MAX(lo, x1);
+        hi = MIN(hi, x2);
+    }
+    if (hi <= lo)
+    {
+        lo = os.x0;
+        hi = os.x_max - 1;
+    }
+    slim_wf_lo = lo;
+    slim_wf_hi = hi;
 }
 
 void waveform_slim_scan_pixel(int bmp_j, int ev_bin, int r_clip, int g_clip, int b_clip)
 {
     if (!slim_wf_from_raw_scan || !waveform) return;
+    if (slim_wf_hi > slim_wf_lo && (bmp_j < slim_wf_lo || bmp_j > slim_wf_hi)) return;
     int Y = (ev_bin * 255 + (HIST_WIDTH-1)/2) / (HIST_WIDTH-1);
-    int bin_x = COERCE(((bmp_j - os.x0) * WAVEFORM_WIDTH) / os.x_ex, 0, WAVEFORM_WIDTH-1);
+    int bin_x = slim_wf_hi > slim_wf_lo
+        ? COERCE(((bmp_j - slim_wf_lo) * WAVEFORM_WIDTH) / (slim_wf_hi - slim_wf_lo + 1), 0, WAVEFORM_WIDTH-1)
+        : COERCE(((bmp_j - os.x0) * WAVEFORM_WIDTH) / os.x_ex, 0, WAVEFORM_WIDTH-1);
     int bin_y = COERCE((Y * WAVEFORM_HEIGHT) >> 8, 0, WAVEFORM_HEIGHT-1);
     uint8_t* w = &waveform[bin_x + bin_y * WAVEFORM_WIDTH];
     if ((*w) < 250) (*w)++;
@@ -1408,25 +1486,182 @@ static void waveform_draw_clip_points(unsigned x_origin, unsigned y_origin,
                                       unsigned scale)
 {
     uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
+#ifdef CONFIG_SLIM_MENUS
+    /* V10 style A: small dots in the top-right corner, as on the histogram (the trace is redrawn
+     * under them each time) */
+    (void) height; (void) scale;
+    monitoring_clip_corner(x_origin + width, y_origin, waveform_clip_r > threshold,
+                           waveform_clip_g > threshold, waveform_clip_b > threshold);
+    return;
+#endif
+#ifdef CONFIG_SLIM_MENUS
+    int x = x_origin + width - 9;
+#else
     int x = x_origin + width + 8;
+#endif
     int radius = 5;
+    /* evenly spaced around the middle */
+    int ym = y_origin + height / 2;
+    int step = height / 4;
 
     (void) scale;
+#ifndef CONFIG_SLIM_MENUS
     /* Clear only the three former round points. A filled vertical lane made
      * the external clipping area visibly darker than the rest of the UI. */
-    fill_circle(x, y_origin + height / 4, radius, 0);
-    fill_circle(x, y_origin + height / 2, radius, 0);
-    fill_circle(x, y_origin + height * 3 / 4, radius, 0);
+    monitoring_fill_dot(x, ym - step, radius, 0);
+    monitoring_fill_dot(x, ym,        radius, 0);
+    monitoring_fill_dot(x, ym + step, radius, 0);
+#endif
 
-    /* Same circular RGB clip indicators as the histogram, positioned as a
+    /* Same round RGB clip indicators as the histogram, positioned as a
      * vertical stack just outside the waveform's right border. */
     if (waveform_clip_r > threshold)
-        fill_circle(x, y_origin + height / 4, radius, COLOR_RED);
+        monitoring_fill_dot(x, ym - step, radius, COLOR_RED);
     if (waveform_clip_g > threshold)
-        fill_circle(x, y_origin + height / 2, radius, COLOR_GREEN2);
+        monitoring_fill_dot(x, ym,        radius, COLOR_GREEN2);
     if (waveform_clip_b > threshold)
-        fill_circle(x, y_origin + height * 3 / 4, radius, COLOR_CYAN);
+        monitoring_fill_dot(x, ym + step, radius, COLOR_CYAN);
 }
+
+#ifdef CONFIG_SLIM_MENUS
+#define WF_TRACE_COLOR COLOR_WHITE    /* the waveform trace (orange was tried: too much) */
+
+/* Columns that got no samples this refresh (the sampling is coarser than the
+ * 180 columns in some modes, and while recording) borrow the column to their
+ * left, so the trace has no see-through gaps and fills its frame. */
+static uint8_t wf_col_src[WAVEFORM_WIDTH];
+
+static void waveform_build_col_src(void)
+{
+    int last = -1;
+    for (int c = 0; c < WAVEFORM_WIDTH; c++)
+    {
+        int any = 0;
+        for (int r = 0; r < WAVEFORM_HEIGHT && !any; r++)
+            any = waveform[c + r * WAVEFORM_WIDTH];
+        if (any || last < 0) last = c;
+        wf_col_src[c] = last;
+    }
+}
+
+static int waveform_slim_color(uint32_t count)
+{
+    count = (count * 96) >> 7;
+    if (count > 55) return COLOR_RED;
+    if (count > 0) return WF_TRACE_COLOR;
+    return waveform_bg;
+}
+
+/* V10 style A: faint dotted guide lines across the empty background, every 3 stops (the rows a
+ * quarter, half and three quarters down: -3, -6 and -9 stops on the raw scale), like the
+ * histogram's long ticks */
+#define WF_GUIDE_COLOR COLOR_FILM_MUTED
+static inline int wf_guide(int color, int x)
+{
+    return (color == waveform_bg && !(x & 1)) ? WF_GUIDE_COLOR : color;
+}
+
+/* V10 waveform (small and Large), drawn into the box x,y,w,h:
+ *  - persistence: each raw scan is added to half of what was shown before, so the sparse
+ *    samples of one pass fill in into a solid trace (a trace settles in 2-3 passes);
+ *  - every source row is counted: when the box is shorter than the 120 rows, the rows that
+ *    land on one screen line are added together (before, only one of them was shown, so most
+ *    of the samples were lost and the trace looked speckled);
+ *  - brightness grades with how many samples land on a pixel (grey, light grey, white), like a
+ *    real scope; red stays for clipping only (the dense-area red is gone).
+ * The clip dots go in the top-right corner, the guides every 3 stops on the background. */
+static uint8_t * wf_persist = 0;
+static int wf_persist_seq = -1;
+
+static void wf_persist_update(void)
+{
+    if (!wf_persist)
+    {
+        wf_persist = malloc(WAVEFORM_WIDTH * WAVEFORM_HEIGHT);
+        if (!wf_persist) return;
+        bzero32(wf_persist, WAVEFORM_WIDTH * WAVEFORM_HEIGHT);
+        wf_persist_seq = -1;
+    }
+    if (!slim_wf_from_raw_scan)
+    {
+        memcpy(wf_persist, waveform, WAVEFORM_WIDTH * WAVEFORM_HEIGHT);   /* no raw: as it is */
+        return;
+    }
+    if (wf_persist_seq == wf_scan_seq) return;     /* this scan is in already */
+    wf_persist_seq = wf_scan_seq;
+    for (int i = 0; i < WAVEFORM_WIDTH * WAVEFORM_HEIGHT; i++)
+    {
+        int v = (wf_persist[i] >> 1) + waveform[i];
+        wf_persist[i] = MIN(v, 255);
+    }
+}
+
+static inline int wf_level_color(int sum)
+{
+    if (sum <= 0) return waveform_bg;
+    if (sum == 1) return COLOR_FILM_MUTED;
+    if (sum <= 3) return COLOR_FILM_DIM;
+    return WF_TRACE_COLOR;
+}
+
+static void waveform_draw_slim(int x, int y, int w, int h, int full)
+{
+    uint8_t * const bvram = bmp_vram();
+    if (!bvram || !waveform) return;
+    if (w < 32 || h < 16) return;
+    wf_persist_update();
+    if (!wf_persist) return;
+
+    /* columns with no samples borrow their left neighbour (no see-through gaps) */
+    {
+        int last = -1;
+        for (int c = 0; c < WAVEFORM_WIDTH; c++)
+        {
+            int any = 0;
+            for (int r = 0; r < WAVEFORM_HEIGHT && !any; r++)
+                any = wf_persist[c + r * WAVEFORM_WIDTH];
+            if (any || last < 0) last = c;
+            wf_col_src[c] = last;
+        }
+    }
+
+    waveform_touch_x = x; waveform_touch_y = y;
+    waveform_touch_w = w; waveform_touch_h = h;
+
+    static uint8_t col_of[1024];
+    int gw = MIN(w, 1024);
+    for (int ox = 0; ox < gw; ox++)
+        col_of[ox] = wf_col_src[ox * WAVEFORM_WIDTH / gw];
+
+    for (int oy = 0; oy < h; oy++)
+    {
+        int yb = y + oy;
+        if (yb < BMP_H_MINUS || yb >= BMP_H_PLUS) continue;
+        uint8_t * row = bvram + x + yb * BMPPITCH;
+        /* source rows (from the top) that land on this line */
+        int r0 = oy * WAVEFORM_HEIGHT / h;
+        int r1 = (oy + 1) * WAVEFORM_HEIGHT / h;
+        if (r1 <= r0) r1 = r0 + 1;
+        int guide = (oy == h / 4 || oy == h / 2 || oy == h * 3 / 4);
+        for (int ox = 0; ox < gw; ox++)
+        {
+            int col = col_of[ox], sum = 0;
+            for (int rr = r0; rr < r1; rr++)
+                sum += wf_persist[col + (WAVEFORM_HEIGHT - 1 - rr) * WAVEFORM_WIDTH];
+            int c = wf_level_color(sum);
+            row[ox] = guide ? wf_guide(c, ox) : c;
+        }
+    }
+
+    uint32_t threshold = MAX(waveform_clip_total / 100000, 1);
+    if (full)   /* inset from the frame line */
+        monitoring_clip_corner(x + w - 6, y + 6, waveform_clip_r > threshold,
+                               waveform_clip_g > threshold, waveform_clip_b > threshold);
+    else
+        monitoring_clip_corner(x + w, y, waveform_clip_r > threshold,
+                               waveform_clip_g > threshold, waveform_clip_b > threshold);
+}
+#endif
 
 /** Draw the waveform image into the bitmap framebuffer.
  *
@@ -1454,8 +1689,12 @@ waveform_draw_image(
 #endif
     }
 
+#ifndef CONFIG_SLIM_MENUS
     // Ensure that x_origin is quad-word aligned
     x_origin &= ~3;
+#endif
+    /* Slim writes pixel by pixel: no rounding, so it sits exactly where it
+     * is placed. */
     scale = COERCE(scale, 1, 2);
     
     uint8_t * const bvram = bmp_vram();
@@ -1472,6 +1711,10 @@ waveform_draw_image(
 
     int i, y;
 
+#ifdef CONFIG_SLIM_MENUS
+    waveform_build_col_src();
+#endif
+
     // vertical line up to the hist size
     for (int k = 0; k < WAVEFORM_FACTOR; k++)
     {
@@ -1487,10 +1730,15 @@ waveform_draw_image(
             int w = base_width;
             for( i=0 ; i<w; i++ )
             {
-                uint32_t count = WAVEFORM_UNSAFE( i / WAVEFORM_FACTOR, WAVEFORM_HEIGHT - y - 1);
+#ifdef CONFIG_SLIM_MENUS
+                int wcol = wf_col_src[i / WAVEFORM_FACTOR];
+#else
+                int wcol = i / WAVEFORM_FACTOR;
+#endif
+                uint32_t count = WAVEFORM_UNSAFE( wcol, WAVEFORM_HEIGHT - y - 1);
                 if (height < WAVEFORM_HEIGHT)
                 { // smooth it a bit to reduce aliasing; not perfect, but works.. sort of
-                    count += WAVEFORM_UNSAFE( i / WAVEFORM_FACTOR, WAVEFORM_HEIGHT - y - 1);
+                    count += WAVEFORM_UNSAFE( wcol, WAVEFORM_HEIGHT - y - 1);
                     //~ count /= 2;
                 }
                 // Scale to a grayscale
@@ -1500,20 +1748,20 @@ waveform_draw_image(
                 {
                     int y_up = WAVEFORM_HEIGHT - y - 2;
                     if (y_up >= 0)
-                        count += WAVEFORM_UNSAFE( i / WAVEFORM_FACTOR, y_up);
+                        count += WAVEFORM_UNSAFE( wcol, y_up);
                     count /= 2;
                     count = (count * 88) >> 7;
                     if( count > 45 )
                         count = COLOR_RED;
                     else if( count > 6 )
-                        count = COLOR_WHITE;
+                        count = WF_TRACE_COLOR;
                     else
                         count = waveform_bg;
                 }
                 else if( count > 55 )
                     count = COLOR_RED;
                 else if( count > 0 )
-                    count = COLOR_WHITE;
+                    count = WF_TRACE_COLOR;
                 else
                     count = waveform_bg;
 #else
@@ -1537,6 +1785,13 @@ waveform_draw_image(
                     count = waveform_bg; // transparent
 #endif
 
+#ifdef CONFIG_SLIM_MENUS
+                if (scale == 1)
+                {
+                    row[i] = count;
+                }
+                else
+#endif
                 if (scale == 1)
                 {
                     pixel |= (count << ((i & 3)<<3));
@@ -1556,8 +1811,22 @@ waveform_draw_image(
                 }
             }
         }
+#ifdef CONFIG_SLIM_MENUS
+        /* V10 style A: no border; the guide lines go over the empty background afterwards */
+#else
         bmp_draw_rect(60, x_origin-1, y_origin-1, draw_width+1, height+1);
+#endif
     }
+#ifdef CONFIG_SLIM_MENUS
+    for (int q = 1; q <= 3; q++)
+    {
+        int yb = y_origin + height * q / 4;
+        if (yb < BMP_H_MINUS || yb >= BMP_H_PLUS) continue;
+        uint8_t * row = bvram + x_origin + yb * pitch;
+        for (unsigned gx = 0; gx < draw_width; gx++)
+            row[gx] = wf_guide(row[gx], gx);
+    }
+#endif
     waveform_draw_clip_points(x_origin, y_origin, draw_width, height, scale);
 }
 #endif
@@ -2266,9 +2535,13 @@ draw_zebra_and_focus( int Z, int F );
 #define FB_MAXR 14
 #define FB_MAXBOX 30
 
-static uint8_t fb_lvl[FB_MAXR][FB_MAXC];    /* box size level drawn in each cell (0 = none, 1 = dot .. 4) */
+/* What is drawn, on the drawing grid: the measuring grid itself (Boxes I), or (Boxes II) a grid
+ * twice as fine, each measured cell split in four. */
+#define FBD_MAXR (FB_MAXR * 2)
+#define FBD_MAXC (FB_MAXC * 2)
+static uint8_t fb_lvl[FBD_MAXR][FBD_MAXC];  /* box size level drawn in each cell (0 = none, 1 = dot .. 4) */
 static int fb_valid = 0;
-static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;
+static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;   /* the drawing grid */
 
 static int fb_half_of(int lvl)
 {
@@ -2403,20 +2676,6 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int w = x2 - x1, h = y2 - y1;
     if (w < 40 || h < 30) { focus_boxes_clear(1); return; }
 
-    /* about 20 cells across the frame, whatever its size (S8 gets as many as A35) */
-    int cols = FB_MAXC;
-    int cell = w / cols;
-    int rows = h / MAX(cell, 1);
-    if (rows > FB_MAXR) { rows = FB_MAXR; cell = h / rows; cols = MIN(w / cell, FB_MAXC); }
-    if (cell < 8) { cell = 8; cols = MIN(w / cell, FB_MAXC); rows = MIN(h / cell, FB_MAXR); }
-    if (cols < 1 || rows < 1) { focus_boxes_clear(1); return; }
-    int gx0 = x1 + (w - cols * cell) / 2;
-    int gy0 = y1 + (h - rows * cell) / 2;
-
-    /* a new grid (other frame or size): forget the old boxes (erase them first) */
-    if (fb_valid && (gx0 != fb_x0 || gy0 != fb_y0 || cell != fb_cell || cols != fb_cols || rows != fb_rows))
-        focus_boxes_clear(1);
-
     struct vram_info * vr = get_yuv422_vram();
     if (!vr || !vr->vram || vr->width < 100 || vr->height < 100 || vr->pitch < vr->width * 2) { return; }
     {
@@ -2434,19 +2693,42 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int d = MAX(lw / 960, 1);       /* step across: 1 on the 720-wide LCD buffer, 2 at 1920 */
     int dv = 1;                     /* step down: 480 rows on the LCD, 540 in the HDMI field */
 
+    /* score of any screen rectangle (screen coordinates), and its edge count */
+    #define FB_MEASURE(bx, by, bw, bh, bands, score, n) do {                          \
+        int _lx0 = BM2LV_X(bx), _lx1 = BM2LV_X((bx) + (bw) - 1);                       \
+        int _ly0 = BM2LV_Y(by), _ly1 = BM2LV_Y((by) + (bh) - 1);                       \
+        if (field) { _ly0 /= 2; _ly1 /= 2; }                                           \
+        _lx0 = COERCE(_lx0, 0, lw - 1); _lx1 = COERCE(_lx1, 0, lw - 1);                \
+        _ly0 = COERCE(_ly0, 0, lh - 1); _ly1 = COERCE(_ly1, 0, lh - 1);                \
+        fb_cell_measure(lvb, pitch, _lx0, _lx1, _ly0, _ly1, d, dv, (bands), &(score), &(n)); \
+    } while (0)
+
+    /* about 20 cells across the frame, whatever its size (S8 gets as many as A35) */
+    int cols = FB_MAXC;
+    int cell = w / cols;
+    int rows = h / MAX(cell, 1);
+    if (rows > FB_MAXR) { rows = FB_MAXR; cell = h / rows; cols = MIN(w / cell, FB_MAXC); }
+    if (cell < 8) { cell = 8; cols = MIN(w / cell, FB_MAXC); rows = MIN(h / cell, FB_MAXR); }
+    if (cols < 1 || rows < 1) { focus_boxes_clear(1); return; }
+    int gx0 = x1 + (w - cols * cell) / 2;
+    int gy0 = y1 + (h - rows * cell) / 2;
+
+    /* the drawing grid: the same, or twice as fine (Boxes II) */
+    int fine = (fb_variant == 1);
+    int dcell = fine ? cell / 2 : cell;
+    int dcols = fine ? cols * 2 : cols, drows = fine ? rows * 2 : rows;
+
+    /* a new grid (other frame, size or mode): forget the old boxes (erase them first) */
+    if (fb_valid && (gx0 != fb_x0 || gy0 != fb_y0 || dcell != fb_cell || dcols != fb_cols || drows != fb_rows))
+        focus_boxes_clear(1);
+
     static uint8_t  rat[FB_MAXR][FB_MAXC];
     for (int r = 0; r < rows; r++)
     {
         for (int c = 0; c < cols; c++)
         {
-            int bx = gx0 + c * cell, by = gy0 + r * cell;
-            int lx0 = BM2LV_X(bx), lx1 = BM2LV_X(bx + cell - 1);
-            int ly0 = BM2LV_Y(by), ly1 = BM2LV_Y(by + cell - 1);
-            if (field) { ly0 /= 2; ly1 /= 2; }
-            lx0 = COERCE(lx0, 0, lw - 1); lx1 = COERCE(lx1, 0, lw - 1);
-            ly0 = COERCE(ly0, 0, lh - 1); ly1 = COERCE(ly1, 0, lh - 1);
             int score, n;
-            fb_cell_measure(lvb, pitch, lx0, lx1, ly0, ly1, d, dv, RECORDING ? 2 : 4, &score, &n);
+            FB_MEASURE(gx0 + c * cell, gy0 + r * cell, cell, cell, RECORDING ? 2 : 4, score, n);
             rat[r][c] = MIN(score, 99);
         }
     }
@@ -2471,25 +2753,30 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
 
-    /* each cell's size level from its own score (no comparison with the rest of the frame), with a
-     * little hysteresis so a box does not flicker between two sizes */
+    const uint8_t * steps = fb_steps;
+    int sure = FB_SURE;
+
+    /* each cell's size level from its score, with a little hysteresis so a box does not flicker
+     * between two sizes (the level drawn before is the parent's in Boxes II) */
     if (!fb_valid) memset(fb_lvl, 0, sizeof(fb_lvl));
+    static uint8_t prev_lvl[FB_MAXR][FB_MAXC];
+    if (!fb_valid) memset(prev_lvl, 0, sizeof(prev_lvl));
     static uint8_t lvl[FB_MAXR][FB_MAXC];
     for (int r = 0; r < rows; r++)
     {
         for (int c = 0; c < cols; c++)
         {
-            int v = sc[r][c], old = fb_lvl[r][c], L = 0;
-            while (L < 4 && v >= fb_steps[L]) L++;
-            if (old && L == old - 1 && v >= fb_steps[old - 1] - FB_HYST) L = old;  /* going down: 3 below the step */
-            if (L == old + 1 && v < fb_steps[old] + FB_HYST && old) L = old;      /* going up: 3 above the step */
-            if (L && v < FB_SURE)
+            int v = sc[r][c], old = prev_lvl[r][c], L = 0;
+            while (L < 4 && v >= steps[L]) L++;
+            if (old && L == old - 1 && v >= steps[old - 1] - FB_HYST) L = old;  /* going down: 3 below the step */
+            if (L == old + 1 && v < steps[old] + FB_HYST && old) L = old;      /* going up: 3 above the step */
+            if (L && v < sure)
             {
                 /* a neighbour must agree (one sharp cell alone is often noise or a glint) */
                 int ok = 0;
                 for (int rr = MAX(r - 1, 0); rr <= MIN(r + 1, rows - 1) && !ok; rr++)
                     for (int cc = MAX(c - 1, 0); cc <= MIN(c + 1, cols - 1); cc++)
-                        if ((rr != r || cc != c) && sc[rr][cc] >= FB_ON - FB_HYST) { ok = 1; break; }
+                        if ((rr != r || cc != c) && sc[rr][cc] >= steps[0] - FB_HYST) { ok = 1; break; }
                 if (!ok) L = 0;
             }
             lvl[r][c] = L;
@@ -2506,19 +2793,94 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             for (int c = 0; c < cols; c++)
             {
                 if (want[r][c] || !lvl[r][c]) continue;
-                int rank = sc[r][c] + (fb_lvl[r][c] ? FB_HYST : 0);
+                int rank = sc[r][c] + (prev_lvl[r][c] ? FB_HYST : 0);
                 if (rank > pick_v) { pick_v = rank; pick_r = r; pick_c = c; }
             }
         if (pick_r < 0) break;
         want[pick_r][pick_c] = 1;
     }
-
-    fb_x0 = gx0; fb_y0 = gy0; fb_cell = cell; fb_cols = cols; fb_rows = rows;
     for (int r = 0; r < rows; r++)
-    {
         for (int c = 0; c < cols; c++)
+            prev_lvl[r][c] = want[r][c] ? lvl[r][c] : 0;
+
+    /* the levels to draw on the drawing grid */
+    static uint8_t dl[FBD_MAXR][FBD_MAXC];
+    memset(dl, 0, sizeof(dl));
+    if (!fine)
+    {
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+                dl[r][c] = prev_lvl[r][c];
+    }
+    else
+    {
+        /* Boxes II: each in-focus cell is measured again as four quarters, and each quarter that
+         * is sharp itself gets its own (smaller) box; if none is, the sharpest quarter gets a dot */
+        static uint16_t qsm[FBD_MAXR][FBD_MAXC];
+        static uint8_t  qv[FBD_MAXR][FBD_MAXC];     /* each quarter's smoothed score, for the 2/3 cut */
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                if (!prev_lvl[r][c])
+                {
+                    for (int q = 0; q < 4; q++) qsm[2 * r + q / 2][2 * c + q % 2] = 0;
+                    continue;
+                }
+                int best_q = 0, best_v = -1, any = 0;
+                for (int q = 0; q < 4; q++)
+                {
+                    int qr = 2 * r + q / 2, qc = 2 * c + q % 2;
+                    int score, n;
+                    FB_MEASURE(gx0 + qc * dcell, gy0 + qr * dcell, dcell, dcell, RECORDING ? 2 : 4, score, n);
+                    int v8 = MIN(score, 99) * 8;
+                    int d8 = v8 - (int) qsm[qr][qc];
+                    if (!qsm[qr][qc] || score == 0 || d8 >= 80 || d8 <= -80) qsm[qr][qc] = v8;
+                    else qsm[qr][qc] = (int) qsm[qr][qc] + d8 / 4;
+                    int v = (qsm[qr][qc] + 4) / 8, old = fb_lvl[qr][qc], L = 0;
+                    while (L < 4 && v >= steps[L]) L++;
+                    if (old && L == old - 1 && v >= steps[old - 1] - FB_HYST) L = old;
+                    if (L == old + 1 && v < steps[old] + FB_HYST && old) L = old;
+                    dl[qr][qc] = L;
+                    qv[qr][qc] = MIN(v, 99);
+                    if (L) any = 1;
+                    if (v > best_v) { best_v = v; best_q = q; }
+                }
+                if (!any) dl[2 * r + best_q / 2][2 * c + best_q % 2] = 1;
+            }
+
         {
-            int L = want[r][c] ? lvl[r][c] : 0;
+            /* Boxes II: keep only the sharpest two thirds of those boxes (rounded
+             * up); a box already on screen counts FB_HYST points sharper, so the cut does not flicker */
+            static uint16_t cnt[100 + FB_HYST];
+            memset(cnt, 0, sizeof(cnt));
+            int total = 0;
+            for (int r = 0; r < drows; r++)
+                for (int c = 0; c < dcols; c++)
+                    if (dl[r][c]) { cnt[qv[r][c] + (fb_lvl[r][c] ? FB_HYST : 0)]++; total++; }
+            int keep = (total * 2 + 2) / 3;
+            /* the lowest rank still kept in full, and how many of the next rank down fit */
+            int kept = 0, cut = 100 + FB_HYST - 1;
+            while (cut > 0 && kept + cnt[cut] <= keep) kept += cnt[cut--];
+            int partial = keep - kept;                  /* of rank 'cut', in scan order */
+            for (int r = 0; r < drows; r++)
+                for (int c = 0; c < dcols; c++)
+                {
+                    if (!dl[r][c]) continue;
+                    int rank = qv[r][c] + (fb_lvl[r][c] ? FB_HYST : 0);
+                    if (rank > cut) continue;
+                    if (rank == cut && partial > 0) { partial--; continue; }
+                    dl[r][c] = 0;
+                }
+        }
+    }
+    #undef FB_MEASURE
+
+    fb_x0 = gx0; fb_y0 = gy0; fb_cell = dcell; fb_cols = dcols; fb_rows = drows;
+    for (int r = 0; r < drows; r++)
+    {
+        for (int c = 0; c < dcols; c++)
+        {
+            int L = dl[r][c];
             if (L != fb_lvl[r][c])
             {
                 if (fb_lvl[r][c]) fb_box(c, r, fb_lvl[r][c], COLOR_EMPTY);
@@ -3180,6 +3542,126 @@ int get_spot_focus(int dxb)
 
 #ifdef FEATURE_SPOTMETER
 
+#ifdef CONFIG_SLIM_MENUS
+/* (style A: see spotmeter_slim_step) V10 Spot Meter: a raw stop meter, like a handheld light meter.  It reads the raw sensor data in a
+ * small square (the focus point, or the centre) and shows how many stops brighter or darker than
+ * middle grey it is: 0.0 is middle grey, +1.5 is 1 1/2 stops brighter, -2.0 two stops darker.
+ * Middle grey is a fixed point SM_GREY below raw clipping: 18 % grey when the raw is developed with
+ * clipping at 1.0 (MLV App, Resolve, at exposure 0), which is log2(1 / 0.18) = 2.47 stops.  So the
+ * reading never depends on Picture Style or the preview.  The green channel is read (most of the
+ * brightness), and a red / green / blue dot shows when that channel reaches raw clipping (the same rule
+ * as the histogram's clip dots).  No raw data (H.264, a menu, the x10 view): no reading. */
+#define SM_GREY_X100 247        /* middle grey, in 1/100 stops below raw clipping */
+#define SM_HALF      8          /* the square: 17 x 17 screen pixels */
+#define SM_REFRESH   250        /* ms */
+
+static int sm_drawn = 0;
+static int sm_sx, sm_sy;                    /* square centre (screen) */
+static int sm_bx, sm_by, sm_bw, sm_bh;      /* label box */
+
+static void sm_restore(int x, int y, int w, int h)
+{
+    if (!film_canvas_restore_area(x, y, w, h))
+        bmp_fill(COLOR_EMPTY, x, y, w, h);
+}
+
+static void spotmeter_slim_hide(void)
+{
+    if (!sm_drawn) return;
+    sm_drawn = 0;
+    sm_restore(sm_sx - SM_HALF - 1, sm_sy - SM_HALF - 1, 2 * SM_HALF + 3, 2 * SM_HALF + 3);
+    sm_restore(sm_bx, sm_by, sm_bw, sm_bh);
+}
+
+/* raw reading of the square: 1/100 stops from middle grey, *clip = clipped channels (1 R, 2 G, 4 B);
+ * returns 0 when there is no raw data to read */
+static int spotmeter_slim_read(int xcb, int ycb, int * stops100, int * clip)
+{
+    if (!can_use_raw_overlays() || !raw_update_params() || !raw_overlay_calibration_ready()) return 0;
+    int white = raw_info.white_level;
+    if (white > 16383) white = 15000;
+    int xcr = BM2RAW_X(xcb), ycr = BM2RAW_Y(ycb);
+    int dxr = MAX(BM2RAW_DX(SM_HALF), 4), dyr = MAX(BM2RAW_DY(SM_HALF), 2);
+    int64_t sum = 0; int n = 0, c = 0;
+    for (int y = (ycr - dyr) & ~1; y <= ycr + dyr; y += 2)
+    {
+        if (y < raw_info.active_area.y1 + 2 || y > raw_info.active_area.y2 - 2) continue;
+        for (int x = (xcr - dxr) & ~7; x <= xcr + dxr; x += 8)    /* one sample per 8-pixel block */
+        {
+            if (x < raw_info.active_area.x1 || x > raw_info.active_area.x2 - 8) continue;
+            int g = raw_green_pixel_dark(x, y);
+            if (raw_red_pixel_dark(x, y) >= white)  c |= 1;
+            if (g >= white)                         c |= 2;
+            if (raw_blue_pixel_dark(x, y) >= white) c |= 4;
+            sum += g; n++;
+        }
+    }
+    if (!n) return 0;
+    int g = (int) (sum / n);
+    *stops100 = (int) (raw_to_ev(g) * 100.0f) + SM_GREY_X100;
+    *clip = c;
+    return 1;
+}
+
+static void spotmeter_slim_step(void)
+{
+    if (gui_menu_shown() || !lv || !get_global_draw() || lv_dispsize == 10 || digic_zoom_overlay_enabled())
+    {
+        if (!gui_menu_shown()) spotmeter_slim_hide(); else sm_drawn = 0;   /* a menu repaints the screen */
+        return;
+    }
+
+    /* where: the focus point (1x view), else the centre of the picture */
+    int xcb = os.x0 + os.x_ex / 2, ycb = os.y0 + os.y_ex / 2;
+    if (spotmeter_position == 1 && lv_dispsize == 1)
+    {
+        int ax = 360, ay = 240;
+        get_afframe_pos(720, 480, &ax, &ay);
+        xcb = N2BM_X(ax); ycb = N2BM_Y(ay);
+    }
+    xcb = COERCE(xcb, os.x0 + 50, os.x_max - 50);
+    ycb = COERCE(ycb, os.y0 + 50, os.y_max - 50);
+
+    int v100 = 0, clip = 0;
+    int ok = spotmeter_slim_read(xcb, ycb, &v100, &clip);
+
+    /* steadier: averaged over the last few readings, but a change of half a stop is taken at once */
+    static int s100 = 0, have = 0;
+    if (!ok) have = 0;
+    else if (!have || ABS(v100 - s100) >= 50) { s100 = v100; have = 1; }
+    else s100 += (v100 - s100) / 2;
+
+    char txt[8];
+    int t = 0;
+    if (!ok) snprintf(txt, sizeof(txt), "--");
+    else
+    {
+        t = COERCE((s100 >= 0 ? s100 + 5 : s100 - 5) / 10, -99, 99);   /* tenths, rounded */
+        snprintf(txt, sizeof(txt), "%s%d.%d", t > 0 ? "+" : t < 0 ? "-" : "", ABS(t) / 10, ABS(t) % 10);
+    }
+
+    /* V10 style A, like the graphs: no border; the reading on the see-through box, and clipping as
+     * the same small red / green / blue dots in the top-right corner (a -3..+3 scale was tried and
+     * removed). */
+    int fnt = FONT(FONT_MED, COLOR_WHITE, COLOR_BG);
+    int tw = bmp_string_width(fnt, "-0.0");
+    int dots_w = 3 * (2 * MONITOR_CLIP_R + 3) + 3;
+    int bw = 6 + tw + 6 + dots_w;
+    int bh = font_med.height + 4;
+    int bx = xcb - bw / 2, by = ycb + SM_HALF + 6;
+
+    if (sm_drawn && (xcb != sm_sx || ycb != sm_sy || bw != sm_bw)) spotmeter_slim_hide();
+    sm_sx = xcb; sm_sy = ycb; sm_bx = bx; sm_by = by; sm_bw = bw; sm_bh = bh;
+
+    bmp_draw_rect(COLOR_WHITE, xcb - SM_HALF, ycb - SM_HALF, 2 * SM_HALF, 2 * SM_HALF);
+    bmp_fill(COLOR_BG, bx, by, bw, bh);
+    bmp_printf(fnt, bx + 6 + tw - bmp_string_width(fnt, txt), by + 2, "%s", txt);   /* right-aligned digits */
+
+    monitoring_clip_corner(bx + bw, by, clip & 1, clip & 2, clip & 4);
+    sm_drawn = 1;
+}
+#endif
+
 static int spot_prev_xcb = 0;
 static int spot_prev_ycb = 0;
 static int spotmeter_dirty = 0;
@@ -3189,6 +3671,9 @@ static int spotmeter_dirty = 0;
 void
 spotmeter_erase()
 {
+#ifdef CONFIG_SLIM_MENUS
+    return;     /* the raw Spot Meter moves itself to the new focus point at its next reading */
+#endif
     if (!spotmeter_dirty) return;
     spotmeter_dirty = 0;
 
@@ -3222,6 +3707,10 @@ static int spotmeter_playback_offset_y = 0;
 
 static void spotmeter_step()
 {
+#ifdef CONFIG_SLIM_MENUS
+    spotmeter_slim_step();
+    return;
+#endif
     if (gui_menu_shown()) return;
     if (!get_global_draw()) return;
     if (digic_zoom_overlay_enabled()) return; // incorrect readings
@@ -3564,12 +4053,12 @@ struct menu_entry zebra_menus[] = {
         .priv           = &focus_assist_mode,
         .select         = slim_focus_assist_select,
         .min            = 0,
-        .max            = FOCUS_ASSIST_BOXES,
+        .max            = FOCUS_ASSIST_LAST,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)", "Focus Boxes"),
+        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "Boxes I", "Boxes II"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "Focus Boxes: white boxes on the parts of the frame in focus.",
+        .help2 = "Boxes I / II: white boxes on the parts in focus (II: smaller, finer).",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
@@ -3646,13 +4135,14 @@ struct menu_entry zebra_menus[] = {
     {
         .name = "Histogram",
         .priv       = &hist_draw,
+        .select     = hist_slim_select,
         .max = MONITOR_PERFORMANCE,
         .icon_type = IT_DICE,
         .choices = CHOICES("OFF", "ON"),
         .update     = monitoring_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW luma histogram on a linear scale.",
-        .help2 = "Off: disabled. On: performance refresh.",
+        .help = "RAW luma histogram. ON with an arrow: the corner it sits in.",
+        .help2 = "Left/Right: OFF, then each free corner of the frame.",
     },
 #else
     {
@@ -3725,7 +4215,7 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Exposure aid: display brightness from a small spot.",
+        .help = "Raw stops from middle grey at the focus point (0.0 = grey; dots = clipped).",
         .help2 = "Dial L/R toggles ON/OFF.",
     },
 #else
@@ -3771,7 +4261,11 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_FALSE_COLOR
 #ifdef CONFIG_SLIM_MENUS
     {
+        /* V10: False Color removed from Slim (it reads Canon's processed preview, not the raw,
+         * so it cannot be trusted for raw exposure, like the zebras).  Kept hidden so nothing
+         * can turn it on. */
         .name = "False Color",
+        .shidden    = 1,
         .priv       = &falsecolor_draw,
         .max = 1,
         .icon_type = IT_BOOL,
@@ -3810,13 +4304,14 @@ struct menu_entry zebra_menus[] = {
     {
         .name = "Waveform",
         .priv       = &waveform_draw,
+        .select     = wf_slim_select,
         .max = MONITOR_PERFORMANCE,
         .icon_type = IT_DICE,
         .choices = CHOICES("OFF", "ON"),
         .update     = monitoring_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW luma waveform (same scale as histogram).",
-        .help2 = "Off: disabled. On: performance refresh.",
+        .help = "RAW luma waveform. ON with an arrow: the corner it sits in.",
+        .help2 = "Left/Right: OFF, then each free corner of the frame.",
     },
 #else
     {
@@ -3844,7 +4339,10 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_ZEBRA
 #ifdef CONFIG_SLIM_MENUS
     {
+        /* V10: no Zebras row (not reliable for RAW exposure; the clip dots
+         * and the waveform are).  Kept hidden so nothing can turn it on. */
         .name = "Zebras",
+        .shidden    = 1,
         .priv       = &zebra_draw,
         .max = ZEBRA_MODE_MAX,
         .icon_type = IT_DICE,
@@ -3926,14 +4424,15 @@ struct menu_entry zebra_menus[] = {
     },
 #endif
     #endif
-    #ifdef FEATURE_CROPMARKS
+    /* Slim (V10): no Cropmarks row in Monitoring; the film frame stays. */
+    #if defined(FEATURE_CROPMARKS) && !defined(CONFIG_SLIM_MENUS)
     MENU_PLACEHOLDER("Cropmarks"),
     #endif
     #ifdef CONFIG_SLIM_MENUS
     MENU_PLACEHOLDER("B&W Preview"),
     #endif
     #ifdef FEATURE_FOCUS_PEAK
-#ifdef CONFIG_SLIM_MENUS
+#if 0   /* Slim (V10): LUT Preview removed from Monitoring (session-only, so it stays off) */
     {
         .name = "LUT Preview",
         .priv = &lut_preview,
@@ -4704,6 +5203,281 @@ int should_draw_bottom_graphs()
     return 0;
 }
 
+#ifdef CONFIG_SLIM_MENUS
+/* Slim Live View placement of the Histogram and the Waveform: each sits in
+ * its own corner of the film frame (inside the picture), GRAPH_EDGE px in from
+ * the frame edges and clear of the info bars.  Corners: 0 bottom right,
+ * 1 top right, 2 top left, 3 bottom left; a double tap moves a graph to the
+ * next corner counter-clockwise, never onto the other graph's corner. */
+#define GRAPH_EDGE 15
+
+static int graph_hist_corner(void)
+{
+#ifdef FEATURE_HISTOGRAM
+    if (monitoring_enabled(hist_draw)) return COERCE(hist_corner, 0, 3);
+#endif
+    return -1;
+}
+
+static int graph_wf_corner(void)
+{
+    if (!monitoring_enabled(waveform_draw)) return -1;
+    int c = COERCE(wf_corner, 0, 3);
+    if (c == graph_hist_corner()) c = (c + 1) & 3;   /* never share a corner */
+    return c;
+}
+
+/* Next free corner counter-clockwise from `c`, skipping `taken` (-1: none). */
+static int graph_next_corner(int c, int taken)
+{
+    int n = (COERCE(c, 0, 3) + 1) & 3;
+    if (n == taken) n = (n + 1) & 3;
+    return n;
+}
+
+/* Place a graph.  ext_* describe everything it draws relative to its origin
+ * (border, clip dots): ext_l/ext_t px to the left/above, ext_w x ext_h in
+ * all.  Returns the origin; the visible box then sits GRAPH_EDGE px from
+ * the frame edges in that corner, whichever graph it is. */
+static void graph_slim_place(int corner, int ext_l, int ext_t, int ext_w, int ext_h,
+                             int * px, int * py)
+{
+    int bar_top = get_ml_topbar_pos() + 32;   /* first row under the top bar */
+    int bar_bot = get_ml_bottombar_pos();     /* first row of the bottom bar */
+    int x1, y1, x2, y2;
+    if (!film_canvas_current_rect(&x1, &y1, &x2, &y2) || x2 <= x1 || y2 <= y1)
+    {
+        x1 = os.x0; x2 = os.x_max - 1;
+        y1 = bar_top; y2 = bar_bot - 1;
+    }
+    /* stay clear of the info bars when the frame runs under them */
+    y1 = MAX(y1, bar_top);
+    y2 = MIN(y2, bar_bot - 1);
+
+    int right  = (corner == 0 || corner == 1);
+    int bottom = (corner == 0 || corner == 3);
+
+    int bx = right ? (x2 + 1 - GRAPH_EDGE - ext_w) : (x1 + GRAPH_EDGE);
+    int by = bottom ? (y2 + 1 - GRAPH_EDGE - ext_h) : (y1 + GRAPH_EDGE);
+
+    int x = bx + ext_l;   /* exact: the graphs are not rounded to 4 px any more */
+    int y = by + ext_t;
+
+    /* (on HDMI the picture can reach left of x = 0: BMP_W_MINUS is the limit) */
+    *px = COERCE(x, BMP_W_MINUS + ext_l, BMP_W_PLUS - ext_w + ext_l);
+    *py = COERCE(y, BMP_H_MINUS + ext_t, BMP_H_PLUS - ext_h + ext_t);
+}
+
+/* Remember where a graph was drawn.  When it moves or changes size, paint the
+ * old spot back exactly as the film frame shows it (black mask, white line,
+ * clear picture) so nothing of the mask or the line goes missing. */
+struct graph_fp { int x, y, w, h, dirty, ox, oy, ow, oh; };
+static struct graph_fp hist_fp = { .x = -1 };
+static struct graph_fp wf_fp   = { .x = -1 };
+
+static void graph_footprint(struct graph_fp * f, int x, int y, int w, int h)
+{
+    if (f->x >= 0 && (x != f->x || y != f->y || w != f->w || h != f->h))
+    {
+        if (f->dirty)   /* an older spot still waiting: try it first */
+            film_canvas_restore_area(f->ox, f->oy, f->ow, f->oh);
+        f->dirty = 1;
+        f->ox = f->x; f->oy = f->y; f->ow = f->w; f->oh = f->h;
+    }
+    f->x = x; f->y = y; f->w = w; f->h = h;
+
+    if (f->dirty)
+    {
+        /* waits (the graph is redrawn on top right after) until the frame is
+         * known and current; never falls back to a see-through hole */
+        if (film_canvas_restore_area(f->ox, f->oy, f->ow, f->oh))
+        {
+            f->dirty = 0;
+            lens_display_set_dirty();   /* info bars / REC border, if touched */
+        }
+    }
+}
+
+/* Drawn somewhere the footprint must not follow (menu, playback): forget it. */
+static void graph_footprint_forget(struct graph_fp * f)
+{
+    f->x = -1;
+    f->dirty = 0;
+}
+
+/* Waveform taps, same as the histogram: one tap enlarges/shrinks (after the
+ * double-tap window), two quick taps move it to the next corner. */
+#define WF_TAP_WINDOW_MS 350
+static int wf_tap_pending;
+static int wf_tap_time;
+
+static void waveform_touch_tap(void)
+{
+    int now = get_ms_clock();
+    if (wf_tap_pending && now - wf_tap_time <= WF_TAP_WINDOW_MS)
+    {
+        wf_tap_pending = 0;
+        wf_corner = graph_next_corner(graph_wf_corner(), graph_hist_corner());
+    }
+    else
+    {
+        wf_tap_pending = 1;
+        wf_tap_time = now;
+    }
+}
+
+static void waveform_touch_poll(void)
+{
+    if (wf_tap_pending && get_ms_clock() - wf_tap_time > WF_TAP_WINDOW_MS)
+    {
+        wf_tap_pending = 0;
+        wf_full = !wf_full;
+        waveform_touch_expanded = 0;
+        /* only one graph enlarged at a time */
+        if (wf_full) histogram_touch_shrink();
+    }
+}
+
+/* Monitoring rows Histogram / Waveform: Left/Right steps OFF, ON (bottom
+ * right), ON (top right), ON (top left), ON (bottom left), skipping the
+ * corner the other graph is in.  The value always reads ON; the menu draws
+ * a corner arrow after it on the selected row (monitoring_menu_corner).
+ * Same corner setting as the LCD double tap. */
+static int graph_menu_step(int pos, int delta, int taken)
+{
+    for (int k = 0; k < 5; k++)
+    {
+        pos = (pos + (delta < 0 ? 4 : 1)) % 5;
+        if (pos == 0 || pos - 1 != taken) break;
+    }
+    return pos;
+}
+
+static MENU_SELECT_FUNC(hist_slim_select)
+{
+#ifdef FEATURE_HISTOGRAM
+    int pos = monitoring_enabled(hist_draw) ? 1 + COERCE(hist_corner, 0, 3) : 0;
+    pos = graph_menu_step(pos, delta, graph_wf_corner());
+    if (pos == 0)
+        hist_draw = MONITOR_OFF;
+    else
+    {
+        hist_corner = pos - 1;
+        hist_draw = MONITOR_PERFORMANCE;
+    }
+#endif
+}
+
+static MENU_SELECT_FUNC(wf_slim_select)
+{
+    int pos = monitoring_enabled(waveform_draw) ? 1 + graph_wf_corner() : 0;
+    pos = graph_menu_step(pos, delta, graph_hist_corner());
+    if (pos == 0)
+        waveform_draw = MONITOR_OFF;
+    else
+    {
+        wf_corner = pos - 1;
+        waveform_draw = MONITOR_PERFORMANCE;
+    }
+}
+
+/* For the menu: the corner (0..3) of the graph this row turns on, or -1. */
+int monitoring_menu_corner(struct menu_entry * e)
+{
+    if (!e) return -1;
+#ifdef FEATURE_HISTOGRAM
+    if (e->priv == &hist_draw)
+        return graph_hist_corner();
+#endif
+    if (e->priv == &waveform_draw)
+        return graph_wf_corner();
+    return -1;
+}
+
+/* INFO button (Settings > INFO Button = Histogram / Waveform), for HDMI
+ * where there is no touch screen:
+ *   Histogram: OFF -> ON -> Large -> OFF
+ *   Waveform:  OFF -> ON -> Large -> OFF
+ * Only one graph is enlarged at a time. */
+/* INFO / SET shortcut to one Focus Assist mode: on, and pressed again back to whatever Focus
+ * Assist was before (OFF if it was this mode already) */
+static int focus_assist_before_shortcut = FOCUS_ASSIST_OFF;
+static void focus_assist_shortcut(int mode)
+{
+    if (focus_assist_mode != mode)
+    {
+        focus_assist_before_shortcut = focus_assist_mode;
+        focus_assist_mode = mode;
+    }
+    else
+    {
+        int back = focus_assist_before_shortcut;
+        focus_assist_mode = (back == mode) ? FOCUS_ASSIST_OFF : back;
+    }
+    slim_focus_assist_apply_mode();
+    if (!focus_boxes) redraw();
+}
+
+/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 Boxes I, 4 Boxes II, 5 Spot Meter
+ * (on / off) */
+void monitoring_info_cycle(int tool)
+{
+    if (tool == 3 || tool == 4)
+    {
+        focus_assist_shortcut(tool == 3 ? FOCUS_ASSIST_BOXES : FOCUS_ASSIST_BOXES_II);
+        return;
+    }
+#ifdef FEATURE_SPOTMETER
+    if (tool == 5)
+    {
+        spotmeter_draw = !spotmeter_draw;
+        return;
+    }
+#endif
+    if (tool == 1)
+    {
+#ifdef FEATURE_HISTOGRAM
+        if (!monitoring_enabled(hist_draw))
+        {
+            histogram_touch_shrink();
+            hist_draw = MONITOR_PERFORMANCE;
+        }
+        else if (histogram_touch_scale() == 1)
+        {
+            wf_full = 0;
+            histogram_touch_set_expanded(1);
+        }
+        else
+        {
+            hist_draw = MONITOR_OFF;
+            histogram_touch_shrink();
+            redraw();
+        }
+#endif
+    }
+    else if (tool == 2)
+    {
+        if (!monitoring_enabled(waveform_draw))
+        {
+            wf_full = 0;
+            waveform_draw = MONITOR_PERFORMANCE;
+        }
+        else if (!wf_full)
+        {
+            wf_full = 1;
+            histogram_touch_shrink();
+        }
+        else
+        {
+            waveform_draw = MONITOR_OFF;
+            wf_full = 0;
+            redraw();
+        }
+    }
+}
+#endif
+
+
 void draw_histogram_and_waveform(int allow_play)
 {
 #ifdef CONFIG_SLIM_MENUS
@@ -4737,10 +5511,65 @@ void draw_histogram_and_waveform(int allow_play)
     int hist_scale = histogram_touch_scale();
     int waveform_scale = waveform_touch_expanded ? 2 : 1;
 
+#if defined(CONFIG_SLIM_MENUS) && defined(FEATURE_WAVEFORM)
+    /* Slim waveform box first: when it shrinks back from Large, the
+     * frame is repainted under it before the histogram is drawn again. */
+    int wf_slim = 0, wf_x = 0, wf_y = 0, wf_w = 0, wf_h = 0;
+    if (monitoring_enabled(waveform_draw))
+    {
+        extern int console_visible;
+        waveform_touch_poll();
+        if (lv && !gui_menu_shown() && !console_visible &&
+            WAVEFORM_FACTOR == 1 && !WAVEFORM_FULLSCREEN)
+        {
+            wf_slim = 1;
+            {
+                /* Large: twice the size (360 x 108), in the same corner, like the histogram */
+                int ww = WAVEFORM_WIDTH * (wf_full ? 2 : 1), wh = 54 * (wf_full ? 2 : 1);
+                /* 1 px margin all round (where the border used to be) */
+                graph_slim_place(graph_wf_corner(), 1, 1, ww + 2, wh + 2, &wf_x, &wf_y);
+                wf_w = ww; wf_h = wh;
+                BMP_LOCK( graph_footprint(&wf_fp, wf_x - 1, wf_y - 1, ww + 2, wh + 2); )
+            }
+        }
+        else
+            graph_footprint_forget(&wf_fp);
+    }
+    else
+        wf_full = 0;   /* turned off: comes back small */
+#endif
+
 #ifdef FEATURE_HISTOGRAM
     if( monitoring_enabled(hist_draw) && !WAVEFORM_FULLSCREEN)
     {
         extern int console_visible;
+#ifdef CONFIG_SLIM_MENUS
+        int hist_tap = histogram_touch_poll();
+        if (hist_tap == 2)
+        {
+            int wfc = graph_wf_corner();
+            hist_corner = graph_next_corner(hist_corner, wfc);
+        }
+        hist_scale = histogram_touch_scale();
+#ifdef FEATURE_WAVEFORM
+        /* only one graph enlarged at a time */
+        if (hist_tap == 1 && hist_scale == 2) wf_full = 0;
+#endif
+        if (lv && !gui_menu_shown() && !console_visible)
+        {
+            int hw = HIST_WIDTH * hist_scale, hh = hist_height * hist_scale;
+            int hx, hy;
+            /* border: 1 px all round (the bottom one is inside hh) */
+            graph_slim_place(COERCE(hist_corner, 0, 3), 1, 1, hw + 2, hh + 2, &hx, &hy);
+            BMP_LOCK(
+                graph_footprint(&hist_fp, hx - 1, hy - 1, hw + 2, hh + 2);
+                hist_draw_image(hx, hy, hist_scale);
+            )
+        }
+        else
+        {
+            graph_footprint_forget(&hist_fp);
+#endif
         #ifdef CONFIG_4_3_SCREEN
         if (PLAY_OR_QR_MODE)
             BMP_LOCK( hist_draw_image( os.x0 + 500,  1, hist_scale); )
@@ -4758,6 +5587,9 @@ void draw_histogram_and_waveform(int allow_play)
         else
             BMP_LOCK( hist_draw_image( os.x_max - HIST_WIDTH * hist_scale - 5,
                                        os.y0 + 100, hist_scale); )
+#ifdef CONFIG_SLIM_MENUS
+        }
+#endif
     }
 #endif
 
@@ -4769,6 +5601,14 @@ void draw_histogram_and_waveform(int allow_play)
 #ifdef FEATURE_WAVEFORM
     if (monitoring_enabled(waveform_draw))
     {
+#ifdef CONFIG_SLIM_MENUS
+        if (wf_slim)
+        {
+            BMP_LOCK( waveform_draw_slim(wf_x, wf_y, wf_w, wf_h, 0); )
+        }
+        else
+        {
+#endif
         #ifdef CONFIG_4_3_SCREEN
         if (PLAY_OR_QR_MODE && WAVEFORM_FACTOR == 1)
             BMP_LOCK( waveform_draw_image( os.x0 + 100,  1,
@@ -4794,6 +5634,9 @@ void draw_histogram_and_waveform(int allow_play)
             BMP_LOCK( waveform_draw_image( os.x0 + (WAVEFORM_FULLSCREEN ? 0 : 4),
                                             os.y_max - WAVEFORM_HEIGHT * WAVEFORM_FACTOR * waveform_scale - WAVEFORM_OFFSET,
                                             WAVEFORM_HEIGHT * WAVEFORM_FACTOR * waveform_scale, waveform_scale ); )
+#ifdef CONFIG_SLIM_MENUS
+        }
+#endif
     }
 #endif
 
@@ -4902,7 +5745,8 @@ static void focus_boxes_task(void * unused)
         msleep(ext_monitor_hdmi ? 60 : 40);
         /* from the saved setting: the init function runs before the config file is read, so
          * focus_boxes set there was always 0 after a restart (V10 test 6) */
-        focus_boxes = (focus_assist_mode == FOCUS_ASSIST_BOXES);
+        focus_boxes = focus_boxes_mode_of(focus_assist_mode);
+        fb_variant = fb_variant_of(focus_assist_mode);
         if (!focus_boxes && !fb_valid) { msleep(200); continue; }
         int now = get_ms_clock();
         int disp = (ext_monitor_hdmi ? 1 : 0) | (hdmi_code << 1) | (EXT_MONITOR_CONNECTED ? 0x100 : 0);
@@ -4915,6 +5759,7 @@ static void focus_boxes_task(void * unused)
         was_lv = lv;
         if (!lv && !lv_paused) { fb_valid = 0; continue; }  /* left Live View: the screen is redrawn */
         if (now < settle_until) continue;
+        if (WF_FULL_ACTIVE) { fb_valid = 0; continue; }   /* under the full-screen waveform */
         BMP_LOCK( focus_boxes_step(); )
     }
 }
@@ -5226,6 +6071,11 @@ livev_hipriority_task( void* unused )
             display_filter_step(k);
             #endif
             
+            if (WF_FULL_ACTIVE)
+            {
+                /* full-screen waveform: no zebras, false color or focus aids over it */
+            }
+            else
             #ifdef FEATURE_FALSE_COLOR
             if (falsecolor_draw)
             {
@@ -5248,8 +6098,16 @@ livev_hipriority_task( void* unused )
         #ifdef FEATURE_SPOTMETER
         // update spotmeter every second, not more often than that
         static int spotmeter_aux = 0;
-        if (spotmeter_draw && should_run_polling_action(1000, &spotmeter_aux))
+#ifdef CONFIG_SLIM_MENUS
+        /* raw Spot Meter: 4 readings a second; erased when turned off */
+        if (!spotmeter_draw || WF_FULL_ACTIVE)
+            BMP_LOCK( spotmeter_slim_hide(); )
+        else if (should_run_polling_action(SM_REFRESH, &spotmeter_aux))
+            BMP_LOCK( spotmeter_step(); )
+#else
+        if (spotmeter_draw && !WF_FULL_ACTIVE && should_run_polling_action(1000, &spotmeter_aux))
             BMP_LOCK( if (lv) spotmeter_step(); )
+#endif
         #endif
 
         #ifdef CONFIG_ELECTRONIC_LEVEL
@@ -5302,7 +6160,14 @@ static void loprio_sleep()
         (monitoring_enabled(waveform_draw) && monitoring_precision(waveform_draw));
     /* Histogram, waveform and similar low-priority overlays need not run
      * at their idle cadence while the recorder is writing frames. */
-    msleep(RECORDING ? 250 : (fast_refresh ? 100 : 200));
+    (void) fast_refresh;
+    /* This sleep runs twice per overlay pass.  With Histogram or Waveform on:
+     * about 10 refreshes a second in standby, 4 while recording (was 2.5
+     * and 2).  Otherwise the old pace. */
+    if (monitoring_enabled(hist_draw) || monitoring_enabled(waveform_draw))
+        msleep(RECORDING ? 125 : 50);
+    else
+        msleep(RECORDING ? 250 : 200);
 #else
     msleep(200);
 #endif
@@ -5349,6 +6214,11 @@ livev_lopriority_task( void* unused )
             continue;
         }
 
+#ifdef CONFIG_SLIM_MENUS
+        /* V10: with the histogram or waveform on, one sleep per pass in standby (about twice as
+         * many refreshes); while recording, the same as before */
+        if (RECORDING || !(monitoring_enabled(hist_draw) || monitoring_enabled(waveform_draw)))
+#endif
         loprio_sleep();
 
         if (!gui_menu_shown())
@@ -5403,13 +6273,25 @@ void update_disp_mode_params_from_bits()
                     disp_mode == 3 ? disp_mode_c : disp_mode_x;
 
     int global_draw_0    = bits & (1<<0) ? 1 : 0;
+#ifdef CONFIG_SLIM_MENUS
+    zebra_draw           = 0;   /* V10: zebras removed */
+#else
     zebra_draw           = bits & (1<<1) ? 1 : 0;
+#endif
 #ifdef FEATURE_HISTOGRAM
     hist_draw            = bits & (1<<2) ? 1 : 0;
 #endif
+#ifdef CONFIG_SLIM_MENUS
+    crop_enabled         = 0;   /* no Cropmarks row in Slim */
+#else
     crop_enabled         = bits & (1<<3) ? 1 : 0;
+#endif
     waveform_draw        = bits & (1<<4) ? 1 : 0;
+#ifdef CONFIG_SLIM_MENUS
+    falsecolor_draw      = 0;   /* V10: False Color removed */
+#else
     falsecolor_draw      = bits & (1<<5) ? 1 : 0;
+#endif
     spotmeter_draw       = bits & (1<<6) ? 1 : 0;
     int global_draw_1    = bits & (1<<7) ? 1 : 0;
     focus_peaking        = bits & (1<<8) ? 1 : 0;
@@ -5573,7 +6455,7 @@ int handle_overlays_playback(struct event * event)
 static void zebra_init()
 {
 #ifdef CONFIG_SLIM_MENUS
-    /* Keep LiveView overlays available; use Movie → Kill Global Draw for rec. */
+    /* Keep LiveView overlays available; use Monitoring → Kill Global Draw for rec. */
     if (global_draw > 1)
         global_draw = 1;
     if (!global_draw)
@@ -5586,9 +6468,14 @@ static void zebra_init()
     hist_log = 0;
     hist_meter = 0;
     hist_warn = 1; /* slim has no Clip warning menu; dots always follow histogram */
-    if (zebra_draw > ZEBRA_MODE_MAX) zebra_draw = ZEBRA_MODE_OVER;
+    zebra_draw = 0;   /* V10: zebras removed from Slim */
+    falsecolor_draw = 0;   /* V10: False Color removed from Slim */
     if (hist_draw > MONITOR_PERFORMANCE) hist_draw = MONITOR_PERFORMANCE;
     if (waveform_draw > MONITOR_PERFORMANCE) waveform_draw = MONITOR_PERFORMANCE;
+    /* Bitmap cropmarks have no menu row any more: never leave one on. */
+    crop_enabled = 0;
+    /* Waveform background: semi-transparent black, like the histogram. */
+    waveform_bg = COLOR_BG;
     #if defined(CONFIG_DISPLAY_FILTERS) && defined(FEATURE_FOCUS_PEAK_DISP_FILTER)
     /* Do not let an old hidden display-filter preference replace Slim's
      * expected red-dot Focus Peaking overlay. */
@@ -5601,15 +6488,15 @@ static void zebra_init()
     menu_add( "Overlay", zebra_menus, COUNT(zebra_menus) );
     #ifdef CONFIG_SLIM_MENUS
     /* Monitoring page grouped by use: focus, then exposure tools
-     * (Zebras, False Color, Waveform, Histogram, Spot Meter), then framing and look. */
-    menu_move_entry_after("Overlay", "Zebras", "Focus Assist");
-    menu_move_entry_after("Overlay", "False Color", "Zebras");
-    menu_move_entry_after("Overlay", "Waveform", "False Color");
+     * (Histogram, Waveform, Spot Meter; False Color is hidden), then framing and look. */
+    menu_move_entry_after("Overlay", "False Color", "Focus Assist");
+    menu_move_entry_after("Overlay", "Histogram", "False Color");
+    menu_move_entry_after("Overlay", "Waveform", "Histogram");
     #endif
     menu_add( "Debug", livev_dbg_menus, COUNT(livev_dbg_menus) );
     //~ menu_add( "Movie", movie_menus, COUNT(movie_menus) );
     //~ menu_add( "Config", cfg_menus, COUNT(cfg_menus) );
-    #ifdef FEATURE_CROPMARKS
+    #if defined(FEATURE_CROPMARKS) && !defined(CONFIG_SLIM_MENUS)
     menu_add( "Overlay", cropmarks_menu, COUNT(cropmarks_menu) );
     #endif
     #ifdef CONFIG_SLIM_MENUS

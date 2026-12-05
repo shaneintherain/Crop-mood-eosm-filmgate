@@ -365,6 +365,9 @@ static void cropmarks_frame_save()
 
 static int should_use_default_cropmarks()
 {
+#ifdef CONFIG_SLIM_MENUS
+    return 1;   /* no bitmap cropmarks in Slim: always the film frame */
+#endif
     return 
         (!crop_enabled) ||
         (cropmark_movieonly && !is_movie_mode() && lv);
