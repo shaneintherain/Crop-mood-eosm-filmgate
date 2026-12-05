@@ -95,6 +95,16 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Narrow    (crop_preset_1x1_res == 8)   /* FilmGate 1600x1280: S8, 1/2", 1/3", 1/4" */
 #define CROP_Small     (crop_preset_1x1_res == 9)   /* FilmGate V10 1104x784: 8mm */
 
+/* V10 8mm TEST (round 3): every readout under 1309 rows had a black preview, and sizing Canon's
+ * preview transfer (EDMAC#9) to the rows did not help.  Split the rows the sensor reads from the
+ * height the preview is set up for, and try in-between heights.  Not saved: back to A at each start.
+ *        A    B     C     D     E    F */
+static int small_test = 0;
+static const int small_t_rows[] = { 784,  784, 1280, 1080, 960, 1280 };   /* rows read */
+static const int small_t_prev[] = { 784, 1280,  784, 1080, 960, 1280 };   /* preview height */
+#define SMALL_T_ROWS_N  (small_t_rows[small_test])
+#define SMALL_T_PREV_N  (small_t_prev[small_test])
+
 
 CONFIG_INT("crop.preset_1x3", crop_preset_1x3_res_menu, 1);
 static int crop_preset_1x3_res = 0;
@@ -2084,7 +2094,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = 0x136 + reg_width;
-            RAW_V    = 0x32D + reg_height;
+            RAW_V    = (SMALL_T_ROWS_N + 29) + reg_height;
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -2092,7 +2102,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         }
 
         Preview_H     = 1100;
-        Preview_V     = 784;
+        Preview_V     = SMALL_T_PREV_N;
         Preview_R     = 0x19000D;
 
         /* horizontal: 0x49 in fills the 720 px line with 1100 px (stretched); 0x4F gives 670 px, the
@@ -2101,17 +2111,13 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (crop_rec_narrow_fit())
             YUV_HD_S_H = 0x45004F;
         /* vertical: 1280p's 0x44 in for 1280 rows -> 0x2A for 784 rows: the same height on screen */
-        YUV_HD_S_V    = 0x25002A;
+        YUV_HD_S_V    = 0x250000 + (SMALL_T_PREV_N * 68 + 640) / 1280;   /* 784 -> 0x2A, 1280 -> 0x44 */
 
         Black_Bar     = 0;
         Preview_Control = 1;
         EDMAC_24_Redirect = 0;
-        /* Canon's preview transfer (EDMAC#9) waits for 0x453 + 1 = 1108 rows per frame; Small reads
-         * 813, so the preview never finished a frame and stayed black (recording was fine).  Every
-         * 8mm Test variant with fewer than 1108 rows was black, the 1309-row ones were not (V10).
-         * Set it to the rows read, as the High FPS readouts (897 / 1005 rows) do. */
-        EDMAC_9_Vertical_Change = 1;
-        Preview_V_Recover = 0;
+        /* (sizing Canon's preview transfer, EDMAC#9, to the 813 rows was tried: still black, V10) */
+        EDMAC_9_Vertical_Change = 0;
         Preview_Control_Basic = 0;
     }
 
@@ -3823,8 +3829,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        /* Small: fewer rows than Canon's preview transfer expects (see CROP_Small) */
-        EDMAC_9_Vertical_Change = (crop_preset_1x1_res == 9);
+        EDMAC_9_Vertical_Change = 0;
     }
 
     if (crop_preset_1x1_res == 6)    // CROP_1620p
@@ -4703,6 +4708,26 @@ static MENU_UPDATE_FUNC(slim_info_button_update)
 }
 
 /* Settings → INFO / Up-Down / Half-Shutter Record (EOS M slim). */
+/* V10 8mm TEST: see small_test (value 0 must not grey the row out) */
+static MENU_UPDATE_FUNC(small_test_update)
+{
+    MENU_SET_ENABLED(1);
+}
+
+static struct menu_entry small_test_menu[] =
+{
+    {
+        .name      = "8mm Test",
+        .priv      = &small_test,
+        .max       = 5,
+        .choices   = CHOICES("A 784 / 784", "B 784 / 1280", "C 1280 / 784", "D 1080 / 1080", "E 960 / 960", "F 1280 / 1280"),
+        .update    = small_test_update,
+        .icon_type = IT_DICE,
+        .help      = "V10 TEST: rows read / preview height for 8mm.",
+        .help2     = "Film Format 8mm only. Frame lines may be off. Back to A at each start.",
+    },
+};
+
 
 static struct menu_entry slim_info_button_menu[] = {
     {
@@ -6799,6 +6824,7 @@ static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
+static int old_small_test;
 
 int check_if_settings_changed()
 {
@@ -6813,7 +6839,8 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range)
+        old_shutter_range != shutter_range ||
+        old_small_test != small_test)
     {
         return 1;
     }
@@ -8265,6 +8292,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
+            old_small_test = small_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9177,6 +9205,7 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        menu_add("Movie", small_test_menu, COUNT(small_test_menu));     /* V10 8mm TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
