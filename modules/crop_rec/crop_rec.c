@@ -7932,9 +7932,13 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 {
                     static int last_1x3 = -1;
                     /* 1 = full-width 1x3, 2 = FilmGate 1x3 Narrow: a change between the two
-                     * restarts Live View as well (other columns, other line length) */
+                     * restarts Live View as well (other columns, other line length).
+                     * 3 = FilmGate 1:1 Small (V10, 8mm): its preview is 784 rows, not 1280;
+                     * entering it from S8 or at start-up left the preview black (recording
+                     * fine) until a later refresh (V10 8mm test), so it restarts too. */
                     int now_1x3 = (CROP_PRESET_MENU == CROP_PRESET_1X3)
-                        ? (crop_preset_1x3_res_menu == 4 ? 2 : 1) : 0;
+                        ? (crop_preset_1x3_res_menu == 4 ? 2 : 1)
+                        : (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res_menu == 9) ? 3 : 0;
                     /* also at start-up straight into 1x3: CROP MOOD 1x3 stayed black after
                      * turning the camera on until 3x3 and back (V9 test) */
                     int switched = (last_1x3 == -1) ? now_1x3 : (now_1x3 != last_1x3);
