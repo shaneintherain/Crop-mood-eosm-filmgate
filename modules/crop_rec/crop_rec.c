@@ -6821,6 +6821,7 @@ static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
 static int old_small_test;
+static int small_refresh_at = 0;   /* V10 8mm: ms clock for one more refresh after arriving, or 0 */
 
 int check_if_settings_changed()
 {
@@ -7896,6 +7897,18 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         settings_changed = 1;
     }
 
+    /* V10 8mm (Small): the extra refresh a moment after arriving (see last_small) */
+    if (small_refresh_at && get_ms_clock() >= small_refresh_at && lv && !RECORDING && !gui_menu_shown())
+    {
+        small_refresh_at = 0;
+#ifdef CONFIG_EOSM
+        crop_rec_lv_dirty = 1;
+#else
+        lv_dirty = 1;
+#endif
+        settings_changed = 1;
+    }
+
 #ifdef CONFIG_EOSM
     if (crop_rec_lv_dirty)
 #else
@@ -7932,13 +7945,23 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 {
                     static int last_1x3 = -1;
                     /* 1 = full-width 1x3, 2 = FilmGate 1x3 Narrow: a change between the two
-                     * restarts Live View as well (other columns, other line length).
-                     * 3 = FilmGate 1:1 Small (V10, 8mm): its preview is 784 rows, not 1280;
-                     * entering it from S8 or at start-up left the preview black (recording
-                     * fine) until a later refresh (V10 8mm test), so it restarts too. */
+                     * restarts Live View as well (other columns, other line length) */
                     int now_1x3 = (CROP_PRESET_MENU == CROP_PRESET_1X3)
-                        ? (crop_preset_1x3_res_menu == 4 ? 2 : 1)
-                        : (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res_menu == 9) ? 3 : 0;
+                        ? (crop_preset_1x3_res_menu == 4 ? 2 : 1) : 0;
+                    /* FilmGate 1:1 Small (V10, 8mm): arriving in it (from S8, at start-up) left the
+                     * preview completely black (luma 0, all preview registers as wanted, recording
+                     * fine); one more settings refresh once in it brought the picture (8mm Test),
+                     * a Live View restart did not (it stayed black: V10 LVRECOV.LOG).  So: one
+                     * more refresh a moment after arriving. */
+                    {
+                        static int last_small = -1;
+                        int now_small = (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res_menu == 9);
+                        if (now_small && now_small != last_small)
+                            small_refresh_at = get_ms_clock() + 1000;
+                        if (!now_small)
+                            small_refresh_at = 0;
+                        last_small = now_small;
+                    }
                     /* also at start-up straight into 1x3: CROP MOOD 1x3 stayed black after
                      * turning the camera on until 3x3 and back (V9 test) */
                     int switched = (last_1x3 == -1) ? now_1x3 : (now_1x3 != last_1x3);
