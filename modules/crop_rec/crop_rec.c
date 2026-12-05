@@ -2076,7 +2076,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
     }
     
     /* FilmGate Small (V10, 8mm): the Narrow readout cut to 1104 x 1072.  Same line as Narrow (486
-     * clocks is the least found there, so the same frame rates); fewer rows, so 18 % less rolling
+     * clocks is the least found there, so the same frame rates); fewer rows, so 16 % less rolling
      * shutter.  RAW_H = width / 4 + 34, RAW_V = rows + 29 (as 1280p: 1280 + 29).
      * Why not fewer rows (the 8mm frame is 764): Canon's x5 preview stays black under about 1000 rows
      * (V10 tests: 784, 960 black, whatever the preview setup; 1040, 1072, 1080 fine), and recording
