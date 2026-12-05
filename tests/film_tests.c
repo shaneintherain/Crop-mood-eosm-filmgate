@@ -145,7 +145,10 @@ int main(void)
         /* the saved choice is kept whenever it can use the readout */
         CHECK(film_pick(FILM_RO_3X3, 1, 1, &fr) == 1 && fr == 1, "A35-ANA frame 1 is kept");
         CHECK(film_pick(FILM_RO_3X3, 0, 2, &fr) == 0 && fr == 2, "A35 frame 2 is kept");
-        CHECK(film_pick(FILM_RO_NARROW, 5, 1, &fr) == 5 && fr == 1, "8mm is kept on Narrow");
+        /* V10: 8mm has its own readout (Small); Narrow no longer serves it */
+        CHECK(film_pick(FILM_RO_SMALL, 5, 1, &fr) == 5 && fr == 1, "8mm 16:9 is kept on Small");
+        CHECK(film_pick(FILM_RO_SMALL, 4, 0, &fr) == 5 && fr == 0, "Small from S8 -> 8mm Actual");
+        CHECK(film_pick(FILM_RO_NARROW, 5, 1, &fr) == 4 && fr == 0, "Narrow from 8mm -> S8 Actual");
         CHECK(film_pick(FILM_RO_NARROW, 8, 1, &fr) == 8 && fr == 1, "1/2\" 4:3 is kept on Narrow");
         CHECK(film_pick(FILM_RO_NARROW, 9, 1, &fr) == 9 && fr == 1, "1/3\" 4:3 is kept on Narrow");
         CHECK(film_pick(FILM_RO_NARROW, 10, 1, &fr) == 10 && fr == 1, "1/4\" 4:3 is kept on Narrow");
