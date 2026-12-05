@@ -389,9 +389,9 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     if (!value) return;
 
     /* the menu order (the saved numbers stay as they were, so no setting changes meaning):
-     * OFF, Sharper Image, Boxes I, Boxes II, Edge Detect */
-    static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_BOXES,
-                                 FOCUS_ASSIST_BOXES_II, FOCUS_ASSIST_EDGE_DETECT };
+     * OFF, Boxes I, Boxes II, Sharper Image, Edge Detect (the two LCD-only filters last) */
+    static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_BOXES, FOCUS_ASSIST_BOXES_II,
+                                 FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_EDGE_DETECT };
     int n = COUNT(order), pos = 0;
     for (int k = 0; k < n; k++)
         if (order[k] == *value) pos = k;
@@ -4055,7 +4055,7 @@ struct menu_entry zebra_menus[] = {
         .min            = 0,
         .max            = FOCUS_ASSIST_LAST,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image", "Edge Detect (LCD only)", "Boxes I", "Boxes II"),
+        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "Boxes I", "Boxes II"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
         .help2 = "Boxes I / II: white boxes on the parts in focus (II: smaller, finer).",
@@ -5399,8 +5399,41 @@ int monitoring_menu_corner(struct menu_entry * e)
  *   Histogram: OFF -> ON -> Large -> OFF
  *   Waveform:  OFF -> ON -> Large -> OFF
  * Only one graph is enlarged at a time. */
+/* INFO / SET shortcut to one Focus Assist mode: on, and pressed again back to whatever Focus
+ * Assist was before (OFF if it was this mode already) */
+static int focus_assist_before_shortcut = FOCUS_ASSIST_OFF;
+static void focus_assist_shortcut(int mode)
+{
+    if (focus_assist_mode != mode)
+    {
+        focus_assist_before_shortcut = focus_assist_mode;
+        focus_assist_mode = mode;
+    }
+    else
+    {
+        int back = focus_assist_before_shortcut;
+        focus_assist_mode = (back == mode) ? FOCUS_ASSIST_OFF : back;
+    }
+    slim_focus_assist_apply_mode();
+    if (!focus_boxes) redraw();
+}
+
+/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 Boxes I, 4 Boxes II, 5 Spot Meter
+ * (on / off) */
 void monitoring_info_cycle(int tool)
 {
+    if (tool == 3 || tool == 4)
+    {
+        focus_assist_shortcut(tool == 3 ? FOCUS_ASSIST_BOXES : FOCUS_ASSIST_BOXES_II);
+        return;
+    }
+#ifdef FEATURE_SPOTMETER
+    if (tool == 5)
+    {
+        spotmeter_draw = !spotmeter_draw;
+        return;
+    }
+#endif
     if (tool == 1)
     {
 #ifdef FEATURE_HISTOGRAM

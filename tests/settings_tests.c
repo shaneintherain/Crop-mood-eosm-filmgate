@@ -63,7 +63,7 @@ int main(void)
     reset_defaults();
     crop_settings_load();
     CHECK(crop_settings_ver == CROP_SETTINGS_VERSION, "version after first load: %d", crop_settings_ver);
-    CHECK(INFO_button == 6 && Arrows_U_D == 3 && SET_button == 1 && crop_preset_index == 3 && fps_over == 0, "fresh defaults must stay as they are (INFO = Quick Panel)");
+    CHECK(INFO_button == 6 && Arrows_U_D == 3 && SET_button == 1 && crop_preset_index == 3 && fps_over == 0, "fresh defaults must stay as they are (INFO = Quick Menu)");
 
     /* --- config from the oldest builds (version 0): INFO and arrows are converted --- */
     static const struct { int old_info, new_info; const char * what; } info_map[] = {
@@ -77,6 +77,15 @@ int main(void)
         crop_settings_load();
         CHECK(INFO_button == info_map[i].new_info, "v0 INFO %s: %d -> %d, expected %d", info_map[i].what, info_map[i].old_info, INFO_button, info_map[i].new_info);
     }
+    /* --- SET: the new monitoring choices stay; the values other cameras used (3-8) -> x10 zoom --- */
+    for (int v = 1; v <= 13; v++)
+    {
+        reset_defaults(); crop_settings_ver = CROP_SETTINGS_VERSION; SET_button = v;
+        crop_settings_load();
+        int expect = (v >= 3 && v <= 8) ? 1 : v;
+        CHECK(SET_button == expect, "SET %d -> %d, expected %d", v, SET_button, expect);
+    }
+
     reset_defaults(); crop_settings_ver = 0; Arrows_U_D = 1; Arrows_L_R = 1;
     crop_settings_load();
     CHECK(Arrows_U_D == 3 && Arrows_L_R == 3, "v0 arrows ISO (1) become 3: %d %d", Arrows_U_D, Arrows_L_R);
@@ -117,12 +126,14 @@ int main(void)
         CHECK(crop_settings_ver == CROP_SETTINGS_VERSION, "v4 config must be raised to the current version");
     }
 
-    /* --- current config: INFO untouched, and loading twice changes nothing more --- */
-    for (int v = 0; v <= 6; v++)
+    /* --- current config: INFO choices on the list stay; OFF and the removed ones (V10: INFO can no
+     * longer be OFF) become Quick Menu; loading twice changes nothing more --- */
+    for (int v = 0; v <= 11; v++)
     {
         reset_defaults(); crop_settings_ver = CROP_SETTINGS_VERSION; INFO_button = v; Shutter_rec = 1;
         crop_settings_load();
-        CHECK(INFO_button == ((v >= 3 && v <= 5) ? 0 : v), "v%d INFO %d -> %d", CROP_SETTINGS_VERSION, v, INFO_button);
+        int expect = (v == 1 || v == 2 || v == 6 || v == 9 || v == 10 || v == 11) ? v : 6;
+        CHECK(INFO_button == expect, "v%d INFO %d -> %d, expected %d", CROP_SETTINGS_VERSION, v, INFO_button, expect);
         CHECK(Shutter_rec == 1, "current Half-Shutter Record must stay on");
         int after = INFO_button;
         crop_settings_load();
@@ -147,7 +158,7 @@ int main(void)
     crop_settings_load();
     CHECK(crop_preset_index == 1, "crop_preset_index reset to 1, got %d", crop_preset_index);
     CHECK(crop_preset_1x1_res_menu == 3 && crop_preset_3x3_res_menu == 2 && crop_preset_ar_menu == 4 && crop_preset_fps_menu == 0, "preset menus reset to defaults");
-    CHECK(bit_depth_analog == 1 && fps_over == 0 && SET_button == 1 && Arrows_U_D == 3 && INFO_button == 6, "other values reset (INFO back to Quick Panel)");
+    CHECK(bit_depth_analog == 1 && fps_over == 0 && SET_button == 1 && Arrows_U_D == 3 && INFO_button == 6, "other values reset (INFO back to Quick Menu)");
     CHECK(slim_film_fmt == 0 && slim_film_frames == 0 && shutter_range == 0 && tapdisp == 1, "film format / misc reset");
 
     /* --- legitimate values from every menu survive --- */

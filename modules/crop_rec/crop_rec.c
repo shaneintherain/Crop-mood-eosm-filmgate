@@ -330,7 +330,22 @@ static void slim_zoom_from_x10(void)
  * assignments below: value 2 used to mean ISO on other cameras. */
 static int slim_handle_set_button(unsigned int key)
 {
-    if (!is_EOSM || SET_button != 2 || key != MODULE_KEY_PRESS_SET)
+    if (!is_EOSM || key != MODULE_KEY_PRESS_SET)
+        return 0;
+
+    /* V10: SET as a monitoring shortcut (9 Boxes I, 10 Boxes II, 11 Spot Meter, 12 Histogram,
+     * 13 Waveform), on the movie Live View screen only */
+    if (SET_button >= 9 && SET_button <= 13)
+    {
+        if (!lv || gui_menu_shown() || lv_disp_mode != 0)
+            return 0;
+        extern void monitoring_info_cycle(int tool);
+        static const int tool[] = { 3, 4, 5, 1, 2 };
+        monitoring_info_cycle(tool[SET_button - 9]);
+        return 1;
+    }
+
+    if (SET_button != 2)
         return 0;
 
     /* Same policy as idle-LiveView touch: never open menus while recording. */
@@ -379,8 +394,8 @@ static void crop_rec_adjust_iso(int sign)
 }
 
 /* EOS M Settings → INFO Button:
- * 0=OFF, 1=Histogram, 2=Waveform, 3=Zebras (removed), 4=False Color (removed),
- * 5=Framing, 6=Quick Panel.
+ * 1=Histogram, 2=Waveform, 6=Quick Menu, 9=Boxes I, 10=Boxes II, 11=Spot Meter
+ * (0 OFF, 3 Zebras, 4 False Color, 5 Framing: removed).
  * Returns: 1 = handled (block Canon), -1 = pass to Canon, 0 = not our INFO mapping. */
 static int slim_handle_info_button(unsigned int key)
 {
@@ -402,7 +417,7 @@ static int slim_handle_info_button(unsigned int key)
             return 1;
         }
 
-        case 2: /* Waveform: OFF -> ON -> Full screen -> OFF */
+        case 2: /* Waveform: OFF -> ON -> Large -> OFF */
         {
             extern void monitoring_info_cycle(int tool);
             monitoring_info_cycle(2);
@@ -422,7 +437,16 @@ static int slim_handle_info_button(unsigned int key)
             mlv_lite_info_framing_toggle();
             return 1;
 
-        case 6: /* Quick Panel */
+        case 9:  /* Boxes I: on / back to the Focus Assist before (core, see zebra.c) */
+        case 10: /* Boxes II */
+        case 11: /* Spot Meter: on / off */
+        {
+            extern void monitoring_info_cycle(int tool);
+            monitoring_info_cycle(INFO_button - 6);   /* 3, 4, 5 */
+            return 1;
+        }
+
+        case 6: /* Quick Menu */
             if (!RECORDING && lv && is_movie_mode() &&
                 !gui_menu_shown() && lv_disp_mode == 0)
             {
@@ -4569,21 +4593,46 @@ static struct menu_entry expo_shutter_range_eosm[] = {
 };
 
 /* Framing (value 5) is hidden: stepping skips it, and a stray 5 becomes OFF */
+/* Step through a list of choices in a set order (the saved numbers keep their meaning). */
+static int slim_step_in_order(int value, const int * order, int n, int delta)
+{
+    int pos = 0;
+    for (int k = 0; k < n; k++)
+        if (order[k] == value) pos = k;
+    return order[MOD(pos + (delta < 0 ? -1 : 1), n)];
+}
+
+/* INFO: never OFF (V10: OFF let Canon's own INFO screens through).  Values: 1 Histogram, 2 Waveform,
+ * 6 Quick Menu, 9 Boxes I, 10 Boxes II, 11 Spot Meter; 0, 3-5 (Zebras, False Color, Framing),
+ * 7, 8 are unused.  Menu order: */
+static const int slim_info_order[] = { 6, 9, 10, 1, 2, 11 };
+
+static int slim_info_value_ok(int v)
+{
+    for (int k = 0; k < COUNT(slim_info_order); k++)
+        if (slim_info_order[k] == v) return 1;
+    return 0;
+}
+
 static MENU_SELECT_FUNC(slim_info_button_select)
 {
-    int dir = delta < 0 ? -1 : 1;
-    int v = MOD(INFO_button + dir, 7);
-    /* hidden choices: 3 Zebras, 4 False Color (both removed in V10), 5 Framing */
-    while (v == 3 || v == 4 || v == 5)
-        v = MOD(v + dir, 7);
-    INFO_button = v;
+    INFO_button = slim_step_in_order(INFO_button, slim_info_order, COUNT(slim_info_order), delta);
+}
+
+/* SET: 1 x10 zoom, 2 Last settings, 9 Boxes I, 10 Boxes II, 11 Spot Meter, 12 Histogram,
+ * 13 Waveform (3-8 meant other things on other cameras and stay unused).  Menu order: */
+static const int slim_set_order[] = { 1, 2, 9, 10, 12, 13, 11 };
+
+static MENU_SELECT_FUNC(slim_set_button_select)
+{
+    SET_button = slim_step_in_order(SET_button, slim_set_order, COUNT(slim_set_order), delta);
 }
 
 static MENU_UPDATE_FUNC(slim_info_button_update)
 {
     static int last_info_button = -1;
-    if (INFO_button >= 3 && INFO_button <= 5)   /* Zebras / False Color / Framing: hidden */
-        INFO_button = 0;
+    if (!slim_info_value_ok(INFO_button))   /* OFF, Zebras, False Color, Framing: gone */
+        INFO_button = 6;
     if (last_info_button == 5 && INFO_button != 5)
         mlv_lite_info_framing_reset();
     last_info_button = INFO_button;
@@ -4594,25 +4643,28 @@ static struct menu_entry slim_info_button_menu[] = {
     {
         .name      = "INFO Button",
         .priv      = &INFO_button,
-        .max       = 6,
-        .choices   = CHOICES("OFF", "Histogram", "Waveform", "Zebras", "False Color", "Framing", "Quick Panel"),
+        .max       = 11,
+        .choices   = CHOICES("OFF", "Histogram", "Waveform", "Zebras", "False Color", "Framing", "Quick Menu",
+                             "-", "-", "Boxes I", "Boxes II", "Spot Meter"),
         .edit_mode = EM_INLINE_ADJUST,
         .select    = slim_info_button_select,
         .update    = slim_info_button_update,
         .icon_type = IT_DICE,
-        .help      = "Assign INFO to an overlay or the Quick Panel.",
-        .help2     = "OFF uses Canon INFO. Idle LV: long-press INFO (or double-press) opens last setting.",
+        .help      = "What INFO does on the movie Live View screen.",
+        .help2     = "Histogram / Waveform: ON, Large, OFF. Boxes / Spot Meter: on, off.",
     },
     {
         .name      = "SET Button",
         .priv      = &SET_button,
         .min       = 1,
-        .max       = 2,
-        .choices   = CHOICES("x10 zoom", "Last settings"),
+        .max       = 13,
+        .choices   = CHOICES("x10 zoom", "Last settings", "-", "-", "-", "-", "-", "-",
+                             "Boxes I", "Boxes II", "Spot Meter", "Histogram", "Waveform"),
         .edit_mode = EM_INLINE_ADJUST,
+        .select    = slim_set_button_select,
         .icon_type = IT_DICE,
-        .help      = "Choose what SET does on the movie LiveView screen.",
-        .help2     = "Last settings: SET opens the last setting you changed; SET again goes back.",
+        .help      = "What SET does on the movie Live View screen.",
+        .help2     = "Last settings: opens the last setting changed. Histogram / Waveform: ON, Large, OFF.",
     },
     {
         .name      = "Up/Down Button",
@@ -8828,8 +8880,8 @@ static const struct setting_range crop_settings[] = {
     SETTING(fix_dual_iso_flicker,       0,       1,      1),
     SETTING(brighten_lv_method,         0,       1,      0),
     SETTING(fps_over,             -100000,  100000,      0),
-    SETTING(SET_button,                 1,       2,      1),  /* slim: x10 zoom / last settings */
-    SETTING(INFO_button,                0,       6,      6),  /* default: Quick Panel */
+    SETTING(SET_button,                 1,      13,      1),  /* slim: x10 zoom (see slim_set_order) */
+    SETTING(INFO_button,                0,      11,      6),  /* default: Quick Menu */
     SETTING(Shutter_rec,                0,       1,      0),
     SETTING(Arrows_U_D,                 0,       3,      3),
     SETTING(tapdisp,                    0,       5,      1),
@@ -8884,6 +8936,14 @@ static void crop_settings_load(void)
             INFO_button = 6;
         crop_settings_ver = 5;
     }
+
+    /* V10: INFO can no longer be OFF (OFF let Canon's own INFO screens through), and the
+     * removed choices are gone: anything not on the list -> Quick Menu.  SET: the values other
+     * cameras used (3-8) -> x10 zoom.  Checked on every load. */
+    if (!slim_info_value_ok(INFO_button))
+        INFO_button = 6;
+    if (SET_button >= 3 && SET_button <= 8)
+        SET_button = 1;
 
     /* FilmGate 1x3 Narrow: S16, 16mm Actual and 1" moved from the full-width 1x3 readout to the
      * narrow one.  A config saved on one of them by an older build (1x3 Highest 2.35:1) goes to the

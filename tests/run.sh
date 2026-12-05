@@ -12,6 +12,8 @@ CR=modules/crop_rec/crop_rec.c
 {
   python3 tests/extract.py $CR block    "static const struct setting_range crop_settings[]"
   python3 tests/extract.py $CR line     "#define CROP_SETTINGS_VERSION"
+  python3 tests/extract.py $CR line     "static const int slim_info_order[]"
+  python3 tests/extract.py $CR function slim_info_value_ok
   python3 tests/extract.py $CR function crop_settings_load
   python3 tests/extract.py $CR function slim_film_frame_get
   python3 tests/extract.py $CR function slim_film_frame_set
