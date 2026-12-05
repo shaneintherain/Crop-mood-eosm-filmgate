@@ -93,21 +93,8 @@ static int crop_preset_1x1_res = 0;
 #define CROP_1620p     (crop_preset_1x1_res == 6)
 #define CROP_1080p     (crop_preset_1x1_res == 7)
 #define CROP_Narrow    (crop_preset_1x1_res == 8)   /* FilmGate 1600x1280: S8, 1/2", 1/3", 1/4" */
-#define CROP_Small     (crop_preset_1x1_res == 9)   /* FilmGate V10 1104x784: 8mm */
+#define CROP_Small     (crop_preset_1x1_res == 9)   /* FilmGate V10 1104x1072: 8mm */
 
-/* V10 8mm TEST (round 4).  Round 3: a picture only with at least ~1080 rows read AND a preview
- * set up at least that tall (1080/1080 yes, 960/960 no, 1280 rows / 784 preview no): Canon's x5
- * preview expects 0x453 + 1 = 1108 raw rows.  B, C: the High FPS readouts' way past that (EDMAC#9
- * and 0xC0F08184 sized to the rows, EDMAC#24 redirected), C keeping them at 0x453.  D, E: where
- * the limit is.  Not saved: back to A at each start.
- *                                    A    B    C     D     E     F */
-static int small_test = 0;
-static const int small_t_rows[]  = { 784, 784, 784, 1040, 1072, 1080 };   /* rows read */
-static const int small_t_prev[]  = { 784, 784, 784, 1040, 1072, 1080 };   /* preview height */
-static const int small_t_edmac[] = {   0,   1,   2,    0,    0,    0 };   /* 1 rows - 1, 2 0x453 */
-#define SMALL_T_EDMAC   (small_t_edmac[small_test])
-#define SMALL_T_ROWS_N  (small_t_rows[small_test])
-#define SMALL_T_PREV_N  (small_t_prev[small_test])
 
 
 CONFIG_INT("crop.preset_1x3", crop_preset_1x3_res_menu, 1);
@@ -1061,13 +1048,13 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                     cmos_new[7] = 0xAC9;
                 }
 
-                /* Small 1104x784 (V10, 8mm): the Narrow columns two 0x40 steps (2 x ~124 px) further in
+                /* Small 1104x1072 (V10, 8mm): the Narrow columns two 0x40 steps (2 x ~124 px) further in
                  * on the left and 496 px narrower, so the centre stays where Narrow's is; the first row
-                 * two steps (2 x 120) lower, 784 rows (the 8mm frame's 764 and a little room) */
+                 * one step (120) lower, 1072 rows: centred within 16 rows of Narrow's centre */
                 if (CROP_Small)
                 {
                     cmos_new[5] = 0x44C;
-                    cmos_new[7] = 0xACB;
+                    cmos_new[7] = 0xACA;
                 }
                 
                 if (CROP_Full_Res)
@@ -2088,17 +2075,21 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         Preview_Control_Basic = 0;
     }
     
-    /* FilmGate Small (V10, 8mm): the Narrow readout cut to 1104 x 784.  Same line as Narrow (486
-     * clocks is the least found there, so the same rolling shutter and frame rates); fewer rows.
-     * RAW_H = width / 4 + 34, RAW_V = rows + 29 (as 1280p: 1280 + 29).  Preview: scaled like
-     * Narrow's, in / out worked out from the other 1:1 modes (in ~ size x out), so the 784 rows fill
-     * the screen's height (476 lines) and the 1100 px keep their true proportions (670 px wide). */
+    /* FilmGate Small (V10, 8mm): the Narrow readout cut to 1104 x 1072.  Same line as Narrow (486
+     * clocks is the least found there, so the same frame rates); fewer rows, so 18 % less rolling
+     * shutter.  RAW_H = width / 4 + 34, RAW_V = rows + 29 (as 1280p: 1280 + 29).
+     * Why not fewer rows (the 8mm frame is 764): Canon's x5 preview stays black under about 1000 rows
+     * (V10 tests: 784, 960 black, whatever the preview setup; 1040, 1072, 1080 fine), and recording
+     * worked anyway.  EDMAC#9 / 0xC0F08184 sized to the rows, with or without the EDMAC#24 redirect
+     * (as the High FPS readouts), did not help.  1072 keeps a margin over the 1040 that worked.
+     * Preview: scaled like Narrow's (in ~ size x out), so the 1072 rows fill the screen's height and
+     * the 1100 px keep their true proportions (495 px wide). */
     if (CROP_Small)
     {
         if (is_EOSM)
         {
             RAW_H    = 0x136 + reg_width;
-            RAW_V    = (SMALL_T_ROWS_N + 29) + reg_height;
+            RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -2106,23 +2097,21 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         }
 
         Preview_H     = 1100;
-        Preview_V     = SMALL_T_PREV_N;
+        Preview_V     = 1072;
         Preview_R     = 0x19000D;
 
-        /* horizontal: 0x49 in fills the 720 px line with 1100 px (stretched); 0x4F gives 670 px, the
-         * true proportions next to the vertical scale below */
+        /* horizontal: 0x49 in fills the 720 px line with 1100 px (stretched); 0x6B gives 495 px, the
+         * true proportions next to the vertical scale below (Narrow: 0x80 -> 600 px for 1600) */
         YUV_HD_S_H    = 0x450049;
         if (crop_rec_narrow_fit())
-            YUV_HD_S_H = 0x45004F;
-        /* vertical: 1280p's 0x44 in for 1280 rows -> 0x2A for 784 rows: the same height on screen */
-        YUV_HD_S_V    = 0x250000 + (SMALL_T_PREV_N * 68 + 640) / 1280;   /* 784 -> 0x2A, 1280 -> 0x44 */
+            YUV_HD_S_H = 0x45006B;
+        /* vertical: 1280p's 0x44 in for 1280 rows -> 0x39 for 1072 rows: the same height on screen */
+        YUV_HD_S_V    = 0x250039;
 
         Black_Bar     = 0;
         Preview_Control = 1;
-        /* (sizing Canon's preview transfer, EDMAC#9, to the 813 rows alone was tried: still black) */
-        EDMAC_24_Redirect = SMALL_T_EDMAC ? 1 : 0;
-        EDMAC_9_Vertical_Change = SMALL_T_EDMAC ? 1 : 0;
-        Preview_V_Recover = (SMALL_T_EDMAC == 2) ? (int) 0x453 - (int) (RAW_V - 1) : 0;
+        EDMAC_24_Redirect = 0;
+        EDMAC_9_Vertical_Change = 0;
         Preview_Control_Basic = 0;
     }
 
@@ -3442,9 +3431,9 @@ int GetShiftValue()
          * not the 280 this model gives) moved: Narrow (83 %) 264 px, 1x3 Narrow (96 %) 176 px + 2 lines */
         /* first HDMI photos (chart): S8 / 1/3" showed a few px of the chart's pink inside the right
          * frame line, S16 / 1" inside the left one: about 8 px each way */
-        /* Small (V10 TEST, worked out the same way: 670 of 720 px, 93 %) */
+        /* Small (V10 TEST, worked out the same way from Narrow's measured 272: 495 of 720 px, 69 %) */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
-            return 2 * 188;
+            return 2 * 368;
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 272;
         return 2 * 3840 + 2 * 168;
@@ -3452,8 +3441,8 @@ int GetShiftValue()
     if (crop_rec_narrow_fit())
     {
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
-            return 1 * 1440 + 2 * 24;       /* Small: 670 x 476, 25 px each side (24: multiple of 4 px),
-                                             * 1 line down (476 of 479 lines) */
+            return 2 * 112;                 /* Small: 495 px wide, 112 px each side (multiple of 4 px),
+                                             * full height as Narrow */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 60;                  /* Narrow: 600 px wide, 60 px each side */
         return 1 * 1440 + 2 * 12;           /* 1x3 Narrow: 694 x 478, 13 px each side (12: the nearest
@@ -3834,7 +3823,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = (crop_preset_1x1_res == 9 && SMALL_T_EDMAC);   /* V10 8mm TEST */
+        EDMAC_9_Vertical_Change = 0;
     }
 
     if (crop_preset_1x1_res == 6)    // CROP_1620p
@@ -4310,7 +4299,7 @@ static MENU_UPDATE_FUNC(crop_preset_1x1_res_update)
     }
     if (crop_preset_1x1_res_menu == 9)
     {
-        MENU_SET_HELP("1104x784 @ 18, 23.976, 25 and 29.97 FPS (FilmGate 8mm)");
+        MENU_SET_HELP("1104x1072 @ 18, 23.976, 25 and 29.97 FPS (FilmGate 8mm)");
     }
 }
 
@@ -4474,7 +4463,7 @@ static MENU_UPDATE_FUNC(crop_preset_ar_update)
         if (crop_preset_1x1_res_menu == 6) MENU_SET_VALUE("4:3");     // CROP_1620p
         if (crop_preset_1x1_res_menu == 7) MENU_SET_VALUE("16:9");    // CROP_1080p
         if (crop_preset_1x1_res_menu == 8) MENU_SET_VALUE("5:4");     // Narrow 1600x1280
-        if (crop_preset_1x1_res_menu == 9) MENU_SET_VALUE("1.41:1");  // Small 1104x784
+        if (crop_preset_1x1_res_menu == 9) MENU_SET_VALUE("1.03:1");  // Small 1104x1072
         MENU_SET_WARNING(MENU_WARN_ADVICE, "This option doesn't work in 1:1 crop.");
     }
 }
@@ -4713,25 +4702,6 @@ static MENU_UPDATE_FUNC(slim_info_button_update)
 }
 
 /* Settings → INFO / Up-Down / Half-Shutter Record (EOS M slim). */
-/* V10 8mm TEST: see small_test (value 0 must not grey the row out) */
-static MENU_UPDATE_FUNC(small_test_update)
-{
-    MENU_SET_ENABLED(1);
-}
-
-static struct menu_entry small_test_menu[] =
-{
-    {
-        .name      = "8mm Test",
-        .priv      = &small_test,
-        .max       = 5,
-        .choices   = CHOICES("A 784 as built", "B 784 High FPS way", "C 784 High FPS 1108", "D 1040", "E 1072", "F 1080"),
-        .update    = small_test_update,
-        .icon_type = IT_DICE,
-        .help      = "V10 TEST: how many rows 8mm reads, and how the preview is set up.",
-        .help2     = "Film Format 8mm only. Frame lines may be off. Back to A at each start.",
-    },
-};
 
 
 static struct menu_entry slim_info_button_menu[] = {
@@ -5105,9 +5075,9 @@ static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
     }
     else if (slim_1x1_ar == 6)
     {
-        /* Small → 1104x784 (FilmGate V10: 8mm).  As Narrow: FILM 23.976 / 25 / 18, VIDEO + 29.97 */
+        /* Small → 1104x1072 (FilmGate V10: 8mm).  As Narrow: FILM 23.976 / 25 / 18, VIDEO + 29.97 */
         *res_idx = 9;
-        *w = 1104; *h = 784;
+        *w = 1104; *h = 1072;
         *fps_mask = slim_video_standard() ? 0x7 : 0xB;
         slim_unified_preset = 0;
     }
@@ -5368,7 +5338,7 @@ static int slim_line_clocks(void)
         case FILM_RO_1X3:  return 0x207 + 1;                     /* 1x3 2.35:1 Highest (Timer B only) */
         case FILM_RO_1X3N: return 0x1FF + 1;                     /* 1x3 Narrow: as the other narrower 1x3 */
         case FILM_RO_1620: return 0x279 + 1;                     /* 1:1 4:3 1620p */
-        case FILM_RO_SMALL:                                      /* 1:1 Small 1104x784: Narrow's line */
+        case FILM_RO_SMALL:                                      /* 1:1 Small 1104x1072: Narrow's line */
         case FILM_RO_NARROW:                                     /* 1:1 Narrow 1600x1280 */
             if (fps == 1) return 0x1ED + 1;                      /* 25 fps */
             if (fps == 2 || fps == 3) return 0x1E9 + 1;          /* 29.97 / 18 fps */
@@ -5486,7 +5456,7 @@ static void slim_film_apply(int fmt)
         case FILM_RO_1620: slim_mode_ui = 0; slim_1x1_ar = 4; break;         /* 1620p 4:3 */
         case FILM_RO_28K:  slim_mode_ui = 0; slim_1x1_ar = 1; slim_unified_preset = 1; break; /* 2.8K Higher */
         case FILM_RO_NARROW: slim_mode_ui = 0; slim_1x1_ar = 5; break;       /* Narrow 1600x1280 */
-        case FILM_RO_SMALL:  slim_mode_ui = 0; slim_1x1_ar = 6; break;       /* Small 1104x784 (8mm) */
+        case FILM_RO_SMALL:  slim_mode_ui = 0; slim_1x1_ar = 6; break;       /* Small 1104x1072 (8mm) */
         default:           slim_mode_ui = 0; slim_1x1_ar = 4; break;         /* 1620p 4:3 */
     }
     slim_crop_apply_mode();
@@ -6829,7 +6799,6 @@ static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
-static int old_small_test;
 
 int check_if_settings_changed()
 {
@@ -6844,8 +6813,7 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range ||
-        old_small_test != small_test)
+        old_shutter_range != shutter_range)
     {
         return 1;
     }
@@ -8297,7 +8265,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
-            old_small_test = small_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9210,7 +9177,6 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
-        menu_add("Movie", small_test_menu, COUNT(small_test_menu));     /* V10 8mm TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }

@@ -76,14 +76,14 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * here for the preview, which can show just these columns.  Preview
                                                  * (LCD): 694 x 478 (2214 rows -> 478 lines), centred (crop_rec_narrow_fit);
                                                  * HDMI 1080i full the same (TEST); other HDMI layouts the stretched 2.35:1 one (other_*) */
-    { 1104,  784, 17,  28, 1, 670,   8, -10, 720, 17, 28 },  /* 1:1 Small (FilmGate V10 TEST, 8mm): the Narrow columns 2 steps
+    { 1104, 1072, 17,  38, 1, 495,   8, -36, 720, 17, 38 },  /* 1:1 Small (FilmGate V10, 8mm): the Narrow columns 2 steps
                                                  * narrower on each side (cmos_new[5] 0x44C, 248 px in: same centre,
-                                                 * so Narrow's dx 8) and 784 rows, starting 2 row steps (240) lower
-                                                 * (cmos_new[7] 0xACB): the centre is 8 rows above Narrow's, so dy
-                                                 * -12, of which -10 fits (2 rows, 0.01 mm, low).  Preview (LCD):
-                                                 * 784 rows -> 476 lines (17 / 28), 670 px wide, centred
-                                                 * (crop_rec_narrow_fit).  Worked out, not measured: the V10 chart
-                                                 * sets dx / dy and the scale */
+                                                 * so Narrow's dx 8) and 1072 rows (Canon's preview is black under
+                                                 * ~1000), starting 1 row step (120) lower (cmos_new[7] 0xACA): the
+                                                 * centre is 16 rows below Narrow's, so Narrow's dy -20 becomes -36.
+                                                 * Preview (LCD): 1072 rows -> ~480 lines (17 / 38, Narrow's 3 / 8 x
+                                                 * 68 / 57), 495 px wide, centred (crop_rec_narrow_fit).  Worked out,
+                                                 * not measured: the V10 chart sets dx / dy and the scale */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -129,8 +129,8 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "Super 8 16:9 Crop",  1344,  756, "Super 8 gate width, cropped to 16:9","1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
     /* 8mm */
     /* 8mm (V10): its own readout, so the preview fills the screen's height */
-    { "8mm Actual",         1040,  764, "4.5x3.3mm gate",                    "1:1 Small 1104x784", "Actual", FILM_RO_SMALL },
-    { "8mm 16:9 Crop",      1040,  584, "8mm gate width, cropped to 16:9",   "1:1 Small 1104x784", "16:9 Crop", FILM_RO_SMALL },
+    { "8mm Actual",         1040,  764, "4.5x3.3mm gate",                    "1:1 Small 1104x1072", "Actual", FILM_RO_SMALL },
+    { "8mm 16:9 Crop",      1040,  584, "8mm gate width, cropped to 16:9",   "1:1 Small 1104x1072", "16:9 Crop", FILM_RO_SMALL },
     /* ---- VIDEO standard: video sensor sizes at 1:1 pixel scale (4.30 um per pixel) ---- */
     /* 1" type (13.2 x 8.8 mm, 3:2), in 1x3 (1:1 cannot read that many rows of that width at 24 fps):
      * full width, 1024 x 3 = 3072 (0.01 mm over 13.2 mm) */
