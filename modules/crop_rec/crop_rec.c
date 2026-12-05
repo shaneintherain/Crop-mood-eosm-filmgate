@@ -95,13 +95,17 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Narrow    (crop_preset_1x1_res == 8)   /* FilmGate 1600x1280: S8, 1/2", 1/3", 1/4" */
 #define CROP_Small     (crop_preset_1x1_res == 9)   /* FilmGate V10 1104x784: 8mm */
 
-/* V10 8mm TEST (round 3): every readout under 1309 rows had a black preview, and sizing Canon's
- * preview transfer (EDMAC#9) to the rows did not help.  Split the rows the sensor reads from the
- * height the preview is set up for, and try in-between heights.  Not saved: back to A at each start.
- *        A    B     C     D     E    F */
+/* V10 8mm TEST (round 4).  Round 3: a picture only with at least ~1080 rows read AND a preview
+ * set up at least that tall (1080/1080 yes, 960/960 no, 1280 rows / 784 preview no): Canon's x5
+ * preview expects 0x453 + 1 = 1108 raw rows.  B, C: the High FPS readouts' way past that (EDMAC#9
+ * and 0xC0F08184 sized to the rows, EDMAC#24 redirected), C keeping them at 0x453.  D, E: where
+ * the limit is.  Not saved: back to A at each start.
+ *                                    A    B    C     D     E     F */
 static int small_test = 0;
-static const int small_t_rows[] = { 784,  784, 1280, 1080, 960, 1280 };   /* rows read */
-static const int small_t_prev[] = { 784, 1280,  784, 1080, 960, 1280 };   /* preview height */
+static const int small_t_rows[]  = { 784, 784, 784, 1040, 1072, 1080 };   /* rows read */
+static const int small_t_prev[]  = { 784, 784, 784, 1040, 1072, 1080 };   /* preview height */
+static const int small_t_edmac[] = {   0,   1,   2,    0,    0,    0 };   /* 1 rows - 1, 2 0x453 */
+#define SMALL_T_EDMAC   (small_t_edmac[small_test])
 #define SMALL_T_ROWS_N  (small_t_rows[small_test])
 #define SMALL_T_PREV_N  (small_t_prev[small_test])
 
@@ -2115,9 +2119,10 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
 
         Black_Bar     = 0;
         Preview_Control = 1;
-        EDMAC_24_Redirect = 0;
-        /* (sizing Canon's preview transfer, EDMAC#9, to the 813 rows was tried: still black, V10) */
-        EDMAC_9_Vertical_Change = 0;
+        /* (sizing Canon's preview transfer, EDMAC#9, to the 813 rows alone was tried: still black) */
+        EDMAC_24_Redirect = SMALL_T_EDMAC ? 1 : 0;
+        EDMAC_9_Vertical_Change = SMALL_T_EDMAC ? 1 : 0;
+        Preview_V_Recover = (SMALL_T_EDMAC == 2) ? (int) 0x453 - (int) (RAW_V - 1) : 0;
         Preview_Control_Basic = 0;
     }
 
@@ -3829,7 +3834,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = 0;
+        EDMAC_9_Vertical_Change = (crop_preset_1x1_res == 9 && SMALL_T_EDMAC);   /* V10 8mm TEST */
     }
 
     if (crop_preset_1x1_res == 6)    // CROP_1620p
@@ -4720,10 +4725,10 @@ static struct menu_entry small_test_menu[] =
         .name      = "8mm Test",
         .priv      = &small_test,
         .max       = 5,
-        .choices   = CHOICES("A 784 / 784", "B 784 / 1280", "C 1280 / 784", "D 1080 / 1080", "E 960 / 960", "F 1280 / 1280"),
+        .choices   = CHOICES("A 784 as built", "B 784 High FPS way", "C 784 High FPS 1108", "D 1040", "E 1072", "F 1080"),
         .update    = small_test_update,
         .icon_type = IT_DICE,
-        .help      = "V10 TEST: rows read / preview height for 8mm.",
+        .help      = "V10 TEST: how many rows 8mm reads, and how the preview is set up.",
         .help2     = "Film Format 8mm only. Frame lines may be off. Back to A at each start.",
     },
 };
