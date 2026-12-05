@@ -739,6 +739,15 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
         kn = ro->other_kn;
         kd = ro->other_kd;
     }
+    /* the LCD preview zoomed in (V10 8mm): its own scale, and the readout centre off the screen centre */
+    int cy_line = 240;
+    if (is_LCD_Output() && ro->lcd_kn)
+    {
+        fit_w = ro->lcd_fit_w;
+        kn = ro->lcd_kn;
+        kd = ro->lcd_kd;
+        cy_line = ro->lcd_cy;
+    }
     int nw = res_x * fit_w / rw;
     int nh = res_y * kn / kd;
 
@@ -767,7 +776,7 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
     dy_rows += off_y;
 
     *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw);
-    *y = N2BM_Y(240 - nh / 2 + dy_rows * kn / kd);
+    *y = N2BM_Y(cy_line - nh / 2 + dy_rows * kn / kd);
     *w = N2BM_X(nw) - N2BM_X(0);
     *h = N2BM_Y(nh) - N2BM_Y(0);
     return 1;
