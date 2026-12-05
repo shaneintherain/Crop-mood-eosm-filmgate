@@ -101,6 +101,11 @@ static int crop_preset_1x1_res = 0;
  * 4 E all Narrow (must show a picture).  Not saved: back to A at every start. */
 static int small_test = 0;
 #define SMALL_T_START  (small_test == 1 || small_test == 3 || small_test == 4)   /* Narrow first row */
+/* second round (the extra refresh on arrival did not help): one step of each instead of two, and
+ * Narrow's first column with the Small width.  5 F first row 1 step, 6 G first column 1 step,
+ * 7 H Narrow's first column (Small width) */
+#define SMALL_T_COL    (small_test == 2 || small_test == 4 || small_test == 7 ? 0x3CC : small_test == 6 ? 0x40C : 0x44C)
+#define SMALL_T_ROW0   (SMALL_T_START ? 0xAC9 : small_test == 5 ? 0xACA : 0xACB)
 #define SMALL_T_WIDTH  (small_test == 2 || small_test == 4)                      /* Narrow columns */
 #define SMALL_T_ROWS   (small_test == 3 || small_test == 4)                      /* Narrow rows */
 
@@ -1060,8 +1065,8 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                  * two steps (2 x 120) lower, 784 rows (the 8mm frame's 764 and a little room) */
                 if (CROP_Small)
                 {
-                    cmos_new[5] = SMALL_T_WIDTH ? 0x3CC : 0x44C;
-                    cmos_new[7] = SMALL_T_START ? 0xAC9 : 0xACB;
+                    cmos_new[5] = SMALL_T_COL;
+                    cmos_new[7] = SMALL_T_ROW0;
                 }
                 
                 if (CROP_Full_Res)
@@ -4716,12 +4721,13 @@ static struct menu_entry small_test_menu[] =
     {
         .name      = "8mm Test",
         .priv      = &small_test,
-        .max       = 4,
-        .choices   = CHOICES("A as built", "B Narrow start", "C Narrow width", "D Narrow rows", "E all Narrow"),
+        .max       = 7,
+        .choices   = CHOICES("A as built", "B Narrow start", "C Narrow width", "D Narrow rows", "E all Narrow",
+                             "F start 1 step", "G column 1 step", "H Narrow column"),
         .update    = small_test_update,
         .icon_type = IT_DICE,
         .help      = "V10 TEST: which 8mm readout settings to borrow from S8 (Narrow).",
-        .help2     = "Film Format 8mm only. Frame lines may be off in B-E. Back to A at each start.",
+        .help2     = "Film Format 8mm only. Frame lines may be off in B-H. Back to A at each start.",
     },
 };
 
@@ -6821,7 +6827,6 @@ static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
 static int old_small_test;
-static int small_refresh_at = 0;   /* V10 8mm: ms clock for one more refresh after arriving, or 0 */
 
 int check_if_settings_changed()
 {
@@ -7897,18 +7902,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         settings_changed = 1;
     }
 
-    /* V10 8mm (Small): the extra refresh a moment after arriving (see last_small) */
-    if (small_refresh_at && get_ms_clock() >= small_refresh_at && lv && !RECORDING && !gui_menu_shown())
-    {
-        small_refresh_at = 0;
-#ifdef CONFIG_EOSM
-        crop_rec_lv_dirty = 1;
-#else
-        lv_dirty = 1;
-#endif
-        settings_changed = 1;
-    }
-
 #ifdef CONFIG_EOSM
     if (crop_rec_lv_dirty)
 #else
@@ -7948,20 +7941,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                      * restarts Live View as well (other columns, other line length) */
                     int now_1x3 = (CROP_PRESET_MENU == CROP_PRESET_1X3)
                         ? (crop_preset_1x3_res_menu == 4 ? 2 : 1) : 0;
-                    /* FilmGate 1:1 Small (V10, 8mm): arriving in it (from S8, at start-up) left the
-                     * preview completely black (luma 0, all preview registers as wanted, recording
-                     * fine); one more settings refresh once in it brought the picture (8mm Test),
-                     * a Live View restart did not (it stayed black: V10 LVRECOV.LOG).  So: one
-                     * more refresh a moment after arriving. */
-                    {
-                        static int last_small = -1;
-                        int now_small = (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res_menu == 9);
-                        if (now_small && now_small != last_small)
-                            small_refresh_at = get_ms_clock() + 1000;
-                        if (!now_small)
-                            small_refresh_at = 0;
-                        last_small = now_small;
-                    }
                     /* also at start-up straight into 1x3: CROP MOOD 1x3 stayed black after
                      * turning the camera on until 3x3 and back (V9 test) */
                     int switched = (last_1x3 == -1) ? now_1x3 : (now_1x3 != last_1x3);
