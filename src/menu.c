@@ -6520,6 +6520,22 @@ static int custom_handle_set_hold(struct event *event)
 }
 #endif
 
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+/* V10 MENU button (EOS M): on the shooting screen MENU opens the FilmGate menu; a second MENU
+ * within MENU_TWICE_MS opens Canon's menu instead (the EOS M reports no MENU release, so a
+ * press-and-hold cannot be timed).  Settings -> Canon Menu does the same.  The Canon menu is
+ * opened by menu_task once the FilmGate menu has closed. */
+#define MENU_TWICE_MS 500
+static int menu_opened_by_menu_ms = 0;      /* ms clock when MENU opened the FilmGate menu, or 0 */
+static volatile int menu_canon_request = 0;
+
+void menu_request_canon_menu(void)
+{
+    menu_canon_request = 1;
+    gui_stop_menu();
+}
+#endif
+
 int
 handle_ml_menu_keys(struct event * event) 
 {
@@ -6639,6 +6655,17 @@ handle_ml_menu_keys(struct event * event)
     {
     case BGMT_MENU:
     {
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+        /* MENU twice: the first opened the FilmGate menu from the shooting screen */
+        if (menu_opened_by_menu_ms && !IS_FAKE(event) &&
+            get_ms_clock() - menu_opened_by_menu_ms < MENU_TWICE_MS)
+        {
+            menu_opened_by_menu_ms = 0;
+            menu_request_canon_menu();
+            return 0;
+        }
+        menu_opened_by_menu_ms = 0;
+#endif
 #ifdef CONFIG_SLIM_MENUS
         if (menu_custom_is_active())
         {
@@ -7186,6 +7213,7 @@ gui_menu_shown( void )
     return menu_shown;
 }
 
+
 static void
 open_canon_menu()
 {
@@ -7700,6 +7728,14 @@ menu_task( void* unused )
             if (menu_shown)
             {
                 menu_close();
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+                if (menu_canon_request)
+                {
+                    menu_canon_request = 0;
+                    msleep(150);            /* let Canon's GUI settle after the FilmGate menu */
+                    if (!RECORDING) open_canon_menu();
+                }
+#endif
             }
             else
             {
@@ -8254,6 +8290,17 @@ int handle_ml_menu_erase(struct event * event)
     {
         if (!gui_menu_shown() && lv && is_movie_mode() && !RECORDING)
             gui_open_custom_menu();
+        return 0;
+    }
+
+    /* V10: MENU on the shooting screen opens the FilmGate menu (twice quickly: Canon's, see
+     * menu_request_canon_menu).  Elsewhere (player, Canon's screens, recording) as before; a
+     * MENU faked by ML (opening Canon's menu) always goes through to Canon. */
+    if (event->param == BGMT_MENU && !IS_FAKE(event) &&
+        lv && is_movie_mode() && !RECORDING && !gui_menu_shown() && lv_disp_mode == 0)
+    {
+        menu_opened_by_menu_ms = get_ms_clock() | 1;
+        give_semaphore( gui_sem );
         return 0;
     }
 #endif
