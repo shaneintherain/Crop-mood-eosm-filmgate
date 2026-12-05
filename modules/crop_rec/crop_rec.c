@@ -95,19 +95,6 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Narrow    (crop_preset_1x1_res == 8)   /* FilmGate 1600x1280: S8, 1/2", 1/3", 1/4" */
 #define CROP_Small     (crop_preset_1x1_res == 9)   /* FilmGate V10 1104x784: 8mm */
 
-/* V10 8mm TEST (black preview on the first test): which part of the Small readout to keep and
- * which to take from Narrow, to find the setting the sensor or the preview does not accept.
- * 0 A as built, 1 B Narrow's first row, 2 C Narrow's width, 3 D Narrow's rows (and first row),
- * 4 E all Narrow (must show a picture).  Not saved: back to A at every start. */
-static int small_test = 0;
-#define SMALL_T_START  (small_test == 1 || small_test == 3 || small_test == 4)   /* Narrow first row */
-/* second round (the extra refresh on arrival did not help): one step of each instead of two, and
- * Narrow's first column with the Small width.  5 F first row 1 step, 6 G first column 1 step,
- * 7 H Narrow's first column (Small width) */
-#define SMALL_T_COL    (small_test == 2 || small_test == 4 || small_test == 7 ? 0x3CC : small_test == 6 ? 0x40C : 0x44C)
-#define SMALL_T_ROW0   (SMALL_T_START ? 0xAC9 : small_test == 5 ? 0xACA : 0xACB)
-#define SMALL_T_WIDTH  (small_test == 2 || small_test == 4)                      /* Narrow columns */
-#define SMALL_T_ROWS   (small_test == 3 || small_test == 4)                      /* Narrow rows */
 
 CONFIG_INT("crop.preset_1x3", crop_preset_1x3_res_menu, 1);
 static int crop_preset_1x3_res = 0;
@@ -1065,8 +1052,8 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                  * two steps (2 x 120) lower, 784 rows (the 8mm frame's 764 and a little room) */
                 if (CROP_Small)
                 {
-                    cmos_new[5] = SMALL_T_COL;
-                    cmos_new[7] = SMALL_T_ROW0;
+                    cmos_new[5] = 0x44C;
+                    cmos_new[7] = 0xACB;
                 }
                 
                 if (CROP_Full_Res)
@@ -2096,30 +2083,35 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
     {
         if (is_EOSM)
         {
-            RAW_H    = (SMALL_T_WIDTH ? 0x1B2 : 0x136) + reg_width;
-            RAW_V    = (SMALL_T_ROWS  ? 0x51D : 0x32D) + reg_height;
+            RAW_H    = 0x136 + reg_width;
+            RAW_V    = 0x32D + reg_height;
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
             if (Framerate_18) { TimerA = 0x1E9; TimerB = 0xE2B; }  /* 18.0006 */
         }
 
-        Preview_H     = SMALL_T_WIDTH ? 1596 : 1100;
-        Preview_V     = SMALL_T_ROWS  ? 1280 : 784;
+        Preview_H     = 1100;
+        Preview_V     = 784;
         Preview_R     = 0x19000D;
 
         /* horizontal: 0x49 in fills the 720 px line with 1100 px (stretched); 0x4F gives 670 px, the
          * true proportions next to the vertical scale below */
-        YUV_HD_S_H    = SMALL_T_WIDTH ? 0x45006A : 0x450049;
+        YUV_HD_S_H    = 0x450049;
         if (crop_rec_narrow_fit())
-            YUV_HD_S_H = SMALL_T_WIDTH ? 0x450080 : 0x45004F;
+            YUV_HD_S_H = 0x45004F;
         /* vertical: 1280p's 0x44 in for 1280 rows -> 0x2A for 784 rows: the same height on screen */
-        YUV_HD_S_V    = SMALL_T_ROWS ? 0x250044 : 0x25002A;
+        YUV_HD_S_V    = 0x25002A;
 
         Black_Bar     = 0;
         Preview_Control = 1;
         EDMAC_24_Redirect = 0;
-        EDMAC_9_Vertical_Change = 0;
+        /* Canon's preview transfer (EDMAC#9) waits for 0x453 + 1 = 1108 rows per frame; Small reads
+         * 813, so the preview never finished a frame and stayed black (recording was fine).  Every
+         * 8mm Test variant with fewer than 1108 rows was black, the 1309-row ones were not (V10).
+         * Set it to the rows read, as the High FPS readouts (897 / 1005 rows) do. */
+        EDMAC_9_Vertical_Change = 1;
+        Preview_V_Recover = 0;
         Preview_Control_Basic = 0;
     }
 
@@ -3831,7 +3823,8 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = 0;
+        /* Small: fewer rows than Canon's preview transfer expects (see CROP_Small) */
+        EDMAC_9_Vertical_Change = (crop_preset_1x1_res == 9);
     }
 
     if (crop_preset_1x1_res == 6)    // CROP_1620p
@@ -4710,26 +4703,6 @@ static MENU_UPDATE_FUNC(slim_info_button_update)
 }
 
 /* Settings → INFO / Up-Down / Half-Shutter Record (EOS M slim). */
-/* V10 8mm TEST: see small_test (value 0 must not grey the row out) */
-static MENU_UPDATE_FUNC(small_test_update)
-{
-    MENU_SET_ENABLED(1);
-}
-
-static struct menu_entry small_test_menu[] =
-{
-    {
-        .name      = "8mm Test",
-        .priv      = &small_test,
-        .max       = 7,
-        .choices   = CHOICES("A as built", "B Narrow start", "C Narrow width", "D Narrow rows", "E all Narrow",
-                             "F start 1 step", "G column 1 step", "H Narrow column"),
-        .update    = small_test_update,
-        .icon_type = IT_DICE,
-        .help      = "V10 TEST: which 8mm readout settings to borrow from S8 (Narrow).",
-        .help2     = "Film Format 8mm only. Frame lines may be off in B-H. Back to A at each start.",
-    },
-};
 
 static struct menu_entry slim_info_button_menu[] = {
     {
@@ -6826,7 +6799,6 @@ static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
-static int old_small_test;
 
 int check_if_settings_changed()
 {
@@ -6841,8 +6813,7 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range ||
-        old_small_test != small_test)
+        old_shutter_range != shutter_range)
     {
         return 1;
     }
@@ -8294,7 +8265,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
-            old_small_test = small_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9207,7 +9177,6 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
-        menu_add("Movie", small_test_menu, COUNT(small_test_menu));     /* V10 8mm TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
