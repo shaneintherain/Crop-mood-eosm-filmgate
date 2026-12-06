@@ -29,7 +29,7 @@
 
 /* Sensor readouts the formats are cut from (the crop_rec 1:1 / 3x3 modes).  kn/kd is the
  * scale of one readout pixel on the camera's 720x480 LCD layer (used for the black-bar frame). */
-enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_MEDIUM, FILM_RO_COUNT };
+enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_MEDIUM, FILM_RO_LARGE, FILM_RO_COUNT };
 
 struct film_readout
 {
@@ -134,6 +134,16 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * 416 lines, over the bars): 2 / 5 (640 px), 371 lines, 45 of its
                                                  * lines (40 of the layer's) down: line 254.  Worked out from the Small
                                                  * measurements, not measured */
+    { 2080, 1392, 14,  43, 1, 679,   0,  -84,   0,  0,  0, 15, 43, 718, 269, 265 },
+                                                /* 1:1 Large (FilmGate V10, 2/3" 16:9): 1620p's columns (cmos_new[5]
+                                                 * 0x344, where the sensor centre is column 1040: 1620p's dx -40), so
+                                                 * 2080 wide is centred: dx 0; the first row two steps (240) lower
+                                                 * than 1620p's (0xAC9, Narrow's): the sensor centre is row 620 of
+                                                 * it (Narrow's dy -20), dy -84 (the chart: -76 sat 8 rows low), rows 40-1184 of
+                                                 * 1392 (the rows the preview needs, crop_rec).  Preview as Narrow's:
+                                                 * LCD 15 / 43 (718 px), the 399-line frame between the bars, 26
+                                                 * lines down: line 269; HDMI 1080i full 14 / 43 (679 px), 373 lines,
+                                                 * 43 of its lines (38 of the layer's) down: line 265.  Worked out */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -187,7 +197,7 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "1\" Actual",         1024, 2046, "1\" sensor (13.2 x 8.8 mm), 3:2 (1x3: 3072x2046)",            "1x3 Narrow 1072x2214", "Actual",    FILM_RO_1X3N },
     { "1\" 16:9 Crop",      1024, 1728, "1\" sensor width (13.2 mm), cropped to 16:9 (1x3: 3072x1728)", "1x3 Narrow 1072x2214", "16:9 Crop", FILM_RO_1X3N },
     /* 2/3" (8.8 x 6.6 mm) */
-    { "2/3\" 16:9 Crop",    2032, 1144, "2/3\" sensor width (8.8 mm), cropped to 16:9",   "1:1 16:9 2560x1440",  "16:9 Crop",  FILM_RO_1440 },
+    { "2/3\" 16:9 Crop",    2032, 1144, "2/3\" sensor width (8.8 mm), cropped to 16:9",   "1:1 Large 2080x1392", "16:9 Crop",  FILM_RO_LARGE },
     { "2/3\" 4:3",          2032, 1536, "2/3\" sensor (8.8 x 6.6 mm), 4:3",              "1:1 4:3 2160x1620",   "4:3",        FILM_RO_1620 },
     /* 1/2" (6.4 x 4.8 mm) */
     /* both 1/2" frames use the 1280p readout, so the 16:9 window is as wide as the 4:3 one on the screen (it was cut from 2.5K, which previews smaller) */

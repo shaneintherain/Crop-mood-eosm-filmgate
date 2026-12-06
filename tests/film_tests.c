@@ -160,7 +160,8 @@ int main(void)
         /* a stored frame from another readout is repaired */
         CHECK(film_pick(FILM_RO_NARROW, 7, 0, &fr) == 8 && fr == 0, "2/3\" cannot use Narrow: first format that can (1/2\")");
         CHECK(film_pick(FILM_RO_NARROW, 8, 0, &fr) == 8 && fr == 0, "1/2\" 16:9 is kept on Narrow");
-        CHECK(film_pick(FILM_RO_1440, 7, 5, &fr) == 7 && fr == 0, "2/3\" on 1440p must be its 16:9 frame (it has no other)");
+        CHECK(film_pick(FILM_RO_LARGE, 7, 5, &fr) == 7 && fr == 0, "2/3\" on Large must be its 16:9 frame (it has no other)");
+        CHECK(film_pick(FILM_RO_1440, 7, 0, &fr) != 7, "2/3\" no longer uses 1440p (V10: Large)");
         /* a format that cannot use the readout is replaced by the first one that can */
         CHECK(film_pick(FILM_RO_28K, 3, 0, &fr) == 2 && fr == 3, "2.8K from 16mm -> S16 2.35:1");
         CHECK(film_pick(FILM_RO_28K, 9, 0, &fr) == 2 && fr == 3, "2.8K from 1/3\" -> S16 2.35:1 (the only 2.8K frame)");
@@ -169,7 +170,7 @@ int main(void)
         CHECK(film_pick(FILM_RO_1X3N, 3, 2, &fr) == 3 && fr == 0, "16mm on 1x3 Narrow: saved 1:1 frame repaired to Actual");
         CHECK(film_pick(FILM_RO_1X3N, 6, 1, &fr) == 6 && fr == 1, "1\" 16:9 is kept on the 1x3 Narrow readout");
         CHECK(film_pick(FILM_RO_1620, 7, 0, &fr) == 7 && fr == 1, "1620p -> 2/3\" 4:3");
-        CHECK(film_pick(FILM_RO_1440, 7, 1, &fr) == 7 && fr == 0, "1440p from 2/3\" 4:3 -> 2/3\" 16:9");
+        CHECK(film_pick(FILM_RO_LARGE, 7, 1, &fr) == 7 && fr == 0, "Large from 2/3\" 4:3 -> 2/3\" 16:9");
         CHECK(film_pick(FILM_RO_NARROW, 2, 0, &fr) == 8 && fr == 0, "Narrow from S16 -> 1/2\"");
         CHECK(film_pick(FILM_RO_SMALL43, 9, 0, &fr) == 9 && fr == 0, "Small 4:3 keeps 1/3\" 16:9");
         CHECK(film_pick(FILM_RO_3X3, 11, 2, &fr) == 11 && fr == 2, "CROP MOOD 3x3 2.35:1 is kept on the 3x3 readout");
