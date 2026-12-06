@@ -98,6 +98,12 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Small14   (crop_preset_1x1_res == 11)  /* FilmGate V10 1104x1072: 1/4" (Small, its own LCD zoom) */
 #define CROP_Medium    (crop_preset_1x1_res == 12)  /* FilmGate V10 1600x1072: S8 */
 
+/* V10 S8 TEST (LCD black, HDMI fine): A as built; B no zoom (as Small's first, unzoomed build);
+ * C zoom, no lines down; D zoom with Narrow's width scale (600 px); E Narrow's LCD settings.
+ * LCD only.  Not saved: back to A at each start. */
+static int medium_test = 0;
+#define MT_ZOOM   (medium_test == 0 || medium_test == 2 || medium_test == 3)
+
 /* V10 8mm, LCD zoom: the readout must be >= ~1000 rows for Canon's preview, so the 764-row frame
  * would be only ~70 % of the screen's height.  The LCD preview is scaled up instead (LV scaler,
  * SetAspectRatioCorrectionValues) so the frame fills the space between the top and bottom bars;
@@ -2131,12 +2137,14 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
 
         YUV_HD_S_H    = 0x45006A;                               /* stretched, as Narrow */
         if (crop_rec_narrow_fit())
-            YUV_HD_S_H = is_LCD_Output() ? 0x450071             /* LCD zoom: 680 px (0.425 a px) */
-                                         : 0x450078;            /* HDMI 1080i full: 640 px (0.40 a px) */
+            YUV_HD_S_H = !is_LCD_Output() ? 0x450078            /* HDMI 1080i full: 640 px (0.40 a px) */
+                       : (medium_test == 3 || medium_test == 4) ? 0x450080   /* TEST D, E: Narrow's */
+                       : medium_test == 1 ? 0x45006B                         /* TEST B: unzoomed */
+                       : 0x450071;                              /* LCD zoom: 680 px (0.425 a px) */
         YUV_HD_S_V    = 0x250039;                               /* 1072 rows: as Small */
         /* LCD zoom: scaled in the HD path (0x3D: ~650 lines) and the LV path left as usual (30 / 43):
          * 30 / 46 in the LV path, more than its usual 30 / 43, left the LCD black (V10 S8 test) */
-        if (crop_rec_narrow_fit() && is_LCD_Output())
+        if (crop_rec_narrow_fit() && is_LCD_Output() && MT_ZOOM)
             YUV_HD_S_V = 0x25003D;
 
         Black_Bar     = 0;
@@ -3523,6 +3531,8 @@ int GetShiftValue()
     }
     if (crop_rec_narrow_fit())
     {
+        if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12 && is_LCD_Output() && medium_test)
+            return (medium_test == 2) ? 2 * 20 : (medium_test == 3) ? 30 * 1440 + 2 * 60 : 2 * 60;   /* TEST */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12)
             return is_LCD_Output()
                 ? 30 * 1440 + 2 * 20        /* Medium (S8), LCD zoom: 680 px wide, 20 px each side; 30 lines
@@ -3683,7 +3693,7 @@ void SetAspectRatioCorrectionValues()
                          break;
                 case 12: /* Medium (S8, LCD zoom): 449 lines, 30 down; the usual 30 / 43 after the HD path's
                           * 0x3D: 1072 rows -> ~454 lines (0.423 a row).  (30 / 46 here: black) */
-                         YUV_LV_Buf = 0x1C105A0;
+                         YUV_LV_Buf = (medium_test == 0 || medium_test == 3) ? 0x1C105A0 : 0x1DF05A0;   /* TEST */
                          YUV_LV_S_V = 0x1E002B;
                          break;
                 default: YUV_LV_Buf = 0x1DF05A0; YUV_LV_S_V = 0x1E002B;  break;
@@ -4857,6 +4867,26 @@ static MENU_UPDATE_FUNC(slim_info_button_update)
 }
 
 /* Settings → INFO / Up-Down / Half-Shutter Record (EOS M slim). */
+/* V10 S8 TEST: see medium_test (value 0 must not grey the row out) */
+static MENU_UPDATE_FUNC(medium_test_update)
+{
+    MENU_SET_ENABLED(1);
+}
+
+static struct menu_entry medium_test_menu[] =
+{
+    {
+        .name      = "S8 Test",
+        .priv      = &medium_test,
+        .max       = 4,
+        .choices   = CHOICES("A as built", "B no zoom", "C zoom, not down", "D zoom, 600 px", "E as Narrow"),
+        .update    = medium_test_update,
+        .icon_type = IT_DICE,
+        .help      = "V10 TEST: which part of the S8 LCD zoom makes the LCD black.",
+        .help2     = "Film Format S8, LCD only. Frame lines may be off. Back to A at each start.",
+    },
+};
+
 
 
 
@@ -7003,6 +7033,7 @@ static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
+static int old_medium_test;
 
 int check_if_settings_changed()
 {
@@ -7017,7 +7048,8 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range)
+        old_shutter_range != shutter_range ||
+        old_medium_test != medium_test)
     {
         return 1;
     }
@@ -8469,6 +8501,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
+            old_medium_test = medium_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9384,6 +9417,7 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        menu_add("Movie", medium_test_menu, COUNT(medium_test_menu));     /* V10 S8 TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
