@@ -2167,7 +2167,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
          * Small 4:3: 0x4C fills it with 1132 px; 0x6B gives 510 px */
         YUV_HD_S_H    = CROP_Small43 ? 0x45004C : 0x450049;
         if (crop_rec_narrow_fit())
-            YUV_HD_S_H = !SMALL_LCD_ZOOM ? 0x45006B
+            YUV_HD_S_H = !SMALL_LCD_ZOOM ? (CROP_Small ? 0x450063 : CROP_Small14 ? 0x450054 : 0x45006B)  /* HDMI 1080i full: 535 / 631 / 510 px */
                        : CROP_Small43 ? 0x450065                 /* LCD zoom: 540 px, as the LV scale */
                        : CROP_Small14 ? 0x45004C                 /* LCD zoom: 697 px, as the LV scale */
                        : 0x45005E;                               /* LCD zoom: 564 px, as the LV scale */
@@ -3503,16 +3503,20 @@ int GetShiftValue()
          * px right (5 px): 18 px more, 388 (multiple of 4): then within 3 sensor px.  The frame sat
          * high (it is the readout's top): 74 lines down (66 of the layer's 480, 539 lines to 480) centre
          * it; the buffer is 74 lines shorter (SetAspectRatioCorrectionValues), so it ends where it did */
+        /* V10 HDMI zoom: Small (8mm) 535 px (0.487 a row, SetAspectRatioCorrectionValues): 20 px wider each
+         * side than the 495 that measured right at 388 (2.2 of these a px, the Narrow-to-Small slope): 344;
+         * the frame (the readout's top) centred: 61 lines down */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
-            return 74 * 3840 + 2 * 388;
+            return 61 * 3840 + 2 * 344;
         /* Small 4:3 (1/3", worked out from Small): 510 px, 7.5 px wider each side than Small's 495
          * (17 of these px): 372; its frame centre 36 rows above the readout's: 18 lines down */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 10)
             return 18 * 3840 + 2 * 372;
         /* Small for 1/4" (Small's picture): the 624-row frame's centre 156 rows above the readout's:
          * 79 lines down */
+        /* (V10 HDMI zoom) 631 px (0.571 a row): 236; 26 lines down */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 11)
-            return 79 * 3840 + 2 * 388;
+            return 26 * 3840 + 2 * 236;
         /* Medium (S8): 640 px (scaled, SetAspectRatioCorrectionValues), from Narrow's 272 for 600 px and
          * Small's 388 for 495 (1.1 a px): 228; the frame centred: 45 lines down */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12)
@@ -3717,13 +3721,13 @@ void SetAspectRatioCorrectionValues()
                 case 6:  if (crop_rec_preview_fit()) { YUV_LV_Buf = 0x2000CA8; YUV_LV_S_V = 0x1050173; }   // 512 lines: same scale as 16:9 (worked out, untested)
                          else                        { YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A; }
                          break;                                                  // CROP_1620p
-                case 9:  if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1D10CA8; YUV_LV_S_V = 0x8700AC; }    // Small (8mm): 465 lines, 74 down
-                         else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }    // (GetShiftValue): ends as the 539 do
+                case 9:  if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1DE0CA8; YUV_LV_S_V = 0x87009E; }    // Small (8mm), zoomed: 135 / 158 (0.487 a row),
+                         else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }    // 478 lines, 61 down: ends as the 539 do
                          break;
                 case 10: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x2090CA8; YUV_LV_S_V = 0x8700AC; }    // Small 4:3 (1/3"): 521 lines, 18 down
                          else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }
                          break;
-                case 11: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1CC0CA8; YUV_LV_S_V = 0x8700AC; }    // Small for 1/4": 460 lines, 79 down
+                case 11: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x2010CA8; YUV_LV_S_V = 0x870087; }    // Small for 1/4", zoomed: 135 / 135 (0.571 a row; not enlarging), 513 lines, 26 down
                          else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }
                          break;
                 case 12: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1E00CA8; YUV_LV_S_V = 0x8700C1; }    // Medium (S8): 135 / 193 instead of 135 / 172:

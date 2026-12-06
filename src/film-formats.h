@@ -80,7 +80,7 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * here for the preview, which can show just these columns.  Preview
                                                  * (LCD): 694 x 478 (2214 rows -> 478 lines), centred (crop_rec_narrow_fit);
                                                  * HDMI 1080i full the same (TEST); other HDMI layouts the stretched 2.35:1 one (other_*) */
-    { 1104, 1072, 17,  38, 1, 495,  16, -154, 720, 17, 38, 20, 39, 564, 321, 306 },
+    { 1104, 1072, 37,  76, 1, 535,  16, -154, 720, 17, 38, 20, 39, 564, 321, 315 },
                                                 /* 1:1 Small (FilmGate V10, 8mm): the Narrow columns 2 steps
                                                  * narrower on each side (cmos_new[5] 0x44C, 248 px in: same centre,
                                                  * so Narrow's dx 8; recorded 11 px left of S8's centre, then 9 px
@@ -95,9 +95,10 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * wide), so the 392-line frame fits between the bars; the readout
                                                  * runs past the bottom (not shown) and its centre sits on line 321
                                                  * (46 lines down + 1072 x 20 / 78).  The zoom test at 17 / 28 lined
-                                                 * up with the recording within a line.  HDMI 1080i full: the picture
-                                                 * 74 of its lines (66 of the layer's) down, so the frame is centred:
-                                                 * the readout centre on line 306 */
+                                                 * up with the recording within a line.  HDMI 1080i full (V10 HDMI
+                                                 * zoom): 37 / 76 (535 px), the 372-line frame between the bars, the
+                                                 * picture 61 of its lines (54 of the layer's) down: readout centre on
+                                                 * line 315.  (Unzoomed it was 17 / 38, 74 lines down, measured centred) */
     { 1136, 1072, 17,  38, 1, 510,   0,  -36, 720, 17, 38, 19, 40, 540, 259, 256 },
                                                 /* 1:1 Small 4:3 (FilmGate V10, 1/3"): Small's columns (0x44C) and
                                                  * 32 px wider, so its centre is the 8mm window's (Small's dx 16):
@@ -111,13 +112,15 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * the 8mm measurements, not measured.  Measured: within the chart's
                                                  * error (the camera moved ~8 px between the 4:3 and 16:9 clips; they
                                                  * sat 6 px either side of S8's centre) */
-    { 1104, 1072, 17,  38, 1, 495,  16, -156, 720, 17, 38, 27, 43, 697, 341, 310 },
+    { 1104, 1072,  4,   7, 1, 631,  16, -156, 720, 17, 38, 27, 43, 697, 341, 329 },
                                                 /* 1:1 Small for 1/4" (FilmGate V10): the Small readout (the same
                                                  * registers and raw size as 8mm), with the 624-row frame's centre
                                                  * on 8mm's (2 rows lower: dy even), so it sits 68 rows below the
                                                  * readout's top.  Its own LCD zoom: 27 / 43 (697 px), the 392-line
                                                  * frame between the bars, 4 lines down: readout centre on line 341.
-                                                 * HDMI 1080i full: 79 lines (70 of the layer's) down: line 310.
+                                                 * HDMI 1080i full (V10 HDMI zoom): 4 / 7 (631 px; as far as the LV
+                                                 * scale goes without enlarging: 135 / 135), the 356-line frame
+                                                 * between the bars, 26 lines (23 of the layer's) down: line 329.
                                                  * Worked out, not measured.  Measured: within 2 px */
     { 1600, 1072,  2,   5, 1, 640,   8,  -36, 720, 17, 38, 17, 38, 717, 258, 254 },
                                                 /* 1:1 Medium (FilmGate V10, S8): Narrow's columns (so Narrow's dx 8)
