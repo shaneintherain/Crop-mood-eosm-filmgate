@@ -167,7 +167,8 @@ int main(void)
         CHECK(film_pick(FILM_RO_28K, 9, 0, &fr) == 2 && fr == 3, "2.8K from 1/3\" -> S16 2.35:1 (the only 2.8K frame)");
         CHECK(film_pick(FILM_RO_28K, 2, 0, &fr) == 2 && fr == 3, "S16 on 2.8K: saved 1x3 frame repaired to 2.35:1");
         CHECK(film_pick(FILM_RO_1X3N, 2, 2, &fr) == 2 && fr == 2, "S16 1.85:1 (1x3) is kept on the 1x3 Narrow readout");
-        CHECK(film_pick(FILM_RO_1X3N, 3, 2, &fr) == 3 && fr == 0, "16mm on 1x3 Narrow: saved 1:1 frame repaired to Actual");
+        CHECK(film_pick(FILM_RO_1X3S, 3, 2, &fr) == 3 && fr == 0, "16mm on 1x3 Short: saved 1:1 frame repaired to Actual");
+        CHECK(film_pick(FILM_RO_1X3N, 3, 0, &fr) != 3, "16mm Actual is no longer on 1x3 Narrow");
         CHECK(film_pick(FILM_RO_1X3N, 6, 1, &fr) == 6 && fr == 1, "1\" 16:9 is kept on the 1x3 Narrow readout");
         CHECK(film_pick(FILM_RO_1620, 7, 0, &fr) == 7 && fr == 1, "1620p -> 2/3\" 4:3");
         CHECK(film_pick(FILM_RO_LARGE, 7, 1, &fr) == 7 && fr == 0, "Large from 2/3\" 4:3 -> 2/3\" 16:9");

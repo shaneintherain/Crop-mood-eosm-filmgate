@@ -29,7 +29,7 @@
 
 /* Sensor readouts the formats are cut from (the crop_rec 1:1 / 3x3 modes).  kn/kd is the
  * scale of one readout pixel on the camera's 720x480 LCD layer (used for the black-bar frame). */
-enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_MEDIUM, FILM_RO_LARGE, FILM_RO_COUNT };
+enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_MEDIUM, FILM_RO_LARGE, FILM_RO_1X3S, FILM_RO_COUNT };
 
 struct film_readout
 {
@@ -144,6 +144,16 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * LCD 15 / 43 (718 px), the 399-line frame between the bars, 26
                                                  * lines down: line 269; HDMI 1080i full 14 / 43 (679 px), 373 lines,
                                                  * 43 of its lines (38 of the layer's) down: line 265.  Worked out */
+    { 1072, 1880, 81, 376, 3, 694,   0,   48, 720, 9, 65, 81, 376, 694, 230, 230 },
+                                                /* 1x3 Short (FilmGate V10, 16mm Actual): 1x3 Narrow's columns (dx 0)
+                                                 * and 1880 rows starting one row step (120) lower (cmos_new[7] 0xB06):
+                                                 * 1x3 Narrow's frame centre (its row 1107, dy 0) is row 987 of it,
+                                                 * dy 48 (even), the 1736-row frame rows 120-1856.  Preview at 1x3
+                                                 * Narrow's scale: LCD 405 lines (81 / 376), 694 px, 27 lines down:
+                                                 * readout centre on line 230 (the frame's on 240, as 1x3 Narrow's);
+                                                 * HDMI 1080i full 455 of its lines (405 of the layer's), 31 down:
+                                                 * line 230.  Other HDMI layouts: 1x3 Narrow's stretched 2.35:1 scale
+                                                 * (not centred for these rows: untested).  Worked out, not measured */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -180,7 +190,7 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
      * move 24 px left to the sensor centre.  24 / 25 fps, 806 clocks per line (3K: 860) */
     { "Super 16 2.35:1 Crop",2832,1204, "Super 16 gate width (97 %), cropped to 2.35:1","1:1 2.35:1 2880x1206 Higher", "2.35:1 Crop", FILM_RO_28K },
     /* 16mm: Actual in 1x3 (792 x 3 = 2376, gate 2386), the crops at 1:1 */
-    { "16mm Actual",         792, 1736, "10.26x7.49mm gate (1x3: 2376x1736 desqueezed)", "1x3 Narrow 1072x2214", "Actual",      FILM_RO_1X3N },
+    { "16mm Actual",         792, 1736, "10.26x7.49mm gate (1x3: 2376x1736 desqueezed)", "1x3 Short 1072x1880", "Actual",      FILM_RO_1X3S },
     { "16mm 16:9 Crop",     2384, 1340, "16mm gate width, cropped to 16:9",  "1:1 16:9 2560x1440", "16:9 Crop", FILM_RO_1440 },
     { "16mm 1.85:1 Crop",   2384, 1288, "16mm gate width, cropped to 1.85:1","1:1 16:9 2560x1440", "1.85:1 Crop", FILM_RO_1440 },
     { "16mm 2.35:1 Crop",   2384, 1012, "16mm gate width, cropped to 2.35:1","1:1 16:9 2560x1440", "2.35:1 Crop", FILM_RO_1440 },
