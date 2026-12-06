@@ -98,11 +98,6 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Small14   (crop_preset_1x1_res == 11)  /* FilmGate V10 1104x1072: 1/4" (Small, its own LCD zoom) */
 #define CROP_Medium    (crop_preset_1x1_res == 12)  /* FilmGate V10 1600x1072: S8 */
 
-/* V10 S8 TEST (LCD): A the zoom; B no zoom (a fallback while A is untested).  The first test: every
- * HD path vertical scale but the usual ~696 lines (0x39 for 1072 rows) left the LCD black, and so did
- * 30 / 46 in the LV path; 1440p's LV scale format (0x105 out) goes further, so the zoom uses that.
- * Not saved: back to A at each start. */
-static int medium_test = 0;
 
 /* V10 8mm, LCD zoom: the readout must be >= ~1000 rows for Canon's preview, so the 764-row frame
  * would be only ~70 % of the screen's height.  The LCD preview is scaled up instead (LV scaler,
@@ -2138,10 +2133,10 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         YUV_HD_S_H    = 0x45006A;                               /* stretched, as Narrow */
         if (crop_rec_narrow_fit())
             YUV_HD_S_H = !is_LCD_Output() ? 0x450078            /* HDMI 1080i full: 640 px (0.40 a px) */
-                       : medium_test == 1 ? 0x45006B            /* TEST B: unzoomed */
-                       : 0x450071;                              /* LCD zoom: 680 px (0.425 a px) */
-        /* 1072 rows -> the usual ~696 HD lines, as Small.  Fewer (0x3D: ~650) left the LCD black: the
-         * LCD zoom scales in the LV path (SetAspectRatioCorrectionValues) */
+                       : 0x45006B;                              /* LCD: 717 px (0.448 a px), unscaled */
+        /* 1072 rows -> the usual ~696 HD lines, as Small.  The LCD cannot show this readout any smaller
+         * (V10 S8 tests: fewer HD lines (0x3D) black; the LV path's 30 / 46 or 261 / 400 black), so the
+         * 930-row S8 frame is 416 lines there, ~4 lines under each bar (chosen over 1136 rows) */
         YUV_HD_S_V    = 0x250039;
 
         Black_Bar     = 0;
@@ -3528,13 +3523,12 @@ int GetShiftValue()
     }
     if (crop_rec_narrow_fit())
     {
-        if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12 && is_LCD_Output() && medium_test)
-            return 0;                                         /* TEST B: 717 px wide, from the left edge */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12)
             return is_LCD_Output()
-                ? 30 * 1440 + 2 * 20        /* Medium (S8), LCD zoom: 680 px wide, 20 px each side; 30 lines
-                                             * down, so the 394-line frame (readout rows 35-965) is centred
-                                             * between the bars */
+                ? 18 * 1440                 /* Medium (S8), LCD: 717 px wide from the left edge (1.5 px each
+                                             * side: 0, the nearest multiple of 4); 18 lines down, so the
+                                             * 416-line frame (readout rows 35-965) is centred between the
+                                             * bars (and ~4 lines under each) */
                 : 2 * 228;                  /* (not used: LCD only) */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 11)
             return is_LCD_Output()
@@ -3688,10 +3682,9 @@ void SetAspectRatioCorrectionValues()
                          YUV_LV_Buf = 0x1DB05A0;
                          YUV_LV_S_V = 0x1E001F;
                          break;
-                case 12: /* Medium (S8, LCD zoom): 449 lines, 30 down; 261 / 400 (1440p's format: 30 / 46
-                          * was black): ~696 HD lines -> ~454 (0.423 a row) */
-                         YUV_LV_Buf = medium_test ? 0x1DF05A0 : 0x1C105A0;
-                         YUV_LV_S_V = medium_test ? 0x1E002B  : 0x1050190;
+                case 12: /* Medium (S8): the usual scale (smaller: black), 461 lines, 18 down */
+                         YUV_LV_Buf = 0x1CD05A0;
+                         YUV_LV_S_V = 0x1E002B;
                          break;
                 default: YUV_LV_Buf = 0x1DF05A0; YUV_LV_S_V = 0x1E002B;  break;
             }
@@ -4864,25 +4857,6 @@ static MENU_UPDATE_FUNC(slim_info_button_update)
 }
 
 /* Settings → INFO / Up-Down / Half-Shutter Record (EOS M slim). */
-/* V10 S8 TEST: see medium_test (value 0 must not grey the row out) */
-static MENU_UPDATE_FUNC(medium_test_update)
-{
-    MENU_SET_ENABLED(1);
-}
-
-static struct menu_entry medium_test_menu[] =
-{
-    {
-        .name      = "S8 Test",
-        .priv      = &medium_test,
-        .max       = 1,
-        .choices   = CHOICES("A zoom", "B no zoom"),
-        .update    = medium_test_update,
-        .icon_type = IT_DICE,
-        .help      = "V10 TEST: S8 LCD zoom (A) or none (B).",
-        .help2     = "Film Format S8, LCD only. Frame lines may be off. Back to A at each start.",
-    },
-};
 
 
 
@@ -7030,7 +7004,6 @@ static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
-static int old_medium_test;
 
 int check_if_settings_changed()
 {
@@ -7045,8 +7018,7 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range ||
-        old_medium_test != medium_test)
+        old_shutter_range != shutter_range)
     {
         return 1;
     }
@@ -8498,7 +8470,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
-            old_medium_test = medium_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9414,7 +9385,6 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
-        menu_add("Movie", medium_test_menu, COUNT(medium_test_menu));     /* V10 S8 TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }

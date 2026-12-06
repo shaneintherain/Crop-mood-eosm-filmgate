@@ -119,13 +119,14 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * frame between the bars, 4 lines down: readout centre on line 341.
                                                  * HDMI 1080i full: 79 lines (70 of the layer's) down: line 310.
                                                  * Worked out, not measured.  Measured: within 2 px */
-    { 1600, 1072,  2,   5, 1, 640,   8,  -36, 720, 17, 38, 11, 26, 680, 257, 254 },
+    { 1600, 1072,  2,   5, 1, 640,   8,  -36, 720, 17, 38, 17, 38, 717, 258, 254 },
                                                 /* 1:1 Medium (FilmGate V10, S8): Narrow's columns (so Narrow's dx 8)
                                                  * and 1072 rows (Canon's preview floor, as Small), starting one row
                                                  * step (120) lower than Narrow's (cmos_new[7] 0xACA): Narrow's frame
                                                  * centre (row 620, dy -20) is row 500 of it, dy -36; the 930-row
-                                                 * frame is rows 35-965.  LCD (zoomed): 11 / 26 (680 px), the 394-line
-                                                 * frame between the bars, 30 lines down: readout centre on line 257.
+                                                 * frame is rows 35-965.  LCD: 17 / 38 (717 px; it cannot be shown any
+                                                 * smaller, see crop_rec), the 416-line frame centred between the bars
+                                                 * (~4 lines under each), 18 lines down: readout centre on line 258.
                                                  * HDMI 1080i full, also scaled (the full 1072 rows would make the frame
                                                  * 416 lines, over the bars): 2 / 5 (640 px), 371 lines, 45 of its
                                                  * lines (40 of the layer's) down: line 254.  Worked out from the Small
