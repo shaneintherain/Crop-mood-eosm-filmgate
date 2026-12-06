@@ -2172,8 +2172,10 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
             RAW_H    = 0x22A + reg_width;                       /* 2080 px */
             RAW_V    = 0x58D + reg_height;                      /* 1392 + 29 */
             if (Framerate_24) { TimerA = 0x261; TimerB = 0x88B; }  /* 610 * 2188: 23.9758 */
-            if (Framerate_25) { TimerA = 0x270; TimerB = 0x7FF; }  /* 625 * 2048: 25.0000 */
-            if (Framerate_30) { TimerA = 0x265; TimerB = 0x6CA; }  /* 614 * 1739: 29.9697 */
+            /* 25: TimerA must stay odd, as Canon has it (0x270 gave misaligned colours and a black
+             * preview, V10 2/3" test).  29.97 (0x265 / 0x6CA) gave a black preview and stopped
+             * recording after a few seconds: not offered, 25 is used if it is ever asked for. */
+            if (Framerate_25 || Framerate_30) { TimerA = 0x267; TimerB = 0x81D; }  /* 616 * 2078: 24.9990 */
             if (Framerate_18) { TimerA = 0x25F; TimerB = 0xB6B; }  /* 608 * 2924: 17.9999 */
         }
 
@@ -4535,7 +4537,7 @@ static MENU_UPDATE_FUNC(crop_preset_1x1_res_update)
     }
     if (crop_preset_1x1_res_menu == 13)
     {
-        MENU_SET_HELP("2080x1392 @ 18, 23.976, 25 and 29.97 FPS (FilmGate 2/3\" 16:9)");
+        MENU_SET_HELP("2080x1392 @ 18, 23.976 and 25 FPS (FilmGate 2/3\" 16:9)");
     }
 }
 
@@ -5327,10 +5329,11 @@ static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
     }
     else if (slim_1x1_ar == 10)
     {
-        /* Large → 2080x1392 (FilmGate V10: 2/3" 16:9).  FILM: 23.976 / 25 / 18; VIDEO + 29.97 */
+        /* Large → 2080x1392 (FilmGate V10: 2/3" 16:9).  FILM: 23.976 / 25 / 18; VIDEO: 23.976 / 25
+         * (29.97 gave a black preview and stopped recording, V10 2/3" test) */
         *res_idx = 13;
         *w = 2080; *h = 1392;
-        *fps_mask = slim_video_standard() ? 0x7 : 0xB;
+        *fps_mask = slim_video_standard() ? 0x3 : 0xB;
         slim_unified_preset = 0;
     }
     else if (slim_1x1_ar == 9)
@@ -5646,8 +5649,7 @@ static int slim_line_clocks(void)
             if (fps == 2 || fps == 3) return 0x1E9 + 1;          /* 29.97 / 18 fps */
             return 0x1F1 + 1;                                    /* 23.976 */
         case FILM_RO_LARGE:                                      /* 1:1 Large 2080x1392 */
-            if (fps == 1) return 0x270 + 1;                      /* 25 fps */
-            if (fps == 2) return 0x265 + 1;                      /* 29.97 */
+            if (fps == 1 || fps == 2) return 0x267 + 1;          /* 25 fps (29.97 not offered) */
             if (fps == 3) return 0x25F + 1;                      /* 18 */
             return 0x261 + 1;                                    /* 23.976 */
         case FILM_RO_NARROW:                                     /* 1:1 Narrow 1600x1280 */

@@ -134,12 +134,12 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * 416 lines, over the bars): 2 / 5 (640 px), 371 lines, 45 of its
                                                  * lines (40 of the layer's) down: line 254.  Worked out from the Small
                                                  * measurements, not measured */
-    { 2080, 1392, 14,  43, 1, 679,   0,  -76,   0,  0,  0, 15, 43, 718, 269, 265 },
+    { 2080, 1392, 14,  43, 1, 679,   0,  -84,   0,  0,  0, 15, 43, 718, 269, 265 },
                                                 /* 1:1 Large (FilmGate V10, 2/3" 16:9): 1620p's columns (cmos_new[5]
                                                  * 0x344, where the sensor centre is column 1040: 1620p's dx -40), so
                                                  * 2080 wide is centred: dx 0; the first row two steps (240) lower
                                                  * than 1620p's (0xAC9, Narrow's): the sensor centre is row 620 of
-                                                 * it (Narrow's dy -20), dy -76, the 1144-row frame rows 48-1192 of
+                                                 * it (Narrow's dy -20), dy -84 (the chart: -76 sat 8 rows low), rows 40-1184 of
                                                  * 1392 (the rows the preview needs, crop_rec).  Preview as Narrow's:
                                                  * LCD 15 / 43 (718 px), the 399-line frame between the bars, 26
                                                  * lines down: line 269; HDMI 1080i full 14 / 43 (679 px), 373 lines,
