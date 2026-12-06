@@ -29,7 +29,7 @@
 
 /* Sensor readouts the formats are cut from (the crop_rec 1:1 / 3x3 modes).  kn/kd is the
  * scale of one readout pixel on the camera's 720x480 LCD layer (used for the black-bar frame). */
-enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_COUNT };
+enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_COUNT };
 
 struct film_readout
 {
@@ -108,7 +108,17 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * layer's) down: readout centre on line 256.  LCD (zoomed): 19 / 40
                                                  * (540 px), the 393-line frame between the bars, 4 lines down:
                                                  * readout centre on line 259 (4 + 1072 x 19 / 80).  Worked out from
-                                                 * the 8mm measurements, not measured */
+                                                 * the 8mm measurements, not measured.  Measured: within the chart's
+                                                 * error (the camera moved ~8 px between the 4:3 and 16:9 clips; they
+                                                 * sat 6 px either side of S8's centre) */
+    { 1104, 1072, 17,  38, 1, 495,  16, -156, 720, 17, 38, 27, 43, 697, 341, 310 },
+                                                /* 1:1 Small for 1/4" (FilmGate V10): the Small readout (the same
+                                                 * registers and raw size as 8mm), with the 624-row frame's centre
+                                                 * on 8mm's (2 rows lower: dy even), so it sits 68 rows below the
+                                                 * readout's top.  Its own LCD zoom: 27 / 43 (697 px), the 392-line
+                                                 * frame between the bars, 4 lines down: readout centre on line 341.
+                                                 * HDMI 1080i full: 79 lines (70 of the layer's) down: line 310.
+                                                 * Worked out, not measured */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -172,8 +182,8 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "1/3\" 16:9 Crop",    1104,  620, "1/3\" sensor width (4.8 mm), cropped to 16:9",   "1:1 Small 4:3 1136x1072", "16:9 Crop", FILM_RO_SMALL43 },
     { "1/3\" 4:3",          1104,  828, "1/3\" sensor (4.8 x 3.6 mm), 4:3",              "1:1 Small 4:3 1136x1072", "4:3", FILM_RO_SMALL43 },
     /* 1/4" (3.6 x 2.7 mm) */
-    { "1/4\" 16:9 Crop",     832,  468, "1/4\" sensor width (3.6 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
-    { "1/4\" 4:3",           832,  624, "1/4\" sensor (3.6 x 2.7 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },
+    { "1/4\" 16:9 Crop",     832,  468, "1/4\" sensor width (3.6 mm), cropped to 16:9",   "1:1 Small 1104x1072", "16:9 Crop", FILM_RO_SMALL14 },
+    { "1/4\" 4:3",           832,  624, "1/4\" sensor (3.6 x 2.7 mm), 4:3",              "1:1 Small 1104x1072", "4:3", FILM_RO_SMALL14 },
     /* ---- CROP MOOD standard: the legacy Crop Mood modes that span the full sensor width ---- */
     /* 3x3: whole sensor, binned 3x3; frames cut from the 3:2 readout (48 fps: the 738-row one).
      * 1736 wide (the full readout; a multiple of 8, not 16, like the original Crop Mood presets) */
