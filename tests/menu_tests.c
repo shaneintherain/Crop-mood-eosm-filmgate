@@ -120,7 +120,7 @@ int main(void)
             {
                 CHECK(!(mask & 8), "VIDEO format %d frame %d must not offer 18 fps (mask %x)", f, k, mask);
                 /* 29.97 is offered on the 2.5K frames and on 1280p; 1440p does not run it */
-                int ok30 = (ro == FILM_RO_25K || ro == FILM_RO_1280 || ro == FILM_RO_NARROW || ro == FILM_RO_SMALL || ro == FILM_RO_SMALL43 || ro == FILM_RO_SMALL14 || ro == FILM_RO_MEDIUM);
+                int ok30 = (ro == FILM_RO_25K || ro == FILM_RO_1280 || ro == FILM_RO_NARROW || ro == FILM_RO_SMALL || ro == FILM_RO_SMALL43 || ro == FILM_RO_SMALL14 || ro == FILM_RO_MEDIUM || ro == FILM_RO_LARGE);
                 CHECK(!!(mask & 4) == ok30, "VIDEO format %d frame %d: 29.97 offered=%d, expected %d (mask %x)", f, k, !!(mask & 4), ok30, mask);
             }
         }
