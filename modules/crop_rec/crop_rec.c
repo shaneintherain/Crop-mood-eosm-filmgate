@@ -98,11 +98,11 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Small14   (crop_preset_1x1_res == 11)  /* FilmGate V10 1104x1072: 1/4" (Small, its own LCD zoom) */
 #define CROP_Medium    (crop_preset_1x1_res == 12)  /* FilmGate V10 1600x1072: S8 */
 
-/* V10 S8 TEST (LCD black, HDMI fine): A as built; B no zoom (as Small's first, unzoomed build);
- * C zoom, no lines down; D zoom with Narrow's width scale (600 px); E Narrow's LCD settings.
- * LCD only.  Not saved: back to A at each start. */
+/* V10 S8 TEST (LCD): A the zoom; B no zoom (a fallback while A is untested).  The first test: every
+ * HD path vertical scale but the usual ~696 lines (0x39 for 1072 rows) left the LCD black, and so did
+ * 30 / 46 in the LV path; 1440p's LV scale format (0x105 out) goes further, so the zoom uses that.
+ * Not saved: back to A at each start. */
 static int medium_test = 0;
-#define MT_ZOOM   (medium_test == 0 || medium_test == 2 || medium_test == 3)
 
 /* V10 8mm, LCD zoom: the readout must be >= ~1000 rows for Canon's preview, so the 764-row frame
  * would be only ~70 % of the screen's height.  The LCD preview is scaled up instead (LV scaler,
@@ -2138,14 +2138,11 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         YUV_HD_S_H    = 0x45006A;                               /* stretched, as Narrow */
         if (crop_rec_narrow_fit())
             YUV_HD_S_H = !is_LCD_Output() ? 0x450078            /* HDMI 1080i full: 640 px (0.40 a px) */
-                       : (medium_test == 3 || medium_test == 4) ? 0x450080   /* TEST D, E: Narrow's */
-                       : medium_test == 1 ? 0x45006B                         /* TEST B: unzoomed */
+                       : medium_test == 1 ? 0x45006B            /* TEST B: unzoomed */
                        : 0x450071;                              /* LCD zoom: 680 px (0.425 a px) */
-        YUV_HD_S_V    = 0x250039;                               /* 1072 rows: as Small */
-        /* LCD zoom: scaled in the HD path (0x3D: ~650 lines) and the LV path left as usual (30 / 43):
-         * 30 / 46 in the LV path, more than its usual 30 / 43, left the LCD black (V10 S8 test) */
-        if (crop_rec_narrow_fit() && is_LCD_Output() && MT_ZOOM)
-            YUV_HD_S_V = 0x25003D;
+        /* 1072 rows -> the usual ~696 HD lines, as Small.  Fewer (0x3D: ~650) left the LCD black: the
+         * LCD zoom scales in the LV path (SetAspectRatioCorrectionValues) */
+        YUV_HD_S_V    = 0x250039;
 
         Black_Bar     = 0;
         Preview_Control = 1;
@@ -3532,8 +3529,7 @@ int GetShiftValue()
     if (crop_rec_narrow_fit())
     {
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12 && is_LCD_Output() && medium_test)
-            return (medium_test == 1) ? 0                     /* B: 717 px wide, from the left edge */
-                 : (medium_test == 2) ? 2 * 20 : (medium_test == 3) ? 30 * 1440 + 2 * 60 : 2 * 60;   /* TEST */
+            return 0;                                         /* TEST B: 717 px wide, from the left edge */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12)
             return is_LCD_Output()
                 ? 30 * 1440 + 2 * 20        /* Medium (S8), LCD zoom: 680 px wide, 20 px each side; 30 lines
@@ -3692,10 +3688,10 @@ void SetAspectRatioCorrectionValues()
                          YUV_LV_Buf = 0x1DB05A0;
                          YUV_LV_S_V = 0x1E001F;
                          break;
-                case 12: /* Medium (S8, LCD zoom): 449 lines, 30 down; the usual 30 / 43 after the HD path's
-                          * 0x3D: 1072 rows -> ~454 lines (0.423 a row).  (30 / 46 here: black) */
-                         YUV_LV_Buf = (medium_test == 0 || medium_test == 3) ? 0x1C105A0 : 0x1DF05A0;   /* TEST */
-                         YUV_LV_S_V = 0x1E002B;
+                case 12: /* Medium (S8, LCD zoom): 449 lines, 30 down; 261 / 400 (1440p's format: 30 / 46
+                          * was black): ~696 HD lines -> ~454 (0.423 a row) */
+                         YUV_LV_Buf = medium_test ? 0x1DF05A0 : 0x1C105A0;
+                         YUV_LV_S_V = medium_test ? 0x1E002B  : 0x1050190;
                          break;
                 default: YUV_LV_Buf = 0x1DF05A0; YUV_LV_S_V = 0x1E002B;  break;
             }
@@ -4879,11 +4875,11 @@ static struct menu_entry medium_test_menu[] =
     {
         .name      = "S8 Test",
         .priv      = &medium_test,
-        .max       = 4,
-        .choices   = CHOICES("A as built", "B no zoom", "C zoom, not down", "D zoom, 600 px", "E as Narrow"),
+        .max       = 1,
+        .choices   = CHOICES("A zoom", "B no zoom"),
         .update    = medium_test_update,
         .icon_type = IT_DICE,
-        .help      = "V10 TEST: which part of the S8 LCD zoom makes the LCD black.",
+        .help      = "V10 TEST: S8 LCD zoom (A) or none (B).",
         .help2     = "Film Format S8, LCD only. Frame lines may be off. Back to A at each start.",
     },
 };
