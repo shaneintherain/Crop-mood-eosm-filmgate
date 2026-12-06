@@ -150,7 +150,9 @@ int main(void)
         CHECK(film_pick(FILM_RO_SMALL, 4, 0, &fr) == 5 && fr == 0, "Small from S8 -> 8mm Actual");
         CHECK(film_pick(FILM_RO_NARROW, 5, 1, &fr) == 4 && fr == 0, "Narrow from 8mm -> S8 Actual");
         CHECK(film_pick(FILM_RO_NARROW, 8, 1, &fr) == 8 && fr == 1, "1/2\" 4:3 is kept on Narrow");
-        CHECK(film_pick(FILM_RO_NARROW, 9, 1, &fr) == 9 && fr == 1, "1/3\" 4:3 is kept on Narrow");
+        CHECK(film_pick(FILM_RO_SMALL43, 9, 1, &fr) == 9 && fr == 1, "1/3\" 4:3 is kept on Small 4:3");
+        CHECK(film_pick(FILM_RO_NARROW, 9, 1, &fr) == 4 && fr == 0, "Narrow from 1/3\" -> S8 Actual (1/3\" has its own readout)");
+        CHECK(film_pick(FILM_RO_SMALL43, 5, 0, &fr) == 9 && fr == 0, "Small 4:3 from 8mm -> 1/3\" 16:9");
         CHECK(film_pick(FILM_RO_NARROW, 10, 1, &fr) == 10 && fr == 1, "1/4\" 4:3 is kept on Narrow");
         /* a stored frame from another readout is repaired */
         CHECK(film_pick(FILM_RO_NARROW, 7, 0, &fr) == 4 && fr == 0, "2/3\" cannot use Narrow: first format that can (S8)");
@@ -166,7 +168,7 @@ int main(void)
         CHECK(film_pick(FILM_RO_1620, 7, 0, &fr) == 7 && fr == 1, "1620p -> 2/3\" 4:3");
         CHECK(film_pick(FILM_RO_1440, 7, 1, &fr) == 7 && fr == 0, "1440p from 2/3\" 4:3 -> 2/3\" 16:9");
         CHECK(film_pick(FILM_RO_NARROW, 2, 0, &fr) == 4 && fr == 0, "Narrow from S16 -> S8");
-        CHECK(film_pick(FILM_RO_NARROW, 9, 0, &fr) == 9 && fr == 0, "Narrow keeps 1/3\" 16:9");
+        CHECK(film_pick(FILM_RO_SMALL43, 9, 0, &fr) == 9 && fr == 0, "Small 4:3 keeps 1/3\" 16:9");
         CHECK(film_pick(FILM_RO_3X3, 11, 2, &fr) == 11 && fr == 2, "CROP MOOD 3x3 2.35:1 is kept on the 3x3 readout");
         CHECK(film_pick(FILM_RO_3X3, 12, 0, &fr) == 0 && fr == 0, "3x3 readout from 1x3 -> A35");
         CHECK(film_pick(FILM_RO_1X3N, 0, 0, &fr) == 2 && fr == 0, "1x3 Narrow readout from A35 -> S16 Actual (first format with it)");

@@ -29,7 +29,7 @@
 
 /* Sensor readouts the formats are cut from (the crop_rec 1:1 / 3x3 modes).  kn/kd is the
  * scale of one readout pixel on the camera's 720x480 LCD layer (used for the black-bar frame). */
-enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_COUNT };
+enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_COUNT };
 
 struct film_readout
 {
@@ -98,6 +98,17 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * up with the recording within a line.  HDMI 1080i full: the picture
                                                  * 74 of its lines (66 of the layer's) down, so the frame is centred:
                                                  * the readout centre on line 306 */
+    { 1136, 1072, 17,  38, 1, 510,   0,  -36, 720, 17, 38, 19, 40, 540, 259, 256 },
+                                                /* 1:1 Small 4:3 (FilmGate V10, 1/3"): Small's columns (0x44C) and
+                                                 * 32 px wider, so its centre is the 8mm window's (Small's dx 16):
+                                                 * dx 0; the first row one step (120) lower than Narrow's (0xACA),
+                                                 * 1072 rows: the 828-row frame's centre on 8mm's (Narrow-relative
+                                                 * row ~619: 120 + 536 - 37), dy -36.  Preview: HDMI 1080i full as
+                                                 * Small (17 / 38, 510 px), the picture 18 of its lines (16 of the
+                                                 * layer's) down: readout centre on line 256.  LCD (zoomed): 19 / 40
+                                                 * (540 px), the 393-line frame between the bars, 4 lines down:
+                                                 * readout centre on line 259 (4 + 1072 x 19 / 80).  Worked out from
+                                                 * the 8mm measurements, not measured */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -158,8 +169,8 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "1/2\" 16:9 Crop",    1472,  828, "1/2\" sensor width (6.4 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
     { "1/2\" 4:3",          1472, 1104, "1/2\" sensor (6.4 x 4.8 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },
     /* 1/3" (4.8 x 3.6 mm) */
-    { "1/3\" 16:9 Crop",    1104,  620, "1/3\" sensor width (4.8 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
-    { "1/3\" 4:3",          1104,  828, "1/3\" sensor (4.8 x 3.6 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },
+    { "1/3\" 16:9 Crop",    1104,  620, "1/3\" sensor width (4.8 mm), cropped to 16:9",   "1:1 Small 4:3 1136x1072", "16:9 Crop", FILM_RO_SMALL43 },
+    { "1/3\" 4:3",          1104,  828, "1/3\" sensor (4.8 x 3.6 mm), 4:3",              "1:1 Small 4:3 1136x1072", "4:3", FILM_RO_SMALL43 },
     /* 1/4" (3.6 x 2.7 mm) */
     { "1/4\" 16:9 Crop",     832,  468, "1/4\" sensor width (3.6 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
     { "1/4\" 4:3",           832,  624, "1/4\" sensor (3.6 x 2.7 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },

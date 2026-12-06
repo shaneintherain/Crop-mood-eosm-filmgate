@@ -94,12 +94,13 @@ static int crop_preset_1x1_res = 0;
 #define CROP_1080p     (crop_preset_1x1_res == 7)
 #define CROP_Narrow    (crop_preset_1x1_res == 8)   /* FilmGate 1600x1280: S8, 1/2", 1/3", 1/4" */
 #define CROP_Small     (crop_preset_1x1_res == 9)   /* FilmGate V10 1104x1072: 8mm */
+#define CROP_Small43   (crop_preset_1x1_res == 10)  /* FilmGate V10 1136x1072: 1/3" */
 
 /* V10 8mm, LCD zoom: the readout must be >= ~1000 rows for Canon's preview, so the 764-row frame
  * would be only ~70 % of the screen's height.  The LCD preview is scaled up instead (LV scaler,
  * SetAspectRatioCorrectionValues) so the frame fills the space between the top and bottom bars;
  * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
-#define SMALL_LCD_ZOOM  (CROP_Small && is_LCD_Output())
+#define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43) && is_LCD_Output())
 
 
 
@@ -1062,6 +1063,14 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                 {
                     cmos_new[5] = 0x44C;
                     cmos_new[7] = 0xACB;
+                }
+
+                /* Small 4:3 1136x1072 (V10, 1/3"): Small's columns, 32 px wider; the first row one step
+                 * (120) lower than Narrow's, so the 828-row frame sits around 8mm's centre */
+                if (CROP_Small43)
+                {
+                    cmos_new[5] = 0x44C;
+                    cmos_new[7] = 0xACA;
                 }
                 
                 if (CROP_Full_Res)
@@ -2091,11 +2100,11 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
      * (as the High FPS readouts), did not help.  1072 keeps a margin over the 1040 that worked.
      * Preview: scaled like Narrow's (in ~ size x out), so the 1072 rows fill the screen's height and
      * the 1100 px keep their true proportions (495 px wide). */
-    if (CROP_Small)
+    if (CROP_Small || CROP_Small43)
     {
         if (is_EOSM)
         {
-            RAW_H    = 0x136 + reg_width;
+            RAW_H    = (CROP_Small43 ? 0x13E : 0x136) + reg_width;   /* 1136 / 1104 px */
             RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
@@ -2103,15 +2112,18 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
             if (Framerate_18) { TimerA = 0x1E9; TimerB = 0xE2B; }  /* 18.0006 */
         }
 
-        Preview_H     = 1100;
+        Preview_H     = CROP_Small43 ? 1132 : 1100;
         Preview_V     = 1072;
         Preview_R     = 0x19000D;
 
         /* horizontal: 0x49 in fills the 720 px line with 1100 px (stretched); 0x6B gives 495 px, the
-         * true proportions next to the vertical scale below (Narrow: 0x80 -> 600 px for 1600) */
-        YUV_HD_S_H    = 0x450049;
+         * true proportions next to the vertical scale below (Narrow: 0x80 -> 600 px for 1600).
+         * Small 4:3: 0x4C fills it with 1132 px; 0x6B gives 510 px */
+        YUV_HD_S_H    = CROP_Small43 ? 0x45004C : 0x450049;
         if (crop_rec_narrow_fit())
-            YUV_HD_S_H = SMALL_LCD_ZOOM ? 0x45005E : 0x45006B;    /* LCD zoom: 564 px, as the LV scale */
+            YUV_HD_S_H = !SMALL_LCD_ZOOM ? 0x45006B
+                       : CROP_Small43 ? 0x450065                 /* LCD zoom: 540 px, as the LV scale */
+                       : 0x45005E;                               /* LCD zoom: 564 px, as the LV scale */
         /* vertical: 1280p's 0x44 in for 1280 rows -> 0x39 for 1072 rows: the same height on screen
          * (the LCD zoom scales further in the LV path) */
         YUV_HD_S_V    = 0x250039;
@@ -3415,7 +3427,7 @@ int crop_rec_preview_fit()
 int crop_rec_narrow_fit()
 {
     return is_EOSM && (is_LCD_Output() || is_1080i_Full_Output()) &&
-           ((CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res == 8 || crop_preset_1x1_res == 9)) ||
+           ((CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res == 8 || crop_preset_1x1_res == 9 || crop_preset_1x1_res == 10)) ||
             (CROP_PRESET_MENU == CROP_PRESET_1X3 && crop_preset_1x3_res == 4));
 }
 
@@ -3446,12 +3458,22 @@ int GetShiftValue()
          * it; the buffer is 74 lines shorter (SetAspectRatioCorrectionValues), so it ends where it did */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
             return 74 * 3840 + 2 * 388;
+        /* Small 4:3 (1/3", worked out from Small): 510 px, 7.5 px wider each side than Small's 495
+         * (17 of these px): 372; its frame centre 36 rows above the readout's: 18 lines down */
+        if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 10)
+            return 18 * 3840 + 2 * 372;
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 272;
         return 2 * 3840 + 2 * 168;
     }
     if (crop_rec_narrow_fit())
     {
+        if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 10)
+            return is_LCD_Output()
+                ? 4 * 1440 + 2 * 88         /* Small 4:3, LCD zoom: 540 px wide, 90 px each side (88: multiple
+                                             * of 4 px); 4 lines down, so the 393-line 1/3" frame (readout
+                                             * rows 86-914) is centred between the bars */
+                : 2 * 104;                  /* (not used: LCD only) */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
             return is_LCD_Output()
                 ? 46 * 1440 + 2 * 76        /* Small, LCD zoom: the readout 564 px wide, 78 px each side (76:
@@ -3582,6 +3604,11 @@ void SetAspectRatioCorrectionValues()
                          YUV_LV_Buf = 0x1B105A0;
                          YUV_LV_S_V = 0x1E0026;
                          break;
+                case 10: /* Small 4:3 (1/3", LCD zoom): 475 lines, 4 down; 30 / 41: 1072 rows -> ~509
+                          * lines (0.475 a row) */
+                         YUV_LV_Buf = 0x1DB05A0;
+                         YUV_LV_S_V = 0x1E0029;
+                         break;
                 default: YUV_LV_Buf = 0x1DF05A0; YUV_LV_S_V = 0x1E002B;  break;
             }
         }
@@ -3615,6 +3642,9 @@ void SetAspectRatioCorrectionValues()
                          break;                                                  // CROP_1620p
                 case 9:  if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1D10CA8; YUV_LV_S_V = 0x8700AC; }    // Small (8mm): 465 lines, 74 down
                          else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }    // (GetShiftValue): ends as the 539 do
+                         break;
+                case 10: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x2090CA8; YUV_LV_S_V = 0x8700AC; }    // Small 4:3 (1/3"): 521 lines, 18 down
+                         else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }
                          break;
                 default: YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC;  break;
             }
@@ -3845,7 +3875,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         }
     }
     
-    if (CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res == 8 || crop_preset_1x1_res == 9))    // Narrow, Small: as 1280p
+    if (CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res == 8 || crop_preset_1x1_res == 9 || crop_preset_1x1_res == 10))    // Narrow, Small: as 1280p
     {
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
@@ -4101,7 +4131,7 @@ static void update_patch()
         crop_preset_ar      = crop_preset_ar_menu;
         crop_preset_fps     = crop_preset_fps_menu;
         /* 18 fps exists only in the 1:1 1280p preset; anywhere else fall back to 24 */
-        if (crop_preset_fps == 3 && !(CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res_menu == 4 || crop_preset_1x1_res_menu == 8 || crop_preset_1x1_res_menu == 9)))
+        if (crop_preset_fps == 3 && !(CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res_menu == 4 || crop_preset_1x1_res_menu == 8 || crop_preset_1x1_res_menu == 9 || crop_preset_1x1_res_menu == 10)))
             crop_preset_fps = 0;
         /* 36 / 48 fps exist only for the 3x3 3:2 (A35) readout, and only where the menu allows them */
         if (crop_preset_fps >= 4 &&
@@ -4328,6 +4358,10 @@ static MENU_UPDATE_FUNC(crop_preset_1x1_res_update)
     {
         MENU_SET_HELP("1104x1072 @ 18, 23.976, 25 and 29.97 FPS (FilmGate 8mm)");
     }
+    if (crop_preset_1x1_res_menu == 10)
+    {
+        MENU_SET_HELP("1136x1072 @ 18, 23.976, 25 and 29.97 FPS (FilmGate 1/3\")");
+    }
 }
 
 static MENU_UPDATE_FUNC(crop_preset_1x3_res_update)
@@ -4491,6 +4525,7 @@ static MENU_UPDATE_FUNC(crop_preset_ar_update)
         if (crop_preset_1x1_res_menu == 7) MENU_SET_VALUE("16:9");    // CROP_1080p
         if (crop_preset_1x1_res_menu == 8) MENU_SET_VALUE("5:4");     // Narrow 1600x1280
         if (crop_preset_1x1_res_menu == 9) MENU_SET_VALUE("1.03:1");  // Small 1104x1072
+        if (crop_preset_1x1_res_menu == 10) MENU_SET_VALUE("1.06:1"); // Small 4:3 1136x1072
         MENU_SET_WARNING(MENU_WARN_ADVICE, "This option doesn't work in 1:1 crop.");
     }
 }
@@ -4866,6 +4901,7 @@ static int slim_film_menu_readout(void)
                 case 4: return FILM_RO_1620; /* 1620p 4:3: 2/3" 4:3 */
                 case 5: return FILM_RO_NARROW;
                 case 6: return FILM_RO_SMALL;
+                case 7: return FILM_RO_SMALL43;
             }
     }
     return -1;
@@ -4911,6 +4947,7 @@ static int slim_film_active_readout(void)
             case 6: return FILM_RO_1620;
             case 8: return FILM_RO_NARROW;
             case 9: return FILM_RO_SMALL;
+            case 10: return FILM_RO_SMALL43;
         }
     }
     return -1;
@@ -5054,7 +5091,7 @@ static void slim_crop_apply_3x3_from_ar(void)
 /* Map 1x1 AR (+ Preset for 2.35:1) → res index, WxH, FPS mask. */
 static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
 {
-    slim_1x1_ar = COERCE(slim_1x1_ar, 0, 6);
+    slim_1x1_ar = COERCE(slim_1x1_ar, 0, 7);
 
     if (slim_1x1_ar == 0)
     {
@@ -5098,6 +5135,14 @@ static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
         *w = 1920; *h = 1280;
         /* FILM: 23.976 / 25 / 18 (Super 8 and 8mm).  VIDEO: 23.976 / 25 / 29.97 (TimerB 0x75D = 29.977,
          * untested on this readout; the original 1280p preset never offered 30). */
+        *fps_mask = slim_video_standard() ? 0x7 : 0xB;
+        slim_unified_preset = 0;
+    }
+    else if (slim_1x1_ar == 7)
+    {
+        /* Small 4:3 → 1136x1072 (FilmGate V10: 1/3").  As Narrow: FILM 23.976 / 25 / 18, VIDEO + 29.97 */
+        *res_idx = 10;
+        *w = 1136; *h = 1072;
         *fps_mask = slim_video_standard() ? 0x7 : 0xB;
         slim_unified_preset = 0;
     }
@@ -5170,6 +5215,10 @@ static void slim_crop_sync_from_backend(void)
                 break;
             case 9: /* Small (8mm) */
                 slim_1x1_ar = 6;
+                slim_unified_preset = 0;
+                break;
+            case 10: /* Small 4:3 (1/3") */
+                slim_1x1_ar = 7;
                 slim_unified_preset = 0;
                 break;
             default:
@@ -5367,6 +5416,7 @@ static int slim_line_clocks(void)
         case FILM_RO_1X3N: return 0x1FF + 1;                     /* 1x3 Narrow: as the other narrower 1x3 */
         case FILM_RO_1620: return 0x279 + 1;                     /* 1:1 4:3 1620p */
         case FILM_RO_SMALL:                                      /* 1:1 Small 1104x1072: Narrow's line */
+        case FILM_RO_SMALL43:                                    /* 1:1 Small 4:3 1136x1072: the same */
         case FILM_RO_NARROW:                                     /* 1:1 Narrow 1600x1280 */
             if (fps == 1) return 0x1ED + 1;                      /* 25 fps */
             if (fps == 2 || fps == 3) return 0x1E9 + 1;          /* 29.97 / 18 fps */
@@ -5485,6 +5535,7 @@ static void slim_film_apply(int fmt)
         case FILM_RO_28K:  slim_mode_ui = 0; slim_1x1_ar = 1; slim_unified_preset = 1; break; /* 2.8K Higher */
         case FILM_RO_NARROW: slim_mode_ui = 0; slim_1x1_ar = 5; break;       /* Narrow 1600x1280 */
         case FILM_RO_SMALL:  slim_mode_ui = 0; slim_1x1_ar = 6; break;       /* Small 1104x1072 (8mm) */
+        case FILM_RO_SMALL43: slim_mode_ui = 0; slim_1x1_ar = 7; break;      /* Small 4:3 1136x1072 (1/3") */
         default:           slim_mode_ui = 0; slim_1x1_ar = 4; break;         /* 1620p 4:3 */
     }
     slim_crop_apply_mode();
@@ -6047,12 +6098,12 @@ int crop_rec_touch_get_value(int control, int slot, char *value, int size,
  * does not offer the source ratio (for example 4:3 when leaving 1x1). */
 __attribute__((unused)) static int slim_crop_current_ratio_x1000(void)
 {
-    static const int ratios_1x1[] = { 2330, 2350, 1778, 1500, 1333, 1250, 1408 };
+    static const int ratios_1x1[] = { 2330, 2350, 1778, 1500, 1333, 1250, 1030, 1060 };
     static const int ratios_1x3[] = { 1778, 2000, 2200, 2350, 2390 };
     static const int ratios_3x3[] = { 1778, 2000, 2200, 2350, 1500 };
 
     if (slim_mode_ui == 0)
-        return ratios_1x1[COERCE(slim_1x1_ar, 0, 6)];
+        return ratios_1x1[COERCE(slim_1x1_ar, 0, 7)];
     if (slim_mode_ui == 2)
         return ratios_3x3[COERCE(crop_preset_ar_menu, 0, 4)];
     return ratios_1x3[COERCE(crop_preset_ar_menu, 0, 4)];
@@ -6221,8 +6272,8 @@ static struct menu_entry crop_rec_menu[] =
                 .name       = "Preset:",   // CROP_PRESET_1X1
                 .priv       = &crop_preset_1x1_res_menu,
                 .update     = crop_preset_1x1_res_update,
-                .max        = 9,
-                .choices    = CHOICES("2.5K", "2.8K", "3K", "1440p", "1280p", "Full-Res LV", "1620p 4:3", "1920x1080p", "Narrow", "Small"),
+                .max        = 10,
+                .choices    = CHOICES("2.5K", "2.8K", "3K", "1440p", "1280p", "Full-Res LV", "1620p 4:3", "1920x1080p", "Narrow", "Small", "Small 4:3"),
                 .help       = "Choose 1:1 preset.",
                 .shidden    = 1,
             },
@@ -8736,6 +8787,7 @@ static LVINFO_UPDATE_FUNC(crop_info)
                     if (CROP_1620p)    snprintf(buffer, sizeof(buffer), "1620p");
                     if (CROP_Narrow)   snprintf(buffer, sizeof(buffer), "Narrow");
                     if (CROP_Small)    snprintf(buffer, sizeof(buffer), "Small");
+                    if (CROP_Small43)  snprintf(buffer, sizeof(buffer), "Small 4:3");
                     if (CROP_Full_Res) snprintf(buffer, sizeof(buffer), "FLV");
                     break;
                 case CROP_PRESET_1X3:
@@ -8978,7 +9030,7 @@ static unsigned int raw_info_update_cbr(unsigned int unused)
 static const struct setting_range crop_settings[] = {
     SETTING(crop_preset_index,          1,       3,      1),  /* slim: 1..3 (3x3 / 1x1 / 1x3) */
     SETTING(crop_preset_ar_menu,        0,       4,      4),
-    SETTING(crop_preset_1x1_res_menu,   0,       9,      3),
+    SETTING(crop_preset_1x1_res_menu,   0,       10,     3),
     SETTING(crop_preset_1x3_res_menu,   0,       4,      1),  /* 4: FilmGate 1x3 Narrow */
     SETTING(crop_preset_3x3_res_menu,   0,       2,      2),
     SETTING(crop_preset_fps_menu,       0,       5,      0),
