@@ -79,19 +79,21 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * here for the preview, which can show just these columns.  Preview
                                                  * (LCD): 694 x 478 (2214 rows -> 478 lines), centred (crop_rec_narrow_fit);
                                                  * HDMI 1080i full the same (TEST); other HDMI layouts the stretched 2.35:1 one (other_*) */
-    { 1104, 1072, 17,  38, 1, 495,   8, -154, 720, 17, 38, 17, 28, 670, 333 },
+    { 1104, 1072, 17,  38, 1, 495,  19, -154, 720, 17, 38, 20, 39, 564, 321 },
                                                 /* 1:1 Small (FilmGate V10, 8mm): the Narrow columns 2 steps
                                                  * narrower on each side (cmos_new[5] 0x44C, 248 px in: same centre,
-                                                 * so Narrow's dx 8) and 1072 rows (Canon's preview is black under
+                                                 * so Narrow's dx 8; recorded 11 px left of S8's centre: 19) and 1072
+                                                 * rows (Canon's preview is black under
                                                  * ~1000), starting 2 row steps (240) lower (cmos_new[7] 0xACB): the
                                                  * centre is 136 rows below Narrow's, so dy -20 - 136 = -156, of which
-                                                 * -154 fits (2 rows low): the 8mm frame is the top 764 rows.
+                                                 * -154 fits (2 rows low): the 8mm frame is the top 764 rows
+                                                 * (recorded: 3 rows below S8's centre, within the chart's error).
                                                  * Preview: HDMI 1080i full, 1072 rows -> ~480 lines (17 / 38), 495 px
-                                                 * wide, centred.  LCD (V10 TEST, zoomed): 784 rows to 476 lines
-                                                 * (17 / 28, 670 px wide) as the first 8mm build, so the frame fills
-                                                 * the height; the readout runs ~170 lines past the bottom (not shown)
-                                                 * and its centre sits on line 333 (8 lines down + 1072 x 17 / 56).
-                                                 * Worked out, not measured: the V10 chart sets dx / dy and the scale */
+                                                 * wide, centred.  LCD (zoomed): 0.513 lines a row (20 / 39, 564 px
+                                                 * wide), so the 392-line frame fits between the bars; the readout
+                                                 * runs past the bottom (not shown) and its centre sits on line 321
+                                                 * (46 lines down + 1072 x 20 / 78).  The zoom test at 17 / 28 lined
+                                                 * up with the recording within a line */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */

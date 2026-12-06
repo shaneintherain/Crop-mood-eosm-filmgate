@@ -95,11 +95,10 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Narrow    (crop_preset_1x1_res == 8)   /* FilmGate 1600x1280: S8, 1/2", 1/3", 1/4" */
 #define CROP_Small     (crop_preset_1x1_res == 9)   /* FilmGate V10 1104x1072: 8mm */
 
-/* V10 8mm TEST (LCD zoom): the readout must be >= ~1000 rows for Canon's preview, so to fill the
- * screen with the 764-row frame the LCD preview is scaled for 784 rows; the lines past the screen
- * are not shown.  Two places to scale: A the LV scaler (HD path as usual), B the HD path (LV as
- * usual).  Not saved: back to A at each start. */
-static int small_test = 0;
+/* V10 8mm, LCD zoom: the readout must be >= ~1000 rows for Canon's preview, so the 764-row frame
+ * would be only ~70 % of the screen's height.  The LCD preview is scaled up instead (LV scaler,
+ * SetAspectRatioCorrectionValues) so the frame fills the space between the top and bottom bars;
+ * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
 #define SMALL_LCD_ZOOM  (CROP_Small && is_LCD_Output())
 
 
@@ -2112,10 +2111,10 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
          * true proportions next to the vertical scale below (Narrow: 0x80 -> 600 px for 1600) */
         YUV_HD_S_H    = 0x450049;
         if (crop_rec_narrow_fit())
-            YUV_HD_S_H = SMALL_LCD_ZOOM ? 0x45004F : 0x45006B;
-        /* vertical: 1280p's 0x44 in for 1280 rows -> 0x39 for 1072 rows: the same height on screen.
-         * LCD zoom B: 0x2A, the 784-row scale (A scales in the LV path instead: SetAspectRatioCorrectionValues) */
-        YUV_HD_S_V    = (SMALL_LCD_ZOOM && small_test == 1) ? 0x25002A : 0x250039;
+            YUV_HD_S_H = SMALL_LCD_ZOOM ? 0x45005E : 0x45006B;    /* LCD zoom: 564 px, as the LV scale */
+        /* vertical: 1280p's 0x44 in for 1280 rows -> 0x39 for 1072 rows: the same height on screen
+         * (the LCD zoom scales further in the LV path) */
+        YUV_HD_S_V    = 0x250039;
 
         Black_Bar     = 0;
         Preview_Control = 1;
@@ -3440,9 +3439,11 @@ int GetShiftValue()
          * not the 280 this model gives) moved: Narrow (83 %) 264 px, 1x3 Narrow (96 %) 176 px + 2 lines */
         /* first HDMI photos (chart): S8 / 1/3" showed a few px of the chart's pink inside the right
          * frame line, S16 / 1" inside the left one: about 8 px each way */
-        /* Small (V10 TEST, worked out the same way from Narrow's measured 272: 495 of 720 px, 69 %) */
+        /* Small (V10): worked out from Narrow's 272 (495 of 720 px, 69 %): 2 x 368; the first Ninja
+         * recording showed the picture 29 sensor px (13 px) left of its frame line, and dx moved 11
+         * px right (5 px): 18 px more, 388 (multiple of 4) */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
-            return 2 * 368;
+            return 2 * 388;
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 272;
         return 2 * 3840 + 2 * 168;
@@ -3451,8 +3452,11 @@ int GetShiftValue()
     {
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
             return is_LCD_Output()
-                ? 8 * 1440 + 2 * 24         /* Small, LCD zoom (TEST): 670 px wide, 25 px each side (24: multiple
-                                             * of 4 px); 8 lines down so the 464-line frame is centred */
+                ? 46 * 1440 + 2 * 76        /* Small, LCD zoom: the readout 564 px wide, 78 px each side (76:
+                                             * multiple of 4 px); 46 lines down, so the 392-line frame (the
+                                             * readout's top) is centred between the bars (lines ~38-446).
+                                             * The zoom test (8 lines down, 30 / 32) put the frame within a
+                                             * line of where film_readouts said: the model holds */
                 : 2 * 112;                  /* Small: 495 px wide, 112 px each side (multiple of 4 px),
                                              * full height as Narrow */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
@@ -3570,11 +3574,11 @@ void SetAspectRatioCorrectionValues()
                 case 6:  if (crop_rec_preview_fit()) { YUV_LV_Buf = 0x1C805A0; YUV_LV_S_V = 0x10501A0; }   // 456 lines: same scale as 16:9
                          else                        { YUV_LV_Buf = 0x1B505A0; YUV_LV_S_V = 0x10501B2; }   // 437 lines, fills the screen (dannephoto)
                          break;                                                  // CROP_1620p
-                case 9:  /* Small (V10 8mm TEST, LCD zoom): 471 lines, 8 lines down (GetShiftValue), so the
-                          * buffer ends at the screen's last line; A: 30 / 32 makes ~652 lines of the HD
-                          * path's ~696 (the readout's top 471 fill the buffer); B: the HD path is scaled */
-                         YUV_LV_Buf = 0x1D705A0;
-                         YUV_LV_S_V = (small_test == 1) ? 0x1E002B : 0x1E0020;
+                case 9:  /* Small (V10 8mm, LCD zoom): 433 lines, 46 lines down (GetShiftValue), so the
+                          * buffer ends at the screen's last line; 30 / 38 makes ~550 lines of the HD
+                          * path's ~696 (1072 rows: 0.513 lines a row), the readout's top 433 fill the buffer */
+                         YUV_LV_Buf = 0x1B105A0;
+                         YUV_LV_S_V = 0x1E0026;
                          break;
                 default: YUV_LV_Buf = 0x1DF05A0; YUV_LV_S_V = 0x1E002B;  break;
             }
@@ -4720,25 +4724,6 @@ static MENU_UPDATE_FUNC(slim_info_button_update)
 }
 
 /* Settings → INFO / Up-Down / Half-Shutter Record (EOS M slim). */
-/* V10 8mm TEST: see small_test (value 0 must not grey the row out) */
-static MENU_UPDATE_FUNC(small_test_update)
-{
-    MENU_SET_ENABLED(1);
-}
-
-static struct menu_entry small_test_menu[] =
-{
-    {
-        .name      = "8mm Test",
-        .priv      = &small_test,
-        .max       = 1,
-        .choices   = CHOICES("A LV zoom", "B HD zoom"),
-        .update    = small_test_update,
-        .icon_type = IT_DICE,
-        .help      = "V10 TEST: two ways to zoom the 8mm LCD preview so the frame fills the screen.",
-        .help2     = "Film Format 8mm, LCD only. Back to A at each start.",
-    },
-};
 
 
 
@@ -6837,7 +6822,6 @@ static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
-static int old_small_test;
 
 int check_if_settings_changed()
 {
@@ -6852,8 +6836,7 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range ||
-        old_small_test != small_test)
+        old_shutter_range != shutter_range)
     {
         return 1;
     }
@@ -8305,7 +8288,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
-            old_small_test = small_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9218,7 +9200,6 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
-        menu_add("Movie", small_test_menu, COUNT(small_test_menu));     /* V10 8mm TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
