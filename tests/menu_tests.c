@@ -53,11 +53,11 @@ int main(void)
     /* 2. a saved frame that belongs to another readout is repaired by sync */
     set_state(7, 0);                       /* 2/3": frame 0 is 16:9 (1440p) */
     slim_mode_ui = 0; slim_1x1_ar = 5; slim_unified_preset = 0;     /* but the camera is on Narrow */
-    CHECK(slim_film_sync() == 4, "2/3\" cannot use Narrow: the first format that can (S8)");
+    CHECK(slim_film_sync() == 8, "2/3\" cannot use Narrow: the first format that can (1/2\")");
     set_state(8, 1);                       /* 1/2": both frames are on Narrow, so the saved frame is kept */
     CHECK(slim_film_sync() == 8 && slim_film_frame_get(8) == 1, "1/2\" 4:3 stays on Narrow");
     set_state(10, 1);                      /* 1/4" has its own readout now: Narrow picks S8 */
-    CHECK(slim_film_sync() == 4, "1/4\" cannot use Narrow (V10): the first format that can (S8)");
+    CHECK(slim_film_sync() == 8, "1/4\" cannot use Narrow (V10): the first format that can (1/2\")");
     set_state(10, 1);
     slim_1x1_ar = 8;                       /* Small for 1/4" */
     CHECK(slim_film_sync() == 10 && slim_film_frame_get(10) == 1, "1/4\" 4:3 stays on Small for 1/4\"");
@@ -120,7 +120,7 @@ int main(void)
             {
                 CHECK(!(mask & 8), "VIDEO format %d frame %d must not offer 18 fps (mask %x)", f, k, mask);
                 /* 29.97 is offered on the 2.5K frames and on 1280p; 1440p does not run it */
-                int ok30 = (ro == FILM_RO_25K || ro == FILM_RO_1280 || ro == FILM_RO_NARROW || ro == FILM_RO_SMALL || ro == FILM_RO_SMALL43 || ro == FILM_RO_SMALL14);
+                int ok30 = (ro == FILM_RO_25K || ro == FILM_RO_1280 || ro == FILM_RO_NARROW || ro == FILM_RO_SMALL || ro == FILM_RO_SMALL43 || ro == FILM_RO_SMALL14 || ro == FILM_RO_MEDIUM);
                 CHECK(!!(mask & 4) == ok30, "VIDEO format %d frame %d: 29.97 offered=%d, expected %d (mask %x)", f, k, !!(mask & 4), ok30, mask);
             }
         }

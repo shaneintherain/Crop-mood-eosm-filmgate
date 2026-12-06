@@ -7,9 +7,10 @@ a new readout size need these maps:
 | Map | Readout | Formats |
 | --- | --- | --- |
 | `80000331_1144x2243.fpm` | 1x3 Narrow (1072x2214) | Super 16 Actual, 16:9 and 1.85:1 Crop; 16mm Actual; 1" Actual and 16:9 Crop |
-| `80000331_1672x1309.fpm` | 1:1 Narrow (1600x1280) | Super 8, 1/2" (and 8mm, 1/3", 1/4" before V10) |
+| `80000331_1672x1309.fpm` | 1:1 Narrow (1600x1280) | 1/2" (and Super 8, 8mm, 1/3", 1/4" before V10) |
 | `80000331_1176x1101.fpm` | 1:1 Small (1104x1072, V10) | 8mm, 1/4" |
 | `80000331_1208x1101.fpm` | 1:1 Small 4:3 (1136x1072, V10) | 1/3" |
+| `80000331_1672x1101.fpm` | 1:1 Medium (1600x1072, V10) | Super 8 |
 
 All other formats use readout sizes that MLV App already has maps for
 (download them from MLV App's Focus Pixel Map menu).
@@ -31,7 +32,7 @@ The EOS M's focus pixel pattern is the same in every 1x3 readout and in every
 1:1 readout (MLV App's own maps for all of them line up exactly). The Narrow
 readouts keep the rows of the readout they are cut from (1x3 2.35:1 Highest and
 1:1 1280p), so each map is that readout's map limited to the narrower width.
-The Small readouts (V10) start 240 (8mm) or 120 (1/3") rows and 248 columns
-further in than 1280p: whole repeats of the pattern (60 rows, 8 columns), so 1280p's map cut
+The Small and Medium readouts (V10) start 240 (8mm, 1/4") or 120 (1/3", Super 8)
+rows and 248 (Small) or 0 (Medium) columns further in than 1280p: whole repeats of the pattern (60 rows, 8 columns), so 1280p's map cut
 to its size fits it too.  (An earlier V10 test build read 1104x784, map
 1176x813; that size is gone.)
