@@ -11,7 +11,7 @@ a new readout size need these maps:
 | `80000331_1176x1101.fpm` | 1:1 Small (1104x1072, V10) | 8mm, 1/4" |
 | `80000331_1208x1101.fpm` | 1:1 Small 4:3 (1136x1072, V10) | 1/3" |
 | `80000331_1672x1101.fpm` | 1:1 Medium (1600x1072, V10) | Super 8 |
-| `80000331_2152x1229.fpm` | 1:1 Large (2080x1200, V10) | 2/3" 16:9 Crop |
+| `80000331_2152x1421.fpm` | 1:1 Large (2080x1392, V10) | 2/3" 16:9 Crop |
 
 All other formats use readout sizes that MLV App already has maps for
 (download them from MLV App's Focus Pixel Map menu).
