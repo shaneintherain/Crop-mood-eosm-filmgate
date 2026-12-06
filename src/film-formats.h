@@ -29,7 +29,7 @@
 
 /* Sensor readouts the formats are cut from (the crop_rec 1:1 / 3x3 modes).  kn/kd is the
  * scale of one readout pixel on the camera's 720x480 LCD layer (used for the black-bar frame). */
-enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_COUNT };
+enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_MEDIUM, FILM_RO_COUNT };
 
 struct film_readout
 {
@@ -43,6 +43,10 @@ struct film_readout
                              * so the frame sits on the sensor centre; the frame line moves with it */
     int other_fit_w;        /* on the other outputs (HDMI), when the preview there is not the one above:  */
     int other_kn, other_kd; /* width and scale of that preview; 0 = the same as above (crop_rec_narrow_fit) */
+    int lcd_kn, lcd_kd;     /* on the LCD only, when its preview is zoomed in (V10 8mm): scale, */
+    int lcd_fit_w;          /* width of the whole readout on the 720 px layer */
+    int lcd_cy;             /* and the LCD line the readout centre sits on (240 when centred); 0 = as above */
+    int hdmi_cy;            /* HDMI 1080i full: the line the readout centre sits on; 0 = 240 */
 };
 
 static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unused)) =
@@ -50,25 +54,25 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
     /* dx / dy: measured with the V9 framing charts (camera locked off, calibrated on CROP MOOD 3x3 3:2);
      * the readouts' own start rows were also moved (crop_rec cmos_new[7], 120-row steps), dx / dy is
      * the rest.  3x3, 1x3 and 2.8K were centred within the measuring error. */
-    { 1736, 1160, 90, 217, 1, 720,   0,   0, 0, 0, 0 },  /* 3x3 3:2   (measured on the camera) */
-    { 3072, 1308, 15,  64, 1, 720,   0,   0, 0, 0, 0 },  /* 1:1 3K    (measured) */
-    { 2560, 1440,  9,  32, 1, 720,   0,  22, 0, 0, 0 },  /* 1:1 1440p (measured); was 98 rows low, start moved up 120 */
-    { 1920, 1280,  3,   8, 1, 720, -38, -20, 0, 0, 0 },  /* 1:1 1280p (measured); was 140 rows low, 38 px right; start up 120 */
-    { 2520, 1080,  2,   7, 1, 720,  14, -38, 0, 0, 0 },  /* 1:1 2.5K  (720 / 2520); was 38 rows low, 14 px left */
-    { 1736, 2214,  9,  65, 3, 720,   0,   0, 0, 0, 0 },  /* 1x3 2.35:1: squeezed 3x, the camera desqueezes the preview:
+    { 1736, 1160, 90, 217, 1, 720,   0,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 3x3 3:2   (measured on the camera) */
+    { 3072, 1308, 15,  64, 1, 720,   0,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 3K    (measured) */
+    { 2560, 1440,  9,  32, 1, 720,   0,  22, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 1440p (measured); was 98 rows low, start moved up 120 */
+    { 1920, 1280,  3,   8, 1, 720, -38, -20, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 1280p (measured); was 140 rows low, 38 px right; start up 120 */
+    { 2520, 1080,  2,   7, 1, 720,  14, -38, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 2.5K  (720 / 2520); was 38 rows low, 14 px left */
+    { 1736, 2214,  9,  65, 3, 720,   0,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1x3 2.35:1: squeezed 3x, the camera desqueezes the preview:
                                                  * 5208 columns -> 720 px, 2214 rows -> ~306 lines (centred) */
-    { 2160, 1620,  9,  32, 1, 608, -40,  42, 0, 0, 0 },  /* 1:1 4:3 1620p: preview at the 1440p scale, 84 % of the width
+    { 2160, 1620,  9,  32, 1, 608, -40,  42, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 4:3 1620p: preview at the 1440p scale, 84 % of the width
                                                  * (crop_rec_preview_fit, LCD and 1080i); was 70 rows low, 40 px
                                                  * right; start up 120 (50 too far), 42 rows is all the room */
-    { 2880, 1206,  1,   4, 1, 720, -24,   0, 0, 0, 0 },  /* 1:1 2.8K (Crop Mood "Higher"): 720 / 2880.  It records 1206 rows
+    { 2880, 1206,  1,   4, 1, 720, -24,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 2.8K (Crop Mood "Higher"): 720 / 2880.  It records 1206 rows
                                                  * (not 1226).  Measured 37 px right, 19 rows high; the 2832 wide
                                                  * frame leaves room to move 24 px left (all the room) */
-    { 1600, 1280,  3,   8, 1, 600,   8, -20, 720, 3, 8 },  /* 1:1 Narrow (FilmGate): the 1280p rows (same start, same dy).  The
+    { 1600, 1280,  3,   8, 1, 600,   8, -20, 720, 3, 8, 0, 0, 0, 0, 0 },  /* 1:1 Narrow (FilmGate): the 1280p rows (same start, same dy).  The
                                                  * columns move only in ~124 px steps (cmos_new[5]); 1536 wide sat
                                                  * ~40 px left (LCD), so 1600 wide (centre 32 px right) and dx 8.
                                                  * Preview (LCD): 600 px wide at 1280p's scale, centred (crop_rec_narrow_fit);
                                                  * over HDMI 1080i full the same (TEST); other HDMI layouts stretched (other_fit_w 720) */
-    { 1072, 2214, 239, 1107, 3, 694, 0,  0, 720, 9, 65 },  /* 1x3 Narrow (FilmGate): the 1x3 2.35:1 rows, only the middle 3216
+    { 1072, 2214, 239, 1107, 3, 694, 0,  0, 720, 9, 65, 0, 0, 0, 0, 0 },  /* 1x3 Narrow (FilmGate): the 1x3 2.35:1 rows, only the middle 3216
                                                  * sensor columns (first column 8 steps of 124 in, cmos_new[5] 0x220).
                                                  * For the 1x3 frames that are not full width (S16, 16mm, 1").  The
                                                  * line stays at 512 clocks (shorter ones gave pink / black frames on
@@ -76,6 +80,60 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * here for the preview, which can show just these columns.  Preview
                                                  * (LCD): 694 x 478 (2214 rows -> 478 lines), centred (crop_rec_narrow_fit);
                                                  * HDMI 1080i full the same (TEST); other HDMI layouts the stretched 2.35:1 one (other_*) */
+    { 1104, 1072, 37,  76, 1, 535,  16, -154, 720, 17, 38, 20, 39, 564, 321, 315 },
+                                                /* 1:1 Small (FilmGate V10, 8mm): the Narrow columns 2 steps
+                                                 * narrower on each side (cmos_new[5] 0x44C, 248 px in: same centre,
+                                                 * so Narrow's dx 8; recorded 11 px left of S8's centre, then 9 px
+                                                 * right with 19, which the recorder rounds up to 8 px: 16) and 1072
+                                                 * rows (Canon's preview is black under
+                                                 * ~1000), starting 2 row steps (240) lower (cmos_new[7] 0xACB): the
+                                                 * centre is 136 rows below Narrow's, so dy -20 - 136 = -156, of which
+                                                 * -154 fits (2 rows low): the 8mm frame is the top 764 rows
+                                                 * (recorded: 3 rows below S8's centre, within the chart's error).
+                                                 * Preview: HDMI 1080i full, 1072 rows -> ~480 lines (17 / 38), 495 px
+                                                 * wide, centred.  LCD (zoomed): 0.513 lines a row (20 / 39, 564 px
+                                                 * wide), so the 392-line frame fits between the bars; the readout
+                                                 * runs past the bottom (not shown) and its centre sits on line 321
+                                                 * (46 lines down + 1072 x 20 / 78).  The zoom test at 17 / 28 lined
+                                                 * up with the recording within a line.  HDMI 1080i full (V10 HDMI
+                                                 * zoom): 37 / 76 (535 px), the 372-line frame between the bars, the
+                                                 * picture 61 of its lines (54 of the layer's) down: readout centre on
+                                                 * line 315.  (Unzoomed it was 17 / 38, 74 lines down, measured centred) */
+    { 1136, 1072, 17,  38, 1, 510,   0,  -36, 720, 17, 38, 19, 40, 540, 259, 256 },
+                                                /* 1:1 Small 4:3 (FilmGate V10, 1/3"): Small's columns (0x44C) and
+                                                 * 32 px wider, so its centre is the 8mm window's (Small's dx 16):
+                                                 * dx 0; the first row one step (120) lower than Narrow's (0xACA),
+                                                 * 1072 rows: the 828-row frame's centre on 8mm's (Narrow-relative
+                                                 * row ~619: 120 + 536 - 37), dy -36.  Preview: HDMI 1080i full as
+                                                 * Small (17 / 38, 510 px), the picture 18 of its lines (16 of the
+                                                 * layer's) down: readout centre on line 256.  LCD (zoomed): 19 / 40
+                                                 * (540 px), the 393-line frame between the bars, 4 lines down:
+                                                 * readout centre on line 259 (4 + 1072 x 19 / 80).  Worked out from
+                                                 * the 8mm measurements, not measured.  Measured: within the chart's
+                                                 * error (the camera moved ~8 px between the 4:3 and 16:9 clips; they
+                                                 * sat 6 px either side of S8's centre) */
+    { 1104, 1072,  4,   7, 1, 631,  16, -156, 720, 17, 38, 27, 43, 697, 341, 329 },
+                                                /* 1:1 Small for 1/4" (FilmGate V10): the Small readout (the same
+                                                 * registers and raw size as 8mm), with the 624-row frame's centre
+                                                 * on 8mm's (2 rows lower: dy even), so it sits 68 rows below the
+                                                 * readout's top.  Its own LCD zoom: 27 / 43 (697 px), the 392-line
+                                                 * frame between the bars, 4 lines down: readout centre on line 341.
+                                                 * HDMI 1080i full (V10 HDMI zoom): 4 / 7 (631 px; as far as the LV
+                                                 * scale goes without enlarging: 135 / 135), the 356-line frame
+                                                 * between the bars, 26 lines (23 of the layer's) down: line 329.
+                                                 * Worked out, not measured.  Measured: within 2 px */
+    { 1600, 1072,  2,   5, 1, 640,   8,  -36, 720, 17, 38, 17, 38, 717, 258, 254 },
+                                                /* 1:1 Medium (FilmGate V10, S8): Narrow's columns (so Narrow's dx 8)
+                                                 * and 1072 rows (Canon's preview floor, as Small), starting one row
+                                                 * step (120) lower than Narrow's (cmos_new[7] 0xACA): Narrow's frame
+                                                 * centre (row 620, dy -20) is row 500 of it, dy -36; the 930-row
+                                                 * frame is rows 35-965.  LCD: 17 / 38 (717 px; it cannot be shown any
+                                                 * smaller, see crop_rec), the 416-line frame centred between the bars
+                                                 * (~4 lines under each), 18 lines down: readout centre on line 258.
+                                                 * HDMI 1080i full, also scaled (the full 1072 rows would make the frame
+                                                 * 416 lines, over the bars): 2 / 5 (640 px), 371 lines, 45 of its
+                                                 * lines (40 of the layer's) down: line 254.  Worked out from the Small
+                                                 * measurements, not measured */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -117,11 +175,12 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "16mm 1.85:1 Crop",   2384, 1288, "16mm gate width, cropped to 1.85:1","1:1 16:9 2560x1440", "1.85:1 Crop", FILM_RO_1440 },
     { "16mm 2.35:1 Crop",   2384, 1012, "16mm gate width, cropped to 2.35:1","1:1 16:9 2560x1440", "2.35:1 Crop", FILM_RO_1440 },
     /* Super 8 */
-    { "Super 8 Actual",     1344,  930, "5.79x4.01mm gate",                  "1:1 Narrow 1600x1280", "Actual", FILM_RO_NARROW },
-    { "Super 8 16:9 Crop",  1344,  756, "Super 8 gate width, cropped to 16:9","1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
+    { "Super 8 Actual",     1344,  930, "5.79x4.01mm gate",                  "1:1 Medium 1600x1072", "Actual", FILM_RO_MEDIUM },
+    { "Super 8 16:9 Crop",  1344,  756, "Super 8 gate width, cropped to 16:9","1:1 Medium 1600x1072", "16:9 Crop", FILM_RO_MEDIUM },
     /* 8mm */
-    { "8mm Actual",         1040,  764, "4.5x3.3mm gate",                    "1:1 Narrow 1600x1280", "Actual", FILM_RO_NARROW },
-    { "8mm 16:9 Crop",      1040,  584, "8mm gate width, cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
+    /* 8mm (V10): its own readout, so the preview fills the screen's height */
+    { "8mm Actual",         1040,  764, "4.5x3.3mm gate",                    "1:1 Small 1104x1072", "Actual", FILM_RO_SMALL },
+    { "8mm 16:9 Crop",      1040,  584, "8mm gate width, cropped to 16:9",   "1:1 Small 1104x1072", "16:9 Crop", FILM_RO_SMALL },
     /* ---- VIDEO standard: video sensor sizes at 1:1 pixel scale (4.30 um per pixel) ---- */
     /* 1" type (13.2 x 8.8 mm, 3:2), in 1x3 (1:1 cannot read that many rows of that width at 24 fps):
      * full width, 1024 x 3 = 3072 (0.01 mm over 13.2 mm) */
@@ -135,11 +194,11 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "1/2\" 16:9 Crop",    1472,  828, "1/2\" sensor width (6.4 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
     { "1/2\" 4:3",          1472, 1104, "1/2\" sensor (6.4 x 4.8 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },
     /* 1/3" (4.8 x 3.6 mm) */
-    { "1/3\" 16:9 Crop",    1104,  620, "1/3\" sensor width (4.8 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
-    { "1/3\" 4:3",          1104,  828, "1/3\" sensor (4.8 x 3.6 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },
+    { "1/3\" 16:9 Crop",    1104,  620, "1/3\" sensor width (4.8 mm), cropped to 16:9",   "1:1 Small 4:3 1136x1072", "16:9 Crop", FILM_RO_SMALL43 },
+    { "1/3\" 4:3",          1104,  828, "1/3\" sensor (4.8 x 3.6 mm), 4:3",              "1:1 Small 4:3 1136x1072", "4:3", FILM_RO_SMALL43 },
     /* 1/4" (3.6 x 2.7 mm) */
-    { "1/4\" 16:9 Crop",     832,  468, "1/4\" sensor width (3.6 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
-    { "1/4\" 4:3",           832,  624, "1/4\" sensor (3.6 x 2.7 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },
+    { "1/4\" 16:9 Crop",     832,  468, "1/4\" sensor width (3.6 mm), cropped to 16:9",   "1:1 Small 1104x1072", "16:9 Crop", FILM_RO_SMALL14 },
+    { "1/4\" 4:3",           832,  624, "1/4\" sensor (3.6 x 2.7 mm), 4:3",              "1:1 Small 1104x1072", "4:3", FILM_RO_SMALL14 },
     /* ---- CROP MOOD standard: the legacy Crop Mood modes that span the full sensor width ---- */
     /* 3x3: whole sensor, binned 3x3; frames cut from the 3:2 readout (48 fps: the 738-row one).
      * 1736 wide (the full readout; a multiple of 8, not 16, like the original Crop Mood presets) */
@@ -250,7 +309,7 @@ static inline int film_format_has_readout(int fmt, int readout)
 /* Which Film Format and Frame does a sensor readout mean?
  *   readout  FILM_RO_*, or -1 when the camera is in some other mode
  *   cur_fmt / cur_frame  the saved choice: kept whenever it can use this readout, so
- *            readouts shared by several formats (A35 / A35 Anamorphic, S8 / 8mm, the
+ *            readouts shared by several formats (A35 / A35 Anamorphic, 8mm / 1/4", the
  *            video sizes) remember which one was picked
  * Returns the Film Format (or -1) and stores the Frame choice in *frame_out. */
 static inline int film_pick(int readout, int cur_fmt, int cur_frame, int * frame_out)
