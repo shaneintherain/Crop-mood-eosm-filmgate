@@ -3532,7 +3532,8 @@ int GetShiftValue()
     if (crop_rec_narrow_fit())
     {
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12 && is_LCD_Output() && medium_test)
-            return (medium_test == 2) ? 2 * 20 : (medium_test == 3) ? 30 * 1440 + 2 * 60 : 2 * 60;   /* TEST */
+            return (medium_test == 1) ? 0                     /* B: 717 px wide, from the left edge */
+                 : (medium_test == 2) ? 2 * 20 : (medium_test == 3) ? 30 * 1440 + 2 * 60 : 2 * 60;   /* TEST */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 12)
             return is_LCD_Output()
                 ? 30 * 1440 + 2 * 20        /* Medium (S8), LCD zoom: 680 px wide, 20 px each side; 30 lines
