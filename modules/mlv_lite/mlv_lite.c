@@ -741,6 +741,8 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
     }
     /* the LCD preview zoomed in (V10 8mm): its own scale, and the readout centre off the screen centre */
     int cy_line = 240;
+    if (is_1080i_Full_Output() && ro->hdmi_cy)
+        cy_line = ro->hdmi_cy;
     if (is_LCD_Output() && ro->lcd_kn)
     {
         fit_w = ro->lcd_fit_w;

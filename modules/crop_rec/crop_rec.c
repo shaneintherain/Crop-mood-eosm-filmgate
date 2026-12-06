@@ -3441,9 +3441,11 @@ int GetShiftValue()
          * frame line, S16 / 1" inside the left one: about 8 px each way */
         /* Small (V10): worked out from Narrow's 272 (495 of 720 px, 69 %): 2 x 368; the first Ninja
          * recording showed the picture 29 sensor px (13 px) left of its frame line, and dx moved 11
-         * px right (5 px): 18 px more, 388 (multiple of 4) */
+         * px right (5 px): 18 px more, 388 (multiple of 4): then within 3 sensor px.  The frame sat
+         * high (it is the readout's top): 74 lines down (66 of the layer's 480, 539 lines to 480) centre
+         * it; the buffer is 74 lines shorter (SetAspectRatioCorrectionValues), so it ends where it did */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 9)
-            return 2 * 388;
+            return 74 * 3840 + 2 * 388;
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 272;
         return 2 * 3840 + 2 * 168;
@@ -3611,6 +3613,9 @@ void SetAspectRatioCorrectionValues()
                 case 6:  if (crop_rec_preview_fit()) { YUV_LV_Buf = 0x2000CA8; YUV_LV_S_V = 0x1050173; }   // 512 lines: same scale as 16:9 (worked out, untested)
                          else                        { YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A; }
                          break;                                                  // CROP_1620p
+                case 9:  if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1D10CA8; YUV_LV_S_V = 0x8700AC; }    // Small (8mm): 465 lines, 74 down
+                         else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }    // (GetShiftValue): ends as the 539 do
+                         break;
                 default: YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC;  break;
             }
         }
