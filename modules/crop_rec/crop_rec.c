@@ -99,11 +99,6 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Medium    (crop_preset_1x1_res == 12)  /* FilmGate V10 1600x1072: S8 */
 #define CROP_Large     (crop_preset_1x1_res == 13)  /* FilmGate V10 2080x1392: 2/3" 16:9 */
 
-/* V10 2/3" TEST 2 (1392 rows: black again; 1200 rows as Narrow showed a picture):  A as built (1392
- * rows); B 1392 with Black_Bar 2 (as the 1200-row test); C 1392 with 1620p's EDMAC changes; D Narrow's
- * 1280 rows; E the 1200-row test exactly.  Not saved: back to A at each start. */
-static int large_test = 0;
-#define LT_ROWS   (large_test == 3 ? 1280 : large_test == 4 ? 1200 : 1392)
 
 
 
@@ -2165,9 +2160,9 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
     /* FilmGate Large (V10, 2/3" 16:9): 2080 x 1392 instead of 1440p's 2560 x 1440: a 610-clock line
      * instead of 732 and 1421 rows instead of 1469, about 19 % less rolling shutter, and room for 29.97.
      * RAW_H = width / 4 + 34, the line at least RAW_H + 52; each rate takes the shortest line whose
-     * whole Timer B gives it to 3 decimals.  1392 rows, not the 1200 the frame needs: the preview is set
-     * up as Narrow's (0x25 / 0x45 scales, no EDMAC changes; 1620p's way, 0x105 scales, was black at
-     * 1200 rows with or without its EDMAC changes: V10 2/3" tests), and the LCD cannot show a readout
+     * whole Timer B gives it to 3 decimals.  1392 rows, not the 1200 the frame needs: the preview takes
+     * Narrow's scales (0x25 / 0x45; 1620p's 0x105 scales were black at 1200 rows with or without its
+     * EDMAC changes: V10 2/3" tests) with 1620p's EDMAC changes, and the LCD cannot show a readout
      * smaller than ~696 HD lines x 30 / 43, so the rows set the scale: at 1392 the 1144-row frame is
      * ~399 lines, between the bars, and the 2080 columns ~720 px */
     if (CROP_Large)
@@ -2175,7 +2170,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = 0x22A + reg_width;                       /* 2080 px */
-            RAW_V    = (LT_ROWS + 29) + reg_height;             /* 1392 + 29 */
+            RAW_V    = 0x58D + reg_height;                      /* 1392 + 29 */
             if (Framerate_24) { TimerA = 0x261; TimerB = 0x88B; }  /* 610 * 2188: 23.9758 */
             if (Framerate_25) { TimerA = 0x270; TimerB = 0x7FF; }  /* 625 * 2048: 25.0000 */
             if (Framerate_30) { TimerA = 0x265; TimerB = 0x6CA; }  /* 614 * 1739: 29.9697 */
@@ -2183,7 +2178,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         }
 
         Preview_H     = 2076;
-        Preview_V     = LT_ROWS;
+        Preview_V     = 1392;
         Preview_R     = 0x19000D;
 
         /* horizontal (px = 48 x columns / in, as Narrow): 0x8B fills the 720 px line (718 px), which is
@@ -2192,14 +2187,14 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (crop_rec_narrow_fit() && !is_LCD_Output())
             YUV_HD_S_H = 0x450093;
         YUV_HD_S_V    = 0x25004A;                               /* 1392 rows -> ~696 lines */
-        if (large_test == 3) YUV_HD_S_V = 0x250044;             /* TEST D: Narrow's */
-        if (large_test == 4) { YUV_HD_S_V = 0x25003F; YUV_HD_S_H = 0x45008B; }   /* TEST E */
 
-        Black_Bar     = (large_test == 1 || large_test == 2 || large_test == 4) ? 2 : 0;
+        /* over ~1310 rows the preview needs 1620p's EDMAC changes: without them 1392 rows were black,
+         * 1280 and 1200 fine (V10 2/3" test 2) */
+        Black_Bar     = 2;
         Preview_Control = 1;
-        EDMAC_24_Redirect = (large_test == 2);
-        EDMAC_9_Vertical_Change = (large_test == 2);
-        Preview_V_Recover = (large_test == 2) ? 22 : 0;
+        EDMAC_24_Redirect = 1;
+        EDMAC_9_Vertical_Change = 1;
+        Preview_V_Recover = 22;
         Preview_Control_Basic = 0;
     }
 
@@ -3581,15 +3576,13 @@ int GetShiftValue()
         /* Large (2/3" 16:9): 679 px (the Narrow-to-Small slope from Small's 388 for 495): 184; the frame
          * centred: 43 lines down */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 13)
-            return (large_test == 4) ? 0 : 43 * 3840 + 2 * 184;
+            return 43 * 3840 + 2 * 184;
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 272;
         return 2 * 3840 + 2 * 168;
     }
     if (crop_rec_narrow_fit())
     {
-        if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 13 && large_test == 4)
-            return 0;                                                    /* TEST E */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 13)
             return is_LCD_Output()
                 ? 26 * 1440                 /* Large (2/3" 16:9), LCD: 718 px from the left edge (1 px each
@@ -3756,7 +3749,7 @@ void SetAspectRatioCorrectionValues()
                          YUV_LV_S_V = 0x1E001F;
                          break;
                 case 13: /* Large (2/3" 16:9): the usual scale (0.349 a row), 453 lines, 26 down */
-                         YUV_LV_Buf = (large_test == 4) ? 0x1DF05A0 : 0x1C505A0;
+                         YUV_LV_Buf = 0x1C505A0;
                          YUV_LV_S_V = 0x1E002B;
                          break;
                 case 12: /* Medium (S8): the usual scale (smaller: black), 461 lines, 18 down */
@@ -3803,8 +3796,7 @@ void SetAspectRatioCorrectionValues()
                 case 11: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x2010CA8; YUV_LV_S_V = 0x870087; }    // Small for 1/4", zoomed: 135 / 135 (0.571 a row; not enlarging), 513 lines, 26 down
                          else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }
                          break;
-                case 13: if (crop_rec_narrow_fit() && large_test == 4) { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; } else   /* TEST E */
-                         if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1F00CA8; YUV_LV_S_V = 0x8700B6; }    // Large (2/3" 16:9): 135 / 182 (as S8's 193),
+                case 13: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1F00CA8; YUV_LV_S_V = 0x8700B6; }    // Large (2/3" 16:9): 135 / 182 (as S8's 193),
                          else                       { YUV_LV_Buf = 0x21B0CA8; YUV_LV_S_V = 0x8700AC; }    // 0.326 of the layer's a row, 496 lines, 43 down
                          break;
                 case 12: if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1E00CA8; YUV_LV_S_V = 0x8700C1; }    // Medium (S8): 135 / 193 instead of 135 / 172:
@@ -4047,11 +4039,11 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         EDMAC_9_Vertical_Change = 0;
     }
 
-    if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 13)    // Large: as Narrow, centred by GetShiftValue
+    if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 13)    // Large: centred by GetShiftValue; EDMAC#9 as 1620p
     {
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = (large_test == 2);
+        EDMAC_9_Vertical_Change = 1;
     }
 
     if (crop_preset_1x1_res == 6)    // CROP_1620p
@@ -4950,25 +4942,6 @@ static MENU_UPDATE_FUNC(slim_info_button_update)
 }
 
 /* Settings → INFO / Up-Down / Half-Shutter Record (EOS M slim). */
-/* V10 2/3" TEST 2: see large_test (value 0 must not grey the row out) */
-static MENU_UPDATE_FUNC(large_test_update)
-{
-    MENU_SET_ENABLED(1);
-}
-
-static struct menu_entry large_test_menu[] =
-{
-    {
-        .name      = "2/3 Test",
-        .priv      = &large_test,
-        .max       = 4,
-        .choices   = CHOICES("A 1392 rows", "B 1392, black bar", "C 1392, EDMAC", "D 1280 rows", "E 1200 rows"),
-        .update    = large_test_update,
-        .icon_type = IT_DICE,
-        .help      = "V10 TEST: how many rows the 2/3\" 16:9 preview takes.",
-        .help2     = "2/3\" 16:9 Crop only. Frame lines may be off. Back to A at each start.",
-    },
-};
 
 
 
@@ -7141,7 +7114,6 @@ static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
 static int old_shutter_range;
-static int old_large_test;
 
 int check_if_settings_changed()
 {
@@ -7156,8 +7128,7 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range ||
-        old_large_test != large_test)
+        old_shutter_range != shutter_range)
     {
         return 1;
     }
@@ -8609,7 +8580,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
-            old_large_test = large_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9526,7 +9496,6 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
-        menu_add("Movie", large_test_menu, COUNT(large_test_menu));     /* V10 2/3" TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
