@@ -2134,6 +2134,10 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
             YUV_HD_S_H = is_LCD_Output() ? 0x450071             /* LCD zoom: 680 px (0.425 a px) */
                                          : 0x450078;            /* HDMI 1080i full: 640 px (0.40 a px) */
         YUV_HD_S_V    = 0x250039;                               /* 1072 rows: as Small */
+        /* LCD zoom: scaled in the HD path (0x3D: ~650 lines) and the LV path left as usual (30 / 43):
+         * 30 / 46 in the LV path, more than its usual 30 / 43, left the LCD black (V10 S8 test) */
+        if (crop_rec_narrow_fit() && is_LCD_Output())
+            YUV_HD_S_V = 0x25003D;
 
         Black_Bar     = 0;
         Preview_Control = 1;
@@ -3677,10 +3681,10 @@ void SetAspectRatioCorrectionValues()
                          YUV_LV_Buf = 0x1DB05A0;
                          YUV_LV_S_V = 0x1E001F;
                          break;
-                case 12: /* Medium (S8, LCD zoom): 449 lines, 30 down; 30 / 46: 1072 rows -> ~454 lines
-                          * (0.423 a row) */
+                case 12: /* Medium (S8, LCD zoom): 449 lines, 30 down; the usual 30 / 43 after the HD path's
+                          * 0x3D: 1072 rows -> ~454 lines (0.423 a row).  (30 / 46 here: black) */
                          YUV_LV_Buf = 0x1C105A0;
-                         YUV_LV_S_V = 0x1E002E;
+                         YUV_LV_S_V = 0x1E002B;
                          break;
                 default: YUV_LV_Buf = 0x1DF05A0; YUV_LV_S_V = 0x1E002B;  break;
             }
