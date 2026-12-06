@@ -126,7 +126,7 @@ static int crop_preset_fps = 0;
 #define Framerate_24   (crop_preset_fps == 0)
 #define Framerate_25   (crop_preset_fps == 1)
 #define Framerate_30   (crop_preset_fps == 2)
-#define Framerate_18   (crop_preset_fps == 3)   /* slim 1:1 3:2 (S8 / 8mm) only */
+#define Framerate_18   (crop_preset_fps == 3)   /* slim 1:1 1280p and the FilmGate small-format readouts only */
 #define Framerate_36   (crop_preset_fps == 4)   /* slim 3x3 3:2 (A35 family) only */
 #define Framerate_48   (crop_preset_fps == 5)   /* slim A35 frames that fit in a short readout (see update_patch) */
 static int a35_short_readout = 0;   /* 48 fps on A35 16:9 / 1.85: 1736x958 readout (set in update_patch) */
@@ -2064,7 +2064,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         Preview_Control_Basic = 0;
     }
     
-    /* FilmGate Narrow: the 1280p readout cut to 1600 columns, for the small frames (S8, 8mm, 1/2", 1/3",
+    /* FilmGate Narrow: the 1280p readout cut to 1600 columns, for 1/2" (before V10 also S8, 8mm, 1/3",
      * 1/4").  A shorter line: 490-498 clocks instead of 566 (12-13 % less rolling shutter), and 29.97 fps.
      * RAW_H = width / 4 + 34 and TimerA = RAW_H + 51, as in every other 1:1 preset here. */
     if (CROP_Narrow)
@@ -3466,7 +3466,7 @@ int crop_rec_preview_fit()
            (is_LCD_Output() || is_1080i_Full_Output());
 }
 
-/* The two narrow readouts (Narrow 1600x1280: S8, 8mm, 1/2", 1/3", 1/4"; 1x3 Narrow 1072x2214: S16,
+/* The narrow readouts (Narrow 1600x1280: 1/2"; V10 Small / Medium: 8mm, 1/3", 1/4", S8; 1x3 Narrow 1072x2214: S16,
  * 16mm Actual, 1") were stretched sideways to the full screen width.  "Fit" shows them in their true
  * proportions instead, centred, with black at the sides: Narrow 600 px wide (1280p's scale), 1x3
  * Narrow 694 x 478.  Camera LCD and HDMI 1080i full screen (TEST); the other HDMI layouts keep the
@@ -4439,7 +4439,7 @@ static MENU_UPDATE_FUNC(crop_preset_1x1_res_update)
     }
     if (crop_preset_1x1_res_menu == 8)
     {
-        MENU_SET_HELP("1600x1280 @ 18, 23.976, 25 and 29.97 FPS (FilmGate small formats)");
+        MENU_SET_HELP("1600x1280 @ 18, 23.976, 25 and 29.97 FPS (FilmGate 1/2\")");
     }
     if (crop_preset_1x1_res_menu == 9)
     {
@@ -4954,7 +4954,7 @@ __attribute__((unused)) static const char * const slim_1x1_ar_labels[6] = {
 #define SLIM_FILM_FORMATS FILM_FORMAT_COUNT
 /* Both are saved in the module config, so the choice survives a reboot.  The sensor
  * readout is already saved by the crop_preset_* settings, but several formats share a
- * readout (A35 / A35 Anamorphic, S8 / 8mm, most video sizes): without these the group
+ * readout (A35 / A35 Anamorphic, 8mm / 1/4", most video sizes): without these the group
  * would fall back to its first format (and the Frame choice to the first entry) at every start. */
 static CONFIG_INT("crop.film_fmt", slim_film_fmt, 0);        /* selected Film Format 0..10 (6 and up = VIDEO) */
 static CONFIG_INT("crop.film_frames", slim_film_frames, 0);  /* Frame choice per format, 2 bits each */
@@ -5274,7 +5274,7 @@ static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
     }
     else if (slim_1x1_ar == 5)
     {
-        /* Narrow → 1600x1280 (FilmGate S8, 8mm, 1/2", 1/3", 1/4").  FILM: 23.976 / 25 / 18;
+        /* Narrow → 1600x1280 (FilmGate 1/2").  FILM: 23.976 / 25 / 18;
          * VIDEO: 23.976 / 25 / 29.97 */
         *res_idx = 8;
         *w = 1600; *h = 1280;

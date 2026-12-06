@@ -309,7 +309,7 @@ static inline int film_format_has_readout(int fmt, int readout)
 /* Which Film Format and Frame does a sensor readout mean?
  *   readout  FILM_RO_*, or -1 when the camera is in some other mode
  *   cur_fmt / cur_frame  the saved choice: kept whenever it can use this readout, so
- *            readouts shared by several formats (A35 / A35 Anamorphic, S8 / 8mm, the
+ *            readouts shared by several formats (A35 / A35 Anamorphic, 8mm / 1/4", the
  *            video sizes) remember which one was picked
  * Returns the Film Format (or -1) and stores the Frame choice in *frame_out. */
 static inline int film_pick(int readout, int cur_fmt, int cur_frame, int * frame_out)
