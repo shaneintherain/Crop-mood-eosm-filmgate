@@ -7311,6 +7311,8 @@ static void rate_test_run(void)
     if (a == 2) return;     /* C: registers, applied at the next format switch */
     if (a == 3)
     {
+        extern void idle_globaldraw_dis();
+        extern void idle_globaldraw_en();
         idle_globaldraw_dis();
         msleep(1000);
         idle_globaldraw_en();
