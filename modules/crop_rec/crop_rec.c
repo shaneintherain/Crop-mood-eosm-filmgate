@@ -109,18 +109,16 @@ static int crop_preset_1x1_res = 0;
  * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
 #define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43 || CROP_Small14) && is_LCD_Output())
 
-/* V10 RATE TEST (4): S8 / 8mm / 1/3" / 1/4" preview at half the frame rate after a switch to them,
- * at start-up, after the menu or x10, until a recording starts (then fine until the next switch).
- * 1/2", 2/3" 16:9 and 16mm are fine.  Not the cause: EDMAC#9 sized to the rows, 1080 rows, restarting
- * the raw stream, ML's "recording" state for 1 s, a Live View pause / resume.  The slow ones are the
- * readouts whose first row is lower (cmos_new[7] 0xACA / 0xACB; the fine ones 0xAC9 or 0xAA9), and
- * starting a recording switches Canon's AE / AWB off and on (mlv_lite small hacks).
- * B: AE / AWB off and on once (as a recording, on menu close);  C: these readouts start on Narrow's
- * first row (0xAC9; switch formats after choosing it; the frame is lower than it should be);
- * D: ML overlays off and on once (as Global Draw during a recording). */
+/* V10 RATE TEST (5): S8 / 8mm / 1/3" / 1/4" preview at half the frame rate after a switch to them,
+ * at start-up, after the menu or x10.  Recording at any bit depth brings it to 25 while recording;
+ * after a 12-bit recording it stays at 25 (until the next switch), after a 14-bit one it is slow again.
+ * Starting a recording sets the raw packing (PACK32_MODE 0xC0F08094) to the recording's bit depth;
+ * in standby mlv_lite keeps 14 (restore_bit_depth), and a format switch resets it.  Not the cause:
+ * EDMAC#9 to the rows, 1080 rows, raw stream restart, "recording" 1 s, Live View pause / resume,
+ * AE / AWB off-on, the first row (0xAC9), ML overlays off-on.
+ * B / C / D: the raw packing set to 12 / 10 / 14 bits once, when the menu closes. */
 static int rate_test = 0;
 static int rate_test_fire = 0;
-#define RATE_TEST_C (rate_test == 2)
 
 
 
@@ -1085,7 +1083,7 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                 if (CROP_Medium)
                 {
                     cmos_new[5] = 0x3CC;
-                    cmos_new[7] = RATE_TEST_C ? 0xAC9 : 0xACA;     /* V10 RATE TEST C */
+                    cmos_new[7] = 0xACA;
                 }
 
                 /* Large 2080x1392 (V10, 2/3" 16:9): 1620p's columns; the first row two steps (240) lower
@@ -1107,7 +1105,7 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                 if (CROP_Small || CROP_Small14)     /* 1/4": the same readout */
                 {
                     cmos_new[5] = 0x44C;
-                    cmos_new[7] = RATE_TEST_C ? 0xAC9 : 0xACB;     /* V10 RATE TEST C */
+                    cmos_new[7] = 0xACB;
                 }
 
                 /* Small 4:3 1136x1072 (V10, 1/3"): Small's columns, 32 px wider; the first row one step
@@ -1115,7 +1113,7 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                 if (CROP_Small43)
                 {
                     cmos_new[5] = 0x44C;
-                    cmos_new[7] = RATE_TEST_C ? 0xAC9 : 0xACA;     /* V10 RATE TEST C */
+                    cmos_new[7] = 0xACA;
                 }
                 
                 if (CROP_Full_Res)
@@ -7297,27 +7295,8 @@ static void rate_test_run(void)
     rate_test_fire = 0;
     msleep(500);
     if (!lv || gui_menu_shown() || RECORDING) return;
-    if (a == 1)
-    {
-        /* as mlv_lite's small hacks at a recording's start and end */
-        call("aewb_enableaewb", 0);
-        call("lv_ae", 0);
-        call("lv_wb", 0);
-        msleep(1000);
-        call("aewb_enableaewb", 1);
-        call("lv_ae", 1);
-        call("lv_wb", 1);
-    }
-    if (a == 2) return;     /* C: registers, applied at the next format switch */
-    if (a == 3)
-    {
-        extern void idle_globaldraw_dis();
-        extern void idle_globaldraw_en();
-        idle_globaldraw_dis();
-        msleep(1000);
-        idle_globaldraw_en();
-        redraw();
-    }
+    if (a >= 1 && a <= 3)
+        raw_lv_request_bpp(a == 1 ? 12 : a == 2 ? 10 : 14);
     NotifyBox(1500, "Rate Test %c done", 'A' + a);
 }
 
@@ -7327,12 +7306,12 @@ static struct menu_entry rate_test_menu[] =
         .name      = "Rate Test",
         .priv      = &rate_test,
         .max       = 3,
-        .choices   = CHOICES("A nothing", "B AE/AWB off-on", "C first row 0xAC9", "D overlays off-on"),
+        .choices   = CHOICES("A nothing", "B raw 12-bit", "C raw 10-bit", "D raw 14-bit"),
         .update    = rate_test_update,
         .select    = rate_test_select,
         .icon_type = IT_DICE,
         .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" preview runs at half rate.",
-        .help2     = "B, D: once when the menu closes. C: switch format after (frame sits low).",
+        .help2     = "Once when the menu closes. Preview may look darker or brighter.",
     },
 };
 
