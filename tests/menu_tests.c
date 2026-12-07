@@ -82,9 +82,15 @@ int main(void)
     CHECK(slim_film_sync() == 12, "full-width 1x3 from S16 -> CROP MOOD 1x3 (S16 is on 1x3 Narrow now)");
     slim_unified_preset = 4;
     slim_film_fmt = 0;
-    CHECK(slim_film_sync() == 2 && slim_film_frame_get(2) == 0, "1x3 Narrow from A35 -> S16 Actual (the first frame on it)");
+    CHECK(slim_film_sync() == 6 && slim_film_frame_get(6) == 0, "1x3 Narrow from A35 -> 1\" Actual (the only frame on it)");
     slim_film_fmt = 6;
     CHECK(slim_film_sync() == 6, "1x3 Narrow keeps 1\"");
+    slim_unified_preset = 5;
+    slim_film_fmt = 0;
+    CHECK(slim_film_sync() == 2 && slim_film_frame_get(2) == 0, "1x3 Short from A35 -> S16 Actual (the first frame on it)");
+    slim_film_fmt = 6;
+    CHECK(slim_film_sync() == 6 && slim_film_frame_get(6) == 1, "1x3 Short keeps 1\" (16:9)");
+    slim_unified_preset = 4;
     crop_preset_ar_menu = 2;
     CHECK(slim_film_sync() == -1, "1x3 Narrow needs the 2.35:1 rows (AR 3)");
     crop_preset_ar_menu = 3;
