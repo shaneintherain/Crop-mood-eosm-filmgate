@@ -200,7 +200,8 @@ int main(void)
         reset_defaults();
         crop_preset_index = 2; crop_preset_1x3_res_menu = 0; crop_preset_ar_menu = 3; slim_film_fmt = f;
         crop_settings_load();
-        int expect = (!film_is_cm(f) && film_format_has_readout(f, FILM_RO_1X3N)) ? 4 : 0;
+        int expect = (!film_is_cm(f) && film_format_has_readout(f, FILM_RO_1X3N)) ? 4 :
+                     (!film_is_cm(f) && film_format_has_readout(f, FILM_RO_1X3S)) ? 5 : 0;
         CHECK(crop_preset_1x3_res_menu == expect, "format %d on old 1x3 Highest 2.35:1: preset %d, expected %d", f, crop_preset_1x3_res_menu, expect);
         crop_settings_load();
         CHECK(crop_preset_1x3_res_menu == expect, "format %d: second load must change nothing", f);
@@ -213,6 +214,13 @@ int main(void)
     crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 2;
     crop_settings_load();
     CHECK(crop_preset_1x3_res_menu == 4, "1x3 Narrow (4) is a valid saved value");
+    /* V10: 16mm Actual saved on 1x3 Narrow -> 1x3 Short (it stays 16mm); S16 on it stays */
+    reset_defaults();
+    crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 3;
+    crop_settings_load();
+    CHECK(crop_preset_1x3_res_menu == 5, "16mm on 1x3 Narrow -> 1x3 Short (5), got %d", crop_preset_1x3_res_menu);
+    crop_settings_load();
+    CHECK(crop_preset_1x3_res_menu == 5, "1x3 Short (5) is a valid saved value");
 
     printf("settings_tests: %d checks, %d failed\n", checks, failures);
     return failures != 0;

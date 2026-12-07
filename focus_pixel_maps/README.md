@@ -6,7 +6,8 @@ a new readout size need these maps:
 
 | Map | Readout | Formats |
 | --- | --- | --- |
-| `80000331_1144x2243.fpm` | 1x3 Narrow (1072x2214) | Super 16 Actual, 16:9 and 1.85:1 Crop; 16mm Actual; 1" Actual and 16:9 Crop |
+| `80000331_1144x2243.fpm` | 1x3 Narrow (1072x2214) | Super 16 Actual, 16:9 and 1.85:1 Crop; 1" Actual and 16:9 Crop (and 16mm Actual before V10) |
+| `80000331_1144x1909.fpm` | 1x3 Short (1072x1880, V10) | 16mm Actual |
 | `80000331_1672x1309.fpm` | 1:1 Narrow (1600x1280) | 1/2" (and Super 8, 8mm, 1/3", 1/4" before V10) |
 | `80000331_1176x1101.fpm` | 1:1 Small (1104x1072, V10) | 8mm, 1/4" |
 | `80000331_1208x1101.fpm` | 1:1 Small 4:3 (1136x1072, V10) | 1/3" |
@@ -41,3 +42,6 @@ to its size fits it too.  (An earlier V10 test build read 1104x784, map
 The Large readout (V10) starts on 1620p's columns and Narrow's first row; its map
 is the EOS M pattern (repeating every 8 columns and 60 rows, as in every map
 above) laid out at that size.
+
+The 1x3 Short readout (V10) is 1x3 Narrow starting 120 rows lower (two repeats of
+the pattern) and 1880 rows tall, so 1x3 Narrow's map cut to its size fits it.

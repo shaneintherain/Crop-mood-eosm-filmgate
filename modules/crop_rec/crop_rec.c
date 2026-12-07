@@ -116,7 +116,8 @@ static int crop_preset_1x3_res = 0;
 #define Anam_Higher    (crop_preset_1x3_res == 1)
 #define Anam_Medium    (crop_preset_1x3_res == 2)
 #define Anam_FLV    (crop_preset_1x3_res == 3)
-#define Anam_Narrow (crop_preset_1x3_res == 4)   /* FilmGate 1x3 Narrow 1072x2214 (TEST): S16, 16mm Actual, 1" */
+#define Anam_Narrow (crop_preset_1x3_res == 4)   /* FilmGate 1x3 Narrow 1072x2214 (TEST): S16, 1" */
+#define Anam_Short  (crop_preset_1x3_res == 5)   /* FilmGate V10 1x3 Short 1072x1880: 16mm Actual */
 
 static CONFIG_INT("crop.preset_3x3", crop_preset_3x3_res_menu, 2); /* default: mv1080 3:2 = S35 */
 static int crop_preset_3x3_res = 0;
@@ -1189,6 +1190,13 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                 {
                     cmos_new[5] = 0x220;
                     cmos_new[7] = 0xB05;
+                }
+                /* FilmGate V10 1x3 Short (16mm Actual): Narrow's columns, the first row one step (120)
+                 * lower (the low bits, as 0xAC9 -> 0xACA in 1:1) */
+                if (Anam_Short)
+                {
+                    cmos_new[5] = 0x220;
+                    cmos_new[7] = 0xB06;
                 }
             break;
 
@@ -2393,6 +2401,29 @@ static inline uint32_t reg_override_1X3(uint32_t reg, uint32_t old_val)
         if (crop_rec_narrow_fit())
             YUV_HD_S_H = 0x1050119;
     }
+    else if (Anam_Short)
+    {
+        /* FilmGate V10 1x3 Short (16mm Actual): 1x3 Narrow's 1072 columns and 1880 of its rows,
+         * starting one row step (120) lower: 15 % less rolling shutter (1880 x 512 clocks: 30.1 ms,
+         * was 35.4).  The 1736-row frame needs rows 120-1856 (the Narrow centre is row 987 of it):
+         * dy 48 (film_readouts).  The line stays at 512 clocks (1x3), timers as 1x3 Narrow.
+         * Preview as 1x3 16:9 (1x3 2.35:1 Medium is 1878 rows: 0x2C4): ~694 HD lines */
+        if (is_EOSM)
+        {
+            RAW_H         = 0x12E + reg_width;
+            RAW_V         = 0x775 + reg_height;             /* 1880 + 29 */
+            TimerA        = 0x1FF;
+            TimerB        = Framerate_25 ? 0x9C3 : 0xA2E;   /* 25.000 / 23.974, as 1x3 Narrow */
+        }
+
+        Preview_H     = 1068;
+        Preview_V     = 1880;
+        Preview_R     = 0x1D000D;
+        YUV_HD_S_H    = 0x105010F;
+        YUV_HD_S_V    = 0x10502C3;                          /* 1880 x 261 / 707 = 694 lines */
+        if (crop_rec_narrow_fit())
+            YUV_HD_S_H = 0x1050119;                         /* 694 px wide, as 1x3 Narrow */
+    }
     else if (Anam_FLV)
     {
         RAW_H         = 0x1D4 + reg_width;  // from mv1080 mode
@@ -3529,7 +3560,7 @@ int crop_rec_narrow_fit()
 {
     return is_EOSM && (is_LCD_Output() || is_1080i_Full_Output()) &&
            ((CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res == 8 || crop_preset_1x1_res == 9 || crop_preset_1x1_res == 10 || crop_preset_1x1_res == 11 || crop_preset_1x1_res == 12 || crop_preset_1x1_res == 13)) ||
-            (CROP_PRESET_MENU == CROP_PRESET_1X3 && crop_preset_1x3_res == 4));
+            (CROP_PRESET_MENU == CROP_PRESET_1X3 && (crop_preset_1x3_res == 4 || crop_preset_1x3_res == 5)));
 }
 
 static uint32_t ShiftAddress  = 0;
@@ -3581,6 +3612,10 @@ int GetShiftValue()
             return 43 * 3840 + 2 * 184;
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 272;
+        /* 1x3 Short (16mm Actual): 455 lines (as 1x3 16:9); the frame (readout rows 120-1856) centred
+         * where 1x3 Narrow's is (buffer line 270): 31 lines down */
+        if (crop_preset_1x3_res == 5)
+            return 31 * 3840 + 2 * 168;
         return 2 * 3840 + 2 * 168;
     }
     if (crop_rec_narrow_fit())
@@ -3621,6 +3656,10 @@ int GetShiftValue()
                                              * full height as Narrow */
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 60;                  /* Narrow: 600 px wide, 60 px each side */
+        if (crop_preset_1x3_res == 5)
+            return 27 * 1440 + 2 * 12;      /* 1x3 Short (16mm Actual): 694 x 405, 27 lines down, so the
+                                             * 375-line frame (readout rows 120-1856) is centred where
+                                             * 1x3 Narrow's is (line 240) */
         return 1 * 1440 + 2 * 12;           /* 1x3 Narrow: 694 x 478, 13 px each side (12: the nearest
                                              * multiple of 4 px), 1 line down */
     }
@@ -3842,6 +3881,11 @@ void SetAspectRatioCorrectionValues()
                     {
                         YUV_LV_Buf = 0x1DE05A0; YUV_LV_S_V = 0x1050176;
                     }
+                    /* 1x3 Short (16mm Actual): 1880 rows at the same scale, 405 lines (1x3 16:9's values) */
+                    if (crop_rec_narrow_fit() && crop_preset_1x3_res == 5)
+                    {
+                        YUV_LV_Buf = 0x19505A0; YUV_LV_S_V = 0x10501BA;
+                    }
                 }
                 break;
             }  
@@ -3877,6 +3921,11 @@ void SetAspectRatioCorrectionValues()
                 if (crop_rec_narrow_fit())
                 {
                     YUV_LV_Buf = 0x2180CA8; YUV_LV_S_V = 0x105014E;
+                }
+                /* 1x3 Short (16mm Actual): the same scale, 455 lines (1x3 16:9's values) */
+                if (crop_rec_narrow_fit() && crop_preset_1x3_res == 5)
+                {
+                    YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A;
                 }
                 break;
             }  
@@ -5073,6 +5122,8 @@ static int slim_film_menu_readout(void)
         case 1: /* 1x3 Highest 2.35:1 (CROP MOOD), or the FilmGate 1x3 Narrow (preset 4) */
             if (crop_preset_ar_menu == 3 && slim_unified_preset == 4)
                 return FILM_RO_1X3N;
+            if (crop_preset_ar_menu == 3 && slim_unified_preset == 5)
+                return FILM_RO_1X3S;
             return (crop_preset_ar_menu == 3 && slim_unified_preset == 0) ? FILM_RO_1X3 : -1;
         case 0:
             switch (slim_1x1_ar)
@@ -5119,6 +5170,8 @@ static int slim_film_active_readout(void)
     {
         if (crop_preset_1x3_res_menu == 4 && crop_preset_ar_menu == 3)
             return FILM_RO_1X3N;
+        if (crop_preset_1x3_res_menu == 5 && crop_preset_ar_menu == 3)
+            return FILM_RO_1X3S;
         return (crop_preset_1x3_res_menu == 0 && crop_preset_ar_menu == 3) ? FILM_RO_1X3 : -1;
     }
     if (CROP_PRESET_MENU == CROP_PRESET_1X1)
@@ -5457,7 +5510,9 @@ static void slim_crop_sync_from_backend(void)
     {
         slim_mode_ui = 1;
         /* 4 = FilmGate 1x3 Narrow (no Preset choice of its own: picked through the Film Format) */
-        slim_unified_preset = crop_preset_1x3_res_menu == 4 ? 4 : COERCE(crop_preset_1x3_res_menu, 0, 2);
+        /* 5 = FilmGate 1x3 Short (the same) */
+        slim_unified_preset = (crop_preset_1x3_res_menu == 4 || crop_preset_1x3_res_menu == 5)
+                            ? crop_preset_1x3_res_menu : COERCE(crop_preset_1x3_res_menu, 0, 2);
     }
     else if (CROP_PRESET_MENU == CROP_PRESET_3X3)
     {
@@ -5484,7 +5539,7 @@ static void slim_crop_apply_unified_preset(void)
         slim_crop_apply_3x3_from_ar();
         return;
     }
-    if (slim_unified_preset != 4)   /* 4: FilmGate 1x3 Narrow */
+    if (slim_unified_preset != 4 && slim_unified_preset != 5)   /* 4: FilmGate 1x3 Narrow, 5: 1x3 Short */
         slim_unified_preset = COERCE(slim_unified_preset, 0, 2);
     if (slim_mode_ui == 1 || CROP_PRESET_MENU == CROP_PRESET_1X3)
         crop_preset_1x3_res_menu = slim_unified_preset;
@@ -5546,6 +5601,11 @@ static void slim_crop_expected_res(int *w, int *h)
     if (CROP_PRESET_MENU == CROP_PRESET_1X3 && crop_preset_1x3_res_menu == 4)
     {
         *w = 1072; *h = 2214;   /* FilmGate 1x3 Narrow */
+        return;
+    }
+    if (CROP_PRESET_MENU == CROP_PRESET_1X3 && crop_preset_1x3_res_menu == 5)
+    {
+        *w = 1072; *h = 1880;   /* FilmGate 1x3 Short */
         return;
     }
 
@@ -5640,6 +5700,7 @@ static int slim_line_clocks(void)
             return 0x2CB + 1;
         case FILM_RO_1X3:  return 0x207 + 1;                     /* 1x3 2.35:1 Highest (Timer B only) */
         case FILM_RO_1X3N: return 0x1FF + 1;                     /* 1x3 Narrow: as the other narrower 1x3 */
+        case FILM_RO_1X3S: return 0x1FF + 1;                     /* 1x3 Short: the same */
         case FILM_RO_1620: return 0x279 + 1;                     /* 1:1 4:3 1620p */
         case FILM_RO_SMALL:                                      /* 1:1 Small 1104x1072: Narrow's line */
         case FILM_RO_SMALL43:                                    /* 1:1 Small 4:3 1136x1072: the same */
@@ -5693,7 +5754,7 @@ static int slim_crop_fps_mask(void)
     if (CROP_PRESET_MENU == CROP_PRESET_1X3)
     {
         /* FilmGate 1x3 Narrow: 23.976 / 25 (29.97 would need a line under 482 clocks; the sensor needs 512) */
-        if (crop_preset_1x3_res_menu == 4)
+        if (crop_preset_1x3_res_menu == 4 || crop_preset_1x3_res_menu == 5)   /* (and 1x3 Short) */
             return 0x1 | 0x2;
         int p = COERCE(crop_preset_1x3_res_menu, 0, 2);
         int ar = crop_preset_ar_menu;
@@ -5766,6 +5827,7 @@ static void slim_film_apply(int fmt)
         case FILM_RO_25K:  slim_mode_ui = 0; slim_1x1_ar = 0; break;         /* 2.33:1 */
         case FILM_RO_1X3:  slim_mode_ui = 1; crop_preset_ar_menu = 3; break; /* 1x3 Highest 2.35:1 */
         case FILM_RO_1X3N: slim_mode_ui = 1; crop_preset_ar_menu = 3; slim_unified_preset = 4; break; /* 1x3 Narrow */
+        case FILM_RO_1X3S: slim_mode_ui = 1; crop_preset_ar_menu = 3; slim_unified_preset = 5; break; /* 1x3 Short */
         case FILM_RO_1620: slim_mode_ui = 0; slim_1x1_ar = 4; break;         /* 1620p 4:3 */
         case FILM_RO_28K:  slim_mode_ui = 0; slim_1x1_ar = 1; slim_unified_preset = 1; break; /* 2.8K Higher */
         case FILM_RO_NARROW: slim_mode_ui = 0; slim_1x1_ar = 5; break;       /* Narrow 1600x1280 */
@@ -6519,8 +6581,8 @@ static struct menu_entry crop_rec_menu[] =
                 .name       = "Preset: ",  // CROP_PRESET_1X3
                 .priv       = &crop_preset_1x3_res_menu,
                 .update     = crop_preset_1x3_res_update,
-                .max        = 4,
-                .choices    = CHOICES("Highest", "Higher", "Medium", "Full-Res LV", "Narrow"),  // dummy choices, strings are being changed depending on aspect ratio and res
+                .max        = 5,
+                .choices    = CHOICES("Highest", "Higher", "Medium", "Full-Res LV", "Narrow", "Short"),  // dummy choices, strings are being changed depending on aspect ratio and res
                 .help       = "Choose 1x3 preset.",
                 .shidden    = 1,
             },
@@ -8225,10 +8287,10 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                  * View once, as after every recording, which rebuilds Canon's preview path. */
                 {
                     static int last_1x3 = -1;
-                    /* 1 = full-width 1x3, 2 = FilmGate 1x3 Narrow: a change between the two
-                     * restarts Live View as well (other columns, other line length) */
+                    /* 1 = full-width 1x3, 2 = FilmGate 1x3 Narrow, 3 = 1x3 Short: a change between
+                     * them restarts Live View as well (other columns, line length or rows) */
                     int now_1x3 = (CROP_PRESET_MENU == CROP_PRESET_1X3)
-                        ? (crop_preset_1x3_res_menu == 4 ? 2 : 1) : 0;
+                        ? (crop_preset_1x3_res_menu == 4 ? 2 : crop_preset_1x3_res_menu == 5 ? 3 : 1) : 0;
                     /* also at start-up straight into 1x3: CROP MOOD 1x3 stayed black after
                      * turning the camera on until 3x3 and back (V9 test) */
                     int switched = (last_1x3 == -1) ? now_1x3 : (now_1x3 != last_1x3);
@@ -9272,7 +9334,7 @@ static const struct setting_range crop_settings[] = {
     SETTING(crop_preset_index,          1,       3,      1),  /* slim: 1..3 (3x3 / 1x1 / 1x3) */
     SETTING(crop_preset_ar_menu,        0,       4,      4),
     SETTING(crop_preset_1x1_res_menu,   0,       13,     3),
-    SETTING(crop_preset_1x3_res_menu,   0,       4,      1),  /* 4: FilmGate 1x3 Narrow */
+    SETTING(crop_preset_1x3_res_menu,   0,       5,      1),  /* 4: FilmGate 1x3 Narrow, 5: 1x3 Short */
     SETTING(crop_preset_3x3_res_menu,   0,       2,      2),
     SETTING(crop_preset_fps_menu,       0,       5,      0),
     SETTING(crop_preset_fps_reduce,     0,       1,      1),
@@ -9356,6 +9418,14 @@ static void crop_settings_load(void)
         slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
         film_format_has_readout(slim_film_fmt, FILM_RO_1X3N))
         crop_preset_1x3_res_menu = 4;
+    /* V10: 16mm Actual moved from 1x3 Narrow to 1x3 Short.  A config saved on it (1x3 Narrow, or 1x3
+     * Highest 2.35:1 by an older build) goes to 1x3 Short, so it stays 16mm instead of becoming S16. */
+    if (crop_preset_index == 2 && (crop_preset_1x3_res_menu == 0 || crop_preset_1x3_res_menu == 4) &&
+        crop_preset_ar_menu == 3 &&
+        slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
+        film_format_has_readout(slim_film_fmt, FILM_RO_1X3S) &&
+        !film_format_has_readout(slim_film_fmt, FILM_RO_1X3N))
+        crop_preset_1x3_res_menu = 5;
 
     /* never lower the number (a config file touched by a newer build keeps its version) */
     if (crop_settings_ver < CROP_SETTINGS_VERSION)
