@@ -212,7 +212,9 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "2/3\" 4:3",          2032, 1536, "2/3\" sensor (8.8 x 6.6 mm), 4:3",              "1:1 4:3 2160x1620",   "4:3",        FILM_RO_1620 },
     /* 1/2" (6.4 x 4.8 mm) */
     /* both 1/2" frames use the 1280p readout, so the 16:9 window is as wide as the 4:3 one on the screen (it was cut from 2.5K, which previews smaller) */
-    { "1/2\" 16:9 Crop",    1472,  828, "1/2\" sensor width (6.4 mm), cropped to 16:9",   "1:1 Narrow 1600x1280", "16:9 Crop", FILM_RO_NARROW },
+    /* 1/2" 16:9 (V10): on Medium (S8's readout, the same columns and sensor centre as Narrow), 1072
+     * rows instead of 1280: 16 % less rolling shutter, and the preview at Medium's larger scale */
+    { "1/2\" 16:9 Crop",    1472,  828, "1/2\" sensor width (6.4 mm), cropped to 16:9",   "1:1 Medium 1600x1072", "16:9 Crop", FILM_RO_MEDIUM },
     { "1/2\" 4:3",          1472, 1104, "1/2\" sensor (6.4 x 4.8 mm), 4:3",              "1:1 Narrow 1600x1280", "4:3", FILM_RO_NARROW },
     /* 1/3" (4.8 x 3.6 mm) */
     { "1/3\" 16:9 Crop",    1104,  620, "1/3\" sensor width (4.8 mm), cropped to 16:9",   "1:1 Small 4:3 1136x1072", "16:9 Crop", FILM_RO_SMALL43 },

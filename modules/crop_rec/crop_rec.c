@@ -5391,7 +5391,7 @@ static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
     }
     else if (slim_1x1_ar == 9)
     {
-        /* Medium → 1600x1072 (FilmGate V10: S8).  As Narrow: FILM 23.976 / 25 / 18, VIDEO + 29.97 */
+        /* Medium → 1600x1072 (FilmGate V10: S8, 1/2" 16:9).  As Narrow: FILM 23.976 / 25 / 18, VIDEO + 29.97 */
         *res_idx = 12;
         *w = 1600; *h = 1072;
         *fps_mask = slim_video_standard() ? 0x7 : 0xB;
@@ -9418,6 +9418,14 @@ static void crop_settings_load(void)
         slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
         film_format_has_readout(slim_film_fmt, FILM_RO_1X3N))
         crop_preset_1x3_res_menu = 4;
+    /* V10: 1/2" 16:9 moved from Narrow (1600x1280) to Medium (1600x1072).  A config saved on it
+     * goes to Medium, so it stays 1/2" 16:9 instead of becoming 1/2" 4:3. */
+    if (crop_preset_index == 1 && crop_preset_1x1_res_menu == 8 &&
+        slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
+        film_frames[film_formats[slim_film_fmt].first +
+                    COERCE((slim_film_frames >> (2 * slim_film_fmt)) & 3, 0, film_formats[slim_film_fmt].count - 1)
+                   ].readout == FILM_RO_MEDIUM)
+        crop_preset_1x1_res_menu = 12;
     /* V10: 16mm Actual, S16 and 1" 16:9 moved from 1x3 Narrow to 1x3 Short.  A config saved on one
      * of them (1x3 Narrow, or 1x3 Highest 2.35:1 by an older build) goes to 1x3 Short, so it keeps
      * its format and frame (by the saved Frame choice: 1" Actual stays on 1x3 Narrow). */
