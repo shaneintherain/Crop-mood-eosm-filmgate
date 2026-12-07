@@ -145,7 +145,8 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * lines down: line 269; HDMI 1080i full 14 / 43 (679 px), 373 lines,
                                                  * 43 of its lines (38 of the layer's) down: line 265.  Worked out */
     { 1072, 1880, 81, 376, 3, 694,   0,   48, 720, 9, 65, 81, 376, 694, 230, 230 },
-                                                /* 1x3 Short (FilmGate V10, 16mm Actual): 1x3 Narrow's columns (dx 0)
+                                                /* 1x3 Short (FilmGate V10, 16mm Actual, S16, 1" 16:9: every 1x3 frame
+                                                 * up to 1736 rows): 1x3 Narrow's columns (dx 0)
                                                  * and 1880 rows starting one row step (120) lower (cmos_new[7] 0xB06):
                                                  * 1x3 Narrow's frame centre (its row 1107, dy 0) is row 987 of it,
                                                  * dy 48 (even), the 1736-row frame rows 120-1856.  Preview at 1x3
@@ -182,9 +183,9 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "A35 Anamorphic 1.33x",1536,1152, "1.33x anamorphic gate (4:3)",       "3x3 3:2 1736x1160", "1.33x 4:3", FILM_RO_3X3 },
     /* Super 16: the tall frames in 1x3 (1:1 cannot read that many rows at 24 fps), 2.35:1 at 1:1.
      * 1x3 widths: 968 x 3 = 2904 (gate 2912); heights multiples of 8 (uncompressed alignment) */
-    { "Super 16 Actual",     968, 1720, "12.52x7.41mm gate (1x3: 2904x1720 desqueezed)", "1x3 Narrow 1072x2214", "Actual",      FILM_RO_1X3N },
-    { "Super 16 16:9 Crop",  968, 1632, "Super 16 gate width, cropped to 16:9 (1x3)",    "1x3 Narrow 1072x2214", "16:9 Crop",   FILM_RO_1X3N },
-    { "Super 16 1.85:1 Crop",968, 1568, "Super 16 gate width, cropped to 1.85:1 (1x3)",  "1x3 Narrow 1072x2214", "1.85:1 Crop", FILM_RO_1X3N },
+    { "Super 16 Actual",     968, 1720, "12.52x7.41mm gate (1x3: 2904x1720 desqueezed)", "1x3 Short 1072x1880", "Actual",      FILM_RO_1X3S },
+    { "Super 16 16:9 Crop",  968, 1632, "Super 16 gate width, cropped to 16:9 (1x3)",    "1x3 Short 1072x1880", "16:9 Crop",   FILM_RO_1X3S },
+    { "Super 16 1.85:1 Crop",968, 1568, "Super 16 gate width, cropped to 1.85:1 (1x3)",  "1x3 Short 1072x1880", "1.85:1 Crop", FILM_RO_1X3S },
     /* 2.35:1 from the 2.8K readout: 2832x1204 (the readout gives 1206 rows; uncompressed needs a multiple
      * of 4).  12.18 mm wide, 97 % of the 12.52 mm gate and 2.5 % narrower than Actual, so the window can
      * move 24 px left to the sensor centre.  24 / 25 fps, 806 clocks per line (3K: 860) */
@@ -205,7 +206,7 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     /* 1" type (13.2 x 8.8 mm, 3:2), in 1x3 (1:1 cannot read that many rows of that width at 24 fps):
      * full width, 1024 x 3 = 3072 (0.01 mm over 13.2 mm) */
     { "1\" Actual",         1024, 2046, "1\" sensor (13.2 x 8.8 mm), 3:2 (1x3: 3072x2046)",            "1x3 Narrow 1072x2214", "Actual",    FILM_RO_1X3N },
-    { "1\" 16:9 Crop",      1024, 1728, "1\" sensor width (13.2 mm), cropped to 16:9 (1x3: 3072x1728)", "1x3 Narrow 1072x2214", "16:9 Crop", FILM_RO_1X3N },
+    { "1\" 16:9 Crop",      1024, 1728, "1\" sensor width (13.2 mm), cropped to 16:9 (1x3: 3072x1728)", "1x3 Short 1072x1880", "16:9 Crop", FILM_RO_1X3S },
     /* 2/3" (8.8 x 6.6 mm) */
     { "2/3\" 16:9 Crop",    2032, 1144, "2/3\" sensor width (8.8 mm), cropped to 16:9",   "1:1 Large 2080x1392", "16:9 Crop",  FILM_RO_LARGE },
     { "2/3\" 4:3",          2032, 1536, "2/3\" sensor (8.8 x 6.6 mm), 4:3",              "1:1 4:3 2160x1620",   "4:3",        FILM_RO_1620 },

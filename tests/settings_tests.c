@@ -211,9 +211,9 @@ int main(void)
     crop_settings_load();
     CHECK(crop_preset_1x3_res_menu == 1, "1x3 Higher is left alone");
     reset_defaults();
-    crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 2;
+    crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 6;
     crop_settings_load();
-    CHECK(crop_preset_1x3_res_menu == 4, "1x3 Narrow (4) is a valid saved value");
+    CHECK(crop_preset_1x3_res_menu == 4, "1x3 Narrow (4) is a valid saved value (1\" Actual)");
     /* V10: 16mm Actual saved on 1x3 Narrow -> 1x3 Short (it stays 16mm); S16 on it stays */
     reset_defaults();
     crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 3;
@@ -221,6 +221,22 @@ int main(void)
     CHECK(crop_preset_1x3_res_menu == 5, "16mm on 1x3 Narrow -> 1x3 Short (5), got %d", crop_preset_1x3_res_menu);
     crop_settings_load();
     CHECK(crop_preset_1x3_res_menu == 5, "1x3 Short (5) is a valid saved value");
+    /* 1": its saved Frame decides (Actual stays on 1x3 Narrow, 16:9 goes to 1x3 Short) */
+    reset_defaults();
+    crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 6;
+    slim_film_frames = 0;
+    crop_settings_load();
+    CHECK(crop_preset_1x3_res_menu == 4, "1\" Actual stays on 1x3 Narrow, got %d", crop_preset_1x3_res_menu);
+    reset_defaults();
+    crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 6;
+    slim_film_frames = 1 << (2 * 6);
+    crop_settings_load();
+    CHECK(crop_preset_1x3_res_menu == 5, "1\" 16:9 on 1x3 Narrow -> 1x3 Short, got %d", crop_preset_1x3_res_menu);
+    reset_defaults();
+    crop_preset_index = 2; crop_preset_1x3_res_menu = 4; crop_preset_ar_menu = 3; slim_film_fmt = 2;
+    slim_film_frames = 2 << (2 * 2);
+    crop_settings_load();
+    CHECK(crop_preset_1x3_res_menu == 5, "S16 1.85:1 on 1x3 Narrow -> 1x3 Short, got %d", crop_preset_1x3_res_menu);
 
     printf("settings_tests: %d checks, %d failed\n", checks, failures);
     return failures != 0;

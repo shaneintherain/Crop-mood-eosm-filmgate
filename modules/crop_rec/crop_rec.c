@@ -116,8 +116,8 @@ static int crop_preset_1x3_res = 0;
 #define Anam_Higher    (crop_preset_1x3_res == 1)
 #define Anam_Medium    (crop_preset_1x3_res == 2)
 #define Anam_FLV    (crop_preset_1x3_res == 3)
-#define Anam_Narrow (crop_preset_1x3_res == 4)   /* FilmGate 1x3 Narrow 1072x2214 (TEST): S16, 1" */
-#define Anam_Short  (crop_preset_1x3_res == 5)   /* FilmGate V10 1x3 Short 1072x1880: 16mm Actual */
+#define Anam_Narrow (crop_preset_1x3_res == 4)   /* FilmGate 1x3 Narrow 1072x2214: 1" Actual */
+#define Anam_Short  (crop_preset_1x3_res == 5)   /* FilmGate V10 1x3 Short 1072x1880: 16mm Actual, S16, 1" 16:9 */
 
 static CONFIG_INT("crop.preset_3x3", crop_preset_3x3_res_menu, 2); /* default: mv1080 3:2 = S35 */
 static int crop_preset_3x3_res = 0;
@@ -1191,7 +1191,7 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                     cmos_new[5] = 0x220;
                     cmos_new[7] = 0xB05;
                 }
-                /* FilmGate V10 1x3 Short (16mm Actual): Narrow's columns, the first row one step (120)
+                /* FilmGate V10 1x3 Short (16mm Actual, S16, 1" 16:9): Narrow's columns, the first row one step (120)
                  * lower (the low bits, as 0xAC9 -> 0xACA in 1:1) */
                 if (Anam_Short)
                 {
@@ -2403,7 +2403,7 @@ static inline uint32_t reg_override_1X3(uint32_t reg, uint32_t old_val)
     }
     else if (Anam_Short)
     {
-        /* FilmGate V10 1x3 Short (16mm Actual): 1x3 Narrow's 1072 columns and 1880 of its rows,
+        /* FilmGate V10 1x3 Short (16mm Actual, S16, 1" 16:9): 1x3 Narrow's 1072 columns and 1880 of its rows,
          * starting one row step (120) lower: 15 % less rolling shutter (1880 x 512 clocks: 30.1 ms,
          * was 35.4).  The 1736-row frame needs rows 120-1856 (the Narrow centre is row 987 of it):
          * dy 48 (film_readouts).  The line stays at 512 clocks (1x3), timers as 1x3 Narrow.
@@ -3612,7 +3612,7 @@ int GetShiftValue()
             return 43 * 3840 + 2 * 184;
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 272;
-        /* 1x3 Short (16mm Actual): 455 lines (as 1x3 16:9); the frame (readout rows 120-1856) centred
+        /* 1x3 Short (16mm Actual, S16, 1" 16:9): 455 lines (as 1x3 16:9); the frame (readout rows 120-1856) centred
          * where 1x3 Narrow's is (buffer line 270): 31 lines down */
         if (crop_preset_1x3_res == 5)
             return 31 * 3840 + 2 * 168;
@@ -3657,7 +3657,7 @@ int GetShiftValue()
         if (CROP_PRESET_MENU == CROP_PRESET_1X1)
             return 2 * 60;                  /* Narrow: 600 px wide, 60 px each side */
         if (crop_preset_1x3_res == 5)
-            return 27 * 1440 + 2 * 12;      /* 1x3 Short (16mm Actual): 694 x 405, 27 lines down, so the
+            return 27 * 1440 + 2 * 12;      /* 1x3 Short (16mm Actual, S16, 1" 16:9): 694 x 405, 27 lines down, so the
                                              * 375-line frame (readout rows 120-1856) is centred where
                                              * 1x3 Narrow's is (line 240) */
         return 1 * 1440 + 2 * 12;           /* 1x3 Narrow: 694 x 478, 13 px each side (12: the nearest
@@ -3881,7 +3881,7 @@ void SetAspectRatioCorrectionValues()
                     {
                         YUV_LV_Buf = 0x1DE05A0; YUV_LV_S_V = 0x1050176;
                     }
-                    /* 1x3 Short (16mm Actual): 1880 rows at the same scale, 405 lines (1x3 16:9's values) */
+                    /* 1x3 Short (16mm Actual, S16, 1" 16:9): 1880 rows at the same scale, 405 lines (1x3 16:9's values) */
                     if (crop_rec_narrow_fit() && crop_preset_1x3_res == 5)
                     {
                         YUV_LV_Buf = 0x19505A0; YUV_LV_S_V = 0x10501BA;
@@ -3922,7 +3922,7 @@ void SetAspectRatioCorrectionValues()
                 {
                     YUV_LV_Buf = 0x2180CA8; YUV_LV_S_V = 0x105014E;
                 }
-                /* 1x3 Short (16mm Actual): the same scale, 455 lines (1x3 16:9's values) */
+                /* 1x3 Short (16mm Actual, S16, 1" 16:9): the same scale, 455 lines (1x3 16:9's values) */
                 if (crop_rec_narrow_fit() && crop_preset_1x3_res == 5)
                 {
                     YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A;
@@ -9418,13 +9418,15 @@ static void crop_settings_load(void)
         slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
         film_format_has_readout(slim_film_fmt, FILM_RO_1X3N))
         crop_preset_1x3_res_menu = 4;
-    /* V10: 16mm Actual moved from 1x3 Narrow to 1x3 Short.  A config saved on it (1x3 Narrow, or 1x3
-     * Highest 2.35:1 by an older build) goes to 1x3 Short, so it stays 16mm instead of becoming S16. */
+    /* V10: 16mm Actual, S16 and 1" 16:9 moved from 1x3 Narrow to 1x3 Short.  A config saved on one
+     * of them (1x3 Narrow, or 1x3 Highest 2.35:1 by an older build) goes to 1x3 Short, so it keeps
+     * its format and frame (by the saved Frame choice: 1" Actual stays on 1x3 Narrow). */
     if (crop_preset_index == 2 && (crop_preset_1x3_res_menu == 0 || crop_preset_1x3_res_menu == 4) &&
         crop_preset_ar_menu == 3 &&
         slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
-        film_format_has_readout(slim_film_fmt, FILM_RO_1X3S) &&
-        !film_format_has_readout(slim_film_fmt, FILM_RO_1X3N))
+        film_frames[film_formats[slim_film_fmt].first +
+                    COERCE((slim_film_frames >> (2 * slim_film_fmt)) & 3, 0, film_formats[slim_film_fmt].count - 1)
+                   ].readout == FILM_RO_1X3S)   /* (slim_film_frame_get: defined further down) */
         crop_preset_1x3_res_menu = 5;
 
     /* never lower the number (a config file touched by a newer build keeps its version) */
