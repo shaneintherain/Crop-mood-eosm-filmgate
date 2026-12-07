@@ -110,11 +110,13 @@ static int crop_preset_1x1_res = 0;
 #define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43 || CROP_Small14) && is_LCD_Output())
 
 /* V10 RATE TEST: S8 (Medium) previews at half the frame rate on the LCD and HDMI (Ninja: 12.5 new
- * pictures a second at 25 fps; 16mm 2.35:1 on Wide: 25).  For Narrow, Small, Small 4:3, Small 1/4"
- * and Medium (the readouts without the EDMAC#24 redirect):  A as built;  B with Large's (2/3" 16:9)
- * EDMAC set-up;  C a longer line and less vertical blanking (Wide's timers, 724 clocks at 25). */
+ * pictures a second at 25 fps; 16mm 2.35:1 on Wide: 25), 8mm / 1/3" / 1/4" (Small) too; 1/2" (Narrow,
+ * 1280 rows) and 2/3" 16:9 do not.  Recording brings it back to 25 (until the next switch to it); x10
+ * is fine.  Suspect: these readouts are 1072 + 29 = 1101 lines, fewer than the 0x453 + 1 = 1108
+ * Canon's x5 EDMAC#9 (left at its default here) waits for.  For Small, Small 4:3, Small 1/4", Medium:
+ * A as built;  B EDMAC#9 sized to the rows (RAW_V - 1, no redirect);  C 1080 rows (1109 lines). */
 static int rate_test = 0;
-#define RATE_TEST_RO (crop_preset_1x1_res >= 8 && crop_preset_1x1_res <= 12)
+#define RATE_TEST_RO (crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
 
 
 
@@ -2294,17 +2296,13 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
     /* V10 RATE TEST (see rate_test) */
     if (RATE_TEST_RO && rate_test == 1)
     {
-        Black_Bar = 2;
-        EDMAC_24_Redirect = 1;
         EDMAC_9_Vertical_Change = 1;
-        Preview_V_Recover = 22;
+        Preview_V_Recover = 0;
     }
-    if (RATE_TEST_RO && rate_test == 2 && is_EOSM)
+    if (RATE_TEST_RO && rate_test == 2)
     {
-        if (Framerate_24) { TimerA = 0x2CB; TimerB = 0x747; }   /* 716 x 1864: 23.9768 */
-        if (Framerate_25) { TimerA = 0x2D3; TimerB = 0x6E7; }   /* 724 x 1768: 24.9994 */
-        if (Framerate_30) { TimerA = 0x2D3; TimerB = 0x5C2; }   /* 724 x 1475: 29.966 */
-        if (Framerate_18) { TimerA = 0x2D3; TimerB = 0x997; }   /* 724 x 2456: 17.997 */
+        if (is_EOSM) RAW_V = 0x455 + reg_height;            /* 1080 + 29 = 1109, as 1080p */
+        Preview_V = 1080;
     }
 
     if (CROP_1080p)
@@ -4169,7 +4167,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = (rate_test == 1);     /* V10 RATE TEST B: as Large */
+        EDMAC_9_Vertical_Change = (rate_test == 1 && crop_preset_1x1_res != 8);     /* V10 RATE TEST B */
     }
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 14)    // Wide: as 2.8K
@@ -7300,11 +7298,11 @@ static struct menu_entry rate_test_menu[] =
         .name      = "Rate Test",
         .priv      = &rate_test,
         .max       = 2,
-        .choices   = CHOICES("A as built", "B EDMAC as 2/3\"", "C longer line"),
+        .choices   = CHOICES("A as built", "B EDMAC#9 to rows", "C 1080 rows"),
         .update    = rate_test_update,
         .icon_type = IT_DICE,
-        .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" / 1/2\" preview runs at half rate.",
-        .help2     = "Only those formats. C: more rolling shutter. Back to A at each start.",
+        .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" preview runs at half rate.",
+        .help2     = "Only those formats. Frame lines may be off. Back to A at each start.",
     },
 };
 
