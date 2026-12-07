@@ -109,14 +109,15 @@ static int crop_preset_1x1_res = 0;
  * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
 #define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43 || CROP_Small14) && is_LCD_Output())
 
-/* V10 RATE TEST: S8 (Medium) previews at half the frame rate on the LCD and HDMI (Ninja: 12.5 new
- * pictures a second at 25 fps; 16mm 2.35:1 on Wide: 25), 8mm / 1/3" / 1/4" (Small) too; 1/2" (Narrow,
- * 1280 rows) and 2/3" 16:9 do not.  Recording brings it back to 25 (until the next switch to it); x10
- * is fine.  Suspect: these readouts are 1072 + 29 = 1101 lines, fewer than the 0x453 + 1 = 1108
- * Canon's x5 EDMAC#9 (left at its default here) waits for.  For Small, Small 4:3, Small 1/4", Medium:
- * A as built;  B EDMAC#9 sized to the rows (RAW_V - 1, no redirect);  C 1080 rows (1109 lines). */
+/* V10 RATE TEST (3): S8 / 8mm / 1/3" / 1/4" (the 1072-row readouts) preview at half the frame rate
+ * (Ninja: 12.5 new pictures a second at 25 fps) after a switch to them, at start-up and after the menu
+ * or x10; starting a recording brings it to 25, and it stays there until the next switch.  1/2", 2/3"
+ * 16:9 and 16mm are fine.  EDMAC#9 sized to the rows and 1080 rows did not help.  Each choice does
+ * one part of what starting a recording does, once, when the menu closes:  B restart the raw stream
+ * (raw_lv_release / request);  C "recording" for a second (set_recording_custom, as mlv_lite);
+ * D pause and resume Live View. */
 static int rate_test = 0;
-#define RATE_TEST_RO (crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
+static int rate_test_fire = 0;
 
 
 
@@ -2293,18 +2294,6 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         Preview_Control_Basic = 0;
     }
 
-    /* V10 RATE TEST (see rate_test) */
-    if (RATE_TEST_RO && rate_test == 1)
-    {
-        EDMAC_9_Vertical_Change = 1;
-        Preview_V_Recover = 0;
-    }
-    if (RATE_TEST_RO && rate_test == 2)
-    {
-        if (is_EOSM) RAW_V = 0x455 + reg_height;            /* 1080 + 29 = 1109, as 1080p */
-        Preview_V = 1080;
-    }
-
     if (CROP_1080p)
     {
         if (is_EOSM)
@@ -4167,7 +4156,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = (rate_test == 1 && crop_preset_1x1_res != 8);     /* V10 RATE TEST B */
+        EDMAC_9_Vertical_Change = 0;
     }
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 14)    // Wide: as 2.8K
@@ -7292,22 +7281,56 @@ static MENU_UPDATE_FUNC(rate_test_update)
     MENU_SET_ENABLED(1);
 }
 
+static MENU_SELECT_FUNC(rate_test_select)
+{
+    rate_test = MOD(rate_test + delta, 4);
+    rate_test_fire = rate_test;     /* done once, when the menu is closed */
+}
+
+/* from crop_rec_polling_cbr, with Live View up and no menu */
+static void rate_test_run(void)
+{
+    int a = rate_test_fire;
+    rate_test_fire = 0;
+    msleep(500);
+    if (!lv || gui_menu_shown() || RECORDING) return;
+    if (a == 1)
+    {
+        raw_lv_release();
+        msleep(100);
+        raw_lv_request();
+    }
+    if (a == 2)
+    {
+        set_recording_custom(CUSTOM_RECORDING_RAW);
+        msleep(1000);
+        set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING);
+    }
+    if (a == 3)
+    {
+        PauseLiveView();
+        msleep(300);
+        ResumeLiveView();
+    }
+    NotifyBox(1500, "Rate Test %c done", 'A' + a);
+}
+
 static struct menu_entry rate_test_menu[] =
 {
     {
         .name      = "Rate Test",
         .priv      = &rate_test,
-        .max       = 2,
-        .choices   = CHOICES("A as built", "B EDMAC#9 to rows", "C 1080 rows"),
+        .max       = 3,
+        .choices   = CHOICES("A nothing", "B raw restart", "C rec 1 s", "D LV restart"),
         .update    = rate_test_update,
+        .select    = rate_test_select,
         .icon_type = IT_DICE,
         .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" preview runs at half rate.",
-        .help2     = "Only those formats. Frame lines may be off. Back to A at each start.",
+        .help2     = "Runs once when the menu closes. Choose again to repeat.",
     },
 };
 
 static int old_shutter_range;
-static int old_rate_test;
 
 int check_if_settings_changed()
 {
@@ -7322,8 +7345,7 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range ||
-        old_rate_test != rate_test)
+        old_shutter_range != shutter_range)
     {
         return 1;
     }
@@ -8103,6 +8125,8 @@ static int slim_photo_recent(int ms)
 
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    if (rate_test_fire && lv && !gui_menu_shown() && !RECORDING)
+        rate_test_run();        /* V10 RATE TEST */
     slim_photo_track();
 
     /* Powering down: Canon stops Live View and runs the sensor cleaning.  Do none of the Live View
@@ -8775,7 +8799,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
-            old_rate_test = rate_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
