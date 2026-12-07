@@ -116,7 +116,10 @@ static int crop_preset_1x1_res = 0;
  * in standby mlv_lite keeps 14 (restore_bit_depth), and a format switch resets it.  Not the cause:
  * EDMAC#9 to the rows, 1080 rows, raw stream restart, "recording" 1 s, Live View pause / resume,
  * AE / AWB off-on, the first row (0xAC9), ML overlays off-on.
- * B / C / D: the raw packing set to 12 / 10 / 14 bits once, when the menu closes. */
+ * Nor the raw packing at 12 / 10 bits.  Left: mlv_lite's small hacks slow Canon's dialog refresh
+ * (50 ms -> 8 s) and turn its front buffer off while recording.
+ * B: Canon front buffer off;  C: Canon dialog refresh slowed;  D: both.  A undoes them.  (When the
+ * menu closes; set A before recording: mlv_lite patches the same refresh timer.) */
 static int rate_test = 0;
 static int rate_test_fire = 0;
 
@@ -7285,18 +7288,28 @@ static MENU_UPDATE_FUNC(rate_test_update)
 static MENU_SELECT_FUNC(rate_test_select)
 {
     rate_test = MOD(rate_test + delta, 4);
-    rate_test_fire = rate_test;     /* done once, when the menu is closed */
+    rate_test_fire = rate_test | 0x100;     /* done once, when the menu is closed (A too) */
 }
 
 /* from crop_rec_polling_cbr, with Live View up and no menu */
 static void rate_test_run(void)
 {
-    int a = rate_test_fire;
+    int a = rate_test_fire & 0xFF;
     rate_test_fire = 0;
     msleep(500);
     if (!lv || gui_menu_shown() || RECORDING) return;
-    if (a >= 1 && a <= 3)
-        raw_lv_request_bpp(a == 1 ? 12 : a == 2 ? 10 : 14);
+    static int timer_patched = 0;
+    const uint32_t addr = 0xFF539C1C;       /* StartDialogRefreshTimer: mov r0, #50 (as mlv_lite) */
+    if (a == 0 || a == 1)
+    {
+        if (timer_patched) { unpatch_memory(addr); timer_patched = 0; }
+    }
+    if (a == 0 || a == 2)
+        canon_gui_enable_front_buffer(0);
+    if (a == 1 || a == 3)
+        canon_gui_disable_front_buffer();
+    if ((a == 2 || a == 3) && !timer_patched)
+        timer_patched = !patch_instruction(addr, 0xe3a00032, 0xe3a00a02, "crop_rec: rate test");
     NotifyBox(1500, "Rate Test %c done", 'A' + a);
 }
 
@@ -7306,12 +7319,12 @@ static struct menu_entry rate_test_menu[] =
         .name      = "Rate Test",
         .priv      = &rate_test,
         .max       = 3,
-        .choices   = CHOICES("A nothing", "B raw 12-bit", "C raw 10-bit", "D raw 14-bit"),
+        .choices   = CHOICES("A undo", "B Canon buffer off", "C Canon refresh slow", "D both"),
         .update    = rate_test_update,
         .select    = rate_test_select,
         .icon_type = IT_DICE,
         .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" preview runs at half rate.",
-        .help2     = "Once when the menu closes. Preview may look darker or brighter.",
+        .help2     = "When the menu closes. Set A before recording.",
     },
 };
 
