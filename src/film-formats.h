@@ -49,6 +49,12 @@ struct film_readout
     int hdmi_cy;            /* HDMI 1080i full: the line the readout centre sits on; 0 = 240 */
 };
 
+/* V10 Wide (16mm 2.35:1): the readout is 2480 columns from 1440p's first one, so the sensor centre (and
+ * the frame, dx 40) is 40 columns (12 px of the 720) right of the picture's centre.  crop_rec moves the
+ * LCD and HDMI 1080i pictures this many px left (GetShiftValue) and mlv_lite draws the frame there, so
+ * the frame is centred on the screen.  Measured: the frame's right edge 2 px from the screen's. */
+#define FILM_WIDE_PREVIEW_LEFT_PX 12
+
 static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unused)) =
 {
     /* dx / dy: measured with the V9 framing charts (camera locked off, calibrated on CROP MOOD 3x3 3:2);

@@ -777,7 +777,12 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
     int off_y = COERCE(cy + ro->dy, top_margin,  raw_info.active_area.y2 - res_y) - cy;
     dy_rows += off_y;
 
-    *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw);
+    /* Wide (16mm 2.35:1): crop_rec moves the LCD / HDMI 1080i picture left, to centre the frame */
+    int pic_x = 0;
+    if (film_frames[f].readout == FILM_RO_WIDE && (is_LCD_Output() || is_1080i_Full_Output()))
+        pic_x = -FILM_WIDE_PREVIEW_LEFT_PX;
+
+    *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw + pic_x);
     *y = N2BM_Y(cy_line - nh / 2 + dy_rows * kn / kd);
     *w = N2BM_X(nw) - N2BM_X(0);
     *h = N2BM_Y(nh) - N2BM_Y(0);

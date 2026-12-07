@@ -3729,9 +3729,11 @@ int GetShiftValue()
 
             case 14:    // Wide (16mm 2.35:1): centred as 2.8K's picture (taller: 350 lines, not 307)
             {
-                if (is_LCD_Output())  return 65 * 1440;                  /* 2.8K: 89 lines */
+                /* 12 px left (FILM_WIDE_PREVIEW_LEFT_PX) so the frame is centred: 2 x 708 px on the line
+                 * above (the picture's first 12 px wrap to that line's end, outside the frame) */
+                if (is_LCD_Output())  return 64 * 1440 + 2 * (720 - FILM_WIDE_PREVIEW_LEFT_PX);
                 if (is_480p_Output()) return 0x1B160 - 22 * 1312;        /* (worked out, untested) */
-                if (is_1080i_Full_Output()) return 74 * 3840 + 300;      /* 2.8K: 98 lines + 300 */
+                if (is_1080i_Full_Output()) return 74 * 3840 + 300 - 2 * 28;   /* 2.8K: 98 lines + 150 px; 28 px left (12 of the layer's) */
                 if (is_1080i_Info_Output()) return 0x5ED58 - 22 * 2640;  /* (worked out, untested) */
                 return 0;
             }
