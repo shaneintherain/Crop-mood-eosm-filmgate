@@ -109,6 +109,13 @@ static int crop_preset_1x1_res = 0;
  * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
 #define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43 || CROP_Small14) && is_LCD_Output())
 
+/* V10 RATE TEST: S8 (Medium) previews at half the frame rate on the LCD and HDMI (Ninja: 12.5 new
+ * pictures a second at 25 fps; 16mm 2.35:1 on Wide: 25).  For Narrow, Small, Small 4:3, Small 1/4"
+ * and Medium (the readouts without the EDMAC#24 redirect):  A as built;  B with Large's (2/3" 16:9)
+ * EDMAC set-up;  C a longer line and less vertical blanking (Wide's timers, 724 clocks at 25). */
+static int rate_test = 0;
+#define RATE_TEST_RO (crop_preset_1x1_res >= 8 && crop_preset_1x1_res <= 12)
+
 
 
 CONFIG_INT("crop.preset_1x3", crop_preset_1x3_res_menu, 1);
@@ -2284,6 +2291,22 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         Preview_Control_Basic = 0;
     }
 
+    /* V10 RATE TEST (see rate_test) */
+    if (RATE_TEST_RO && rate_test == 1)
+    {
+        Black_Bar = 2;
+        EDMAC_24_Redirect = 1;
+        EDMAC_9_Vertical_Change = 1;
+        Preview_V_Recover = 22;
+    }
+    if (RATE_TEST_RO && rate_test == 2 && is_EOSM)
+    {
+        if (Framerate_24) { TimerA = 0x2CB; TimerB = 0x747; }   /* 716 x 1864: 23.9768 */
+        if (Framerate_25) { TimerA = 0x2D3; TimerB = 0x6E7; }   /* 724 x 1768: 24.9994 */
+        if (Framerate_30) { TimerA = 0x2D3; TimerB = 0x5C2; }   /* 724 x 1475: 29.966 */
+        if (Framerate_18) { TimerA = 0x2D3; TimerB = 0x997; }   /* 724 x 2456: 17.997 */
+    }
+
     if (CROP_1080p)
     {
         if (is_EOSM)
@@ -4146,7 +4169,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = 0;
+        EDMAC_9_Vertical_Change = (rate_test == 1);     /* V10 RATE TEST B: as Large */
     }
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 14)    // Wide: as 2.8K
@@ -7265,7 +7288,28 @@ static int old_diso_fix;
 static int old_bit_depth;
 static int old_crop_preset_fps_reduce;
 static int old_fps_over;
+/* V10 RATE TEST: see rate_test (value 0 must not grey the row out) */
+static MENU_UPDATE_FUNC(rate_test_update)
+{
+    MENU_SET_ENABLED(1);
+}
+
+static struct menu_entry rate_test_menu[] =
+{
+    {
+        .name      = "Rate Test",
+        .priv      = &rate_test,
+        .max       = 2,
+        .choices   = CHOICES("A as built", "B EDMAC as 2/3\"", "C longer line"),
+        .update    = rate_test_update,
+        .icon_type = IT_DICE,
+        .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" / 1/2\" preview runs at half rate.",
+        .help2     = "Only those formats. C: more rolling shutter. Back to A at each start.",
+    },
+};
+
 static int old_shutter_range;
+static int old_rate_test;
 
 int check_if_settings_changed()
 {
@@ -7280,7 +7324,8 @@ int check_if_settings_changed()
         old_diso_fix   != fix_dual_iso_flicker      ||
         old_crop_preset_fps_reduce != crop_preset_fps_reduce ||
         old_fps_over != fps_over ||
-        old_shutter_range != shutter_range)
+        old_shutter_range != shutter_range ||
+        old_rate_test != rate_test)
     {
         return 1;
     }
@@ -8732,6 +8777,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             old_crop_preset_fps_reduce = crop_preset_fps_reduce;
             old_fps_over = fps_over;
             old_shutter_range = shutter_range;
+            old_rate_test = rate_test;
             if (Anam_FLV)
             {
                 old_bit_depth  = bit_depth_analog;
@@ -9675,6 +9721,7 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        menu_add("Movie", rate_test_menu, COUNT(rate_test_menu));       /* V10 RATE TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
