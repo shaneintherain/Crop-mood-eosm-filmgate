@@ -118,8 +118,10 @@ static int crop_preset_1x1_res = 0;
  * AE / AWB off-on, the first row (0xAC9), ML overlays off-on.
  * Nor the raw packing at 12 / 10 bits.  Left: mlv_lite's small hacks slow Canon's dialog refresh
  * (50 ms -> 8 s) and turn its front buffer off while recording.
- * B: Canon front buffer off;  C: Canon dialog refresh slowed;  D: both.  A undoes them.  (When the
- * menu closes; set A before recording: mlv_lite patches the same refresh timer.) */
+ * Nor Canon's front buffer off or its dialog refresh slowed (small hacks).
+ * Now a register dump: "Dump" writes the engio shadow registers and the EDMAC channel registers to
+ * ML/LOGS/REGDUMP.LOG (appended, numbered), to compare the slow state with the fast one after a
+ * recording. */
 static int rate_test = 0;
 static int rate_test_fire = 0;
 
@@ -7287,44 +7289,66 @@ static MENU_UPDATE_FUNC(rate_test_update)
 
 static MENU_SELECT_FUNC(rate_test_select)
 {
-    rate_test = MOD(rate_test + delta, 4);
-    rate_test_fire = rate_test | 0x100;     /* done once, when the menu is closed (A too) */
+    rate_test = 1;
+    rate_test_fire = 1;                     /* a dump when the menu is closed, each time it is pressed */
 }
 
 /* from crop_rec_polling_cbr, with Live View up and no menu */
 static void rate_test_run(void)
 {
-    int a = rate_test_fire & 0xFF;
+    int a = rate_test_fire;
     rate_test_fire = 0;
     msleep(500);
     if (!lv || gui_menu_shown() || RECORDING) return;
-    static int timer_patched = 0;
-    const uint32_t addr = 0xFF539C1C;       /* StartDialogRefreshTimer: mov r0, #50 (as mlv_lite) */
-    if (a == 0 || a == 1)
-    {
-        if (timer_patched) { unpatch_memory(addr); timer_patched = 0; }
-    }
-    if (a == 0 || a == 2)
-        canon_gui_enable_front_buffer(0);
-    if (a == 1 || a == 3)
-        canon_gui_disable_front_buffer();
-    if ((a == 2 || a == 3) && !timer_patched)
-        timer_patched = !patch_instruction(addr, 0xe3a00032, 0xe3a00a02, "crop_rec: rate test");
+    if (a == 0) return;
+
+    static int dump_no = 0;
+    dump_no++;
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/REGDUMP.LOG");
+    if (!f) { NotifyBox(2000, "Dump: no file"); return; }
+    char line[96];
+    int len = snprintf(line, sizeof(line), "=== dump %d  1x1 res %d  1x3 res %d  preset %d  zoom %d  fps %d\n",
+        dump_no, crop_preset_1x1_res, crop_preset_1x3_res, crop_preset_index, lv_dispsize, fps_get_current_x1000());
+    FIO_WriteFile(f, line, len);
+    /* engio shadow copies (what was last written), non-zero only */
+    static const uint32_t blocks[] = { 0xC0F06000, 0xC0F07000, 0xC0F08000, 0xC0F09000, 0xC0F0A000, 0xC0F0B000,
+                                       0xC0F11000, 0xC0F12000, 0xC0F37000, 0xC0F38000, 0xC0F42000 };
+    for (int b = 0; b < COUNT(blocks); b++)
+        for (uint32_t r = blocks[b]; r < blocks[b] + 0x1000; r += 4)
+        {
+            uint32_t v = shamem_read(r);
+            if (!v) continue;
+            len = snprintf(line, sizeof(line), "S %08x %08x\n", r, v);
+            FIO_WriteFile(f, line, len);
+        }
+    /* EDMAC channel registers (live), as edmac.c reads them */
+    static const uint32_t ed[] = { 0xC0F04000, 0xC0F26000, 0xC0F30000 };
+    for (int b = 0; b < COUNT(ed); b++)
+        for (uint32_t r = ed[b]; r < ed[b] + 0x1000; r += 4)
+        {
+            uint32_t v = MEM(r);
+            if (!v) continue;
+            len = snprintf(line, sizeof(line), "E %08x %08x\n", r, v);
+            FIO_WriteFile(f, line, len);
+        }
+    FIO_CloseFile(f);
+    NotifyBox(2000, "Dump %d written", dump_no);
+    return;
     NotifyBox(1500, "Rate Test %c done", 'A' + a);
 }
 
 static struct menu_entry rate_test_menu[] =
 {
     {
-        .name      = "Rate Test",
+        .name      = "Reg Dump",
         .priv      = &rate_test,
-        .max       = 3,
-        .choices   = CHOICES("A undo", "B Canon buffer off", "C Canon refresh slow", "D both"),
+        .max       = 1,
+        .choices   = CHOICES("-", "Dump"),
         .update    = rate_test_update,
         .select    = rate_test_select,
         .icon_type = IT_DICE,
         .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" preview runs at half rate.",
-        .help2     = "When the menu closes. Set A before recording.",
+        .help2     = "Dump: registers to ML/LOGS/REGDUMP.LOG when the menu closes.",
     },
 };
 
