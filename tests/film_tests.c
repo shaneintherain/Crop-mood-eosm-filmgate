@@ -160,6 +160,9 @@ int main(void)
         /* a stored frame from another readout is repaired */
         CHECK(film_pick(FILM_RO_NARROW, 7, 0, &fr) == 8 && fr == 1, "2/3\" cannot use Narrow: first format that can (1/2\")");
         CHECK(film_pick(FILM_RO_MEDIUM, 8, 0, &fr) == 8 && fr == 0, "1/2\" 16:9 is kept on Medium");
+        CHECK(film_pick(FILM_RO_WIDE, 3, 3, &fr) == 3 && fr == 3, "16mm 2.35:1 is kept on Wide");
+        CHECK(film_pick(FILM_RO_1440, 3, 3, &fr) == 3 && fr == 1, "16mm on 1440p: saved 2.35:1 repaired to 16:9");
+        CHECK(film_pick(FILM_RO_WIDE, 3, 1, &fr) == 3 && fr == 3, "16mm on Wide: saved 16:9 repaired to 2.35:1");
         CHECK(film_pick(FILM_RO_NARROW, 8, 0, &fr) == 8 && fr == 1, "1/2\" on Narrow: saved 16:9 repaired to 4:3");
         CHECK(film_pick(FILM_RO_MEDIUM, 8, 1, &fr) == 8 && fr == 0, "1/2\" on Medium: saved 4:3 repaired to 16:9");
         CHECK(film_pick(FILM_RO_LARGE, 7, 5, &fr) == 7 && fr == 0, "2/3\" on Large must be its 16:9 frame (it has no other)");
