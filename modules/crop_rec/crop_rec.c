@@ -7289,8 +7289,7 @@ static MENU_UPDATE_FUNC(rate_test_update)
 
 static MENU_SELECT_FUNC(rate_test_select)
 {
-    rate_test = 1;
-    rate_test_fire = 1;                     /* a dump when the menu is closed, each time it is pressed */
+    rate_test = !rate_test;                 /* each change: a dump when the menu is closed */
 }
 
 /* from crop_rec_polling_cbr, with Live View up and no menu */
@@ -7343,12 +7342,12 @@ static struct menu_entry rate_test_menu[] =
         .name      = "Reg Dump",
         .priv      = &rate_test,
         .max       = 1,
-        .choices   = CHOICES("-", "Dump"),
+        .choices   = CHOICES("Dump", "Dump"),
         .update    = rate_test_update,
         .select    = rate_test_select,
         .icon_type = IT_DICE,
         .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" preview runs at half rate.",
-        .help2     = "Dump: registers to ML/LOGS/REGDUMP.LOG when the menu closes.",
+        .help2     = "Each press: registers to ML/LOGS/REGDUMP.LOG when the menu closes.",
     },
 };
 
@@ -8147,6 +8146,14 @@ static int slim_photo_recent(int ms)
 
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    /* V10 REG DUMP: the slim Movie menu changes the value without calling .select, so any change of
+     * the row's value asks for a dump (the earlier rate tests 3-6 never ran because of this) */
+    static int rate_test_seen = 0;
+    if (rate_test != rate_test_seen)
+    {
+        rate_test_seen = rate_test;
+        rate_test_fire = 1;
+    }
     if (rate_test_fire && lv && !gui_menu_shown() && !RECORDING)
         rate_test_run();        /* V10 RATE TEST */
     slim_photo_track();
