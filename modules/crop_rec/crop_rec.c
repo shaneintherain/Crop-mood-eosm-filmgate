@@ -3118,6 +3118,19 @@ static void FAST engio_write_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
         uint32_t old = *(buf+1);
         
         int new = reg_override_func(reg, old);
+
+        /* V10: on the 1072-row readouts (8mm, 1/3", 1/4", S8) Canon starts the unit at 0xC0F09000
+         * (writes 1) set up for its own x5 frame (0xC0F09008: 0x453 + 1 = 1108 lines, 2592 columns);
+         * these frames are 1101 lines, and the preview then runs at half rate.  Restarting Canon's
+         * AE / AWB fixed it, and the only register it changed (V10 dumps, before / after) was this
+         * one: 1 -> 0x80000000.  So it is written as 0x80000000 from the start (see ratefix_task for
+         * the fallback, should Canon start it some other way). */
+        if (reg == 0xC0F09000 && old == 1 &&
+            CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
+        {
+            new = 0x80000000;
+        }
+
         if (new)
         {
             dbg_printf("[%x] %x: %x -> %x\n", regs[0], reg, old, new);
@@ -8070,6 +8083,8 @@ static int slim_photo_recent(int ms)
  * So: after such an event, and every 5 s, on these readouts, the preview rate is measured (how
  * often the displayed LV buffer changes) and, if it is near half the frame rate, AE / AWB go off and on once (and once
  * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
+ * The source (V10 register dumps before / after the fix): 0xC0F09000 = 1 (slow) or 0x80000000 (fast);
+ * engio_write_hook now writes 0x80000000 there on these readouts, so this is only the fallback.
  * --------------------------------------------------------------------------------------------- */
 #ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
 #define YUV422_LV_BUFFER_DISPLAY_ADDR (*(uint32_t*)(0x3E650+0x118))     /* EOS M (consts.h) */
@@ -8098,47 +8113,13 @@ static int ratefix_ok(void)
     return lv && !gui_menu_shown() && !RECORDING && lv_dispsize == 5 && RATEFIX_RO;
 }
 
-/* once per start: the registers before and after the first fix, to ML/LOGS/REGDUMP.LOG, to find
- * what Canon's AE / AWB restart changes (and set that directly, so the preview is never slow) */
-static void ratefix_dump(const char * label, int rate10)
-{
-    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/REGDUMP.LOG");
-    if (!f) return;
-    char line[128];
-    int len = snprintf(line, sizeof(line), "=== %s  1x1 res %d  fps %d  LV %d.%d/s\n",
-        label, crop_preset_1x1_res, fps_get_current_x1000(), rate10 / 10, rate10 % 10);
-    FIO_WriteFile(f, line, len);
-    static const uint32_t blocks[] = { 0xC0F06000, 0xC0F07000, 0xC0F08000, 0xC0F09000, 0xC0F0A000, 0xC0F0B000,
-                                       0xC0F11000, 0xC0F12000, 0xC0F37000, 0xC0F38000, 0xC0F42000 };
-    for (int b = 0; b < COUNT(blocks); b++)
-        for (uint32_t r = blocks[b]; r < blocks[b] + 0x1000; r += 4)
-        {
-            uint32_t v = shamem_read(r);
-            if (!v) continue;
-            len = snprintf(line, sizeof(line), "S %08x %08x\n", r, v);
-            FIO_WriteFile(f, line, len);
-        }
-    static const uint32_t ed[] = { 0xC0F04000, 0xC0F26000, 0xC0F30000 };
-    for (int b = 0; b < COUNT(ed); b++)
-        for (uint32_t r = ed[b]; r < ed[b] + 0x1000; r += 4)
-        {
-            uint32_t v = MEM(r);
-            if (!v) continue;
-            len = snprintf(line, sizeof(line), "E %08x %08x\n", r, v);
-            FIO_WriteFile(f, line, len);
-        }
-    FIO_CloseFile(f);
-}
-
 static void ratefix_task(void * unused)
 {
-    static int dumped = 0;
     int fps10 = fps_get_current_x1000() / 100;
     int before = ratefix_measure(500);
     int after = before;
     int tries = 0;
-    int dump_now = !dumped && fps10 > 0 && before * 10 < fps10 * 7;
-    if (dump_now) ratefix_dump("slow, before the first fix", before);
+
     /* slow: under 70 % of the frame rate */
     while (fps10 > 0 && after * 10 < fps10 * 7 && tries < 2 && ratefix_ok())
     {
@@ -8153,11 +8134,7 @@ static void ratefix_task(void * unused)
         tries++;
         after = ratefix_ok() ? ratefix_measure(500) : after;
     }
-    if (dump_now && ratefix_ok())
-    {
-        ratefix_dump("after the first fix", after);
-        dumped = 1;
-    }
+
     if (tries && !RECORDING)
     {
         char line[96];
