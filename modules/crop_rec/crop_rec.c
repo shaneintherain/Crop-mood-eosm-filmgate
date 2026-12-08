@@ -2178,7 +2178,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = 0x1B2 + reg_width;                       /* 1600 px, as Narrow */
-            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS + reg_height;   /* 1072 + 168 (FILM_RATE_EXTRA_ROWS) + 29 */
+            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS_MEDIUM + reg_height;   /* 1072 + 168 + 29: 1240 rows (film-formats.h) */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -2253,7 +2253,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = (CROP_Small43 ? 0x13E : 0x136) + reg_width;   /* 1136 / 1104 px */
-            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS + reg_height;   /* 1072 + 168 (FILM_RATE_EXTRA_ROWS) + 29 */
+            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS_SMALL + reg_height;    /* 1072 + 688 + 29: 1760 rows (film-formats.h) */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -8073,7 +8073,7 @@ static int slim_photo_recent(int ms)
  * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
  * Not the source: 0xC0F09000 (the only register the restart changed, 1 -> 0x80000000): written
  * directly it went back to 1 and the preview stayed slow (V10 test).  The source: the row count (rate
- * test 2: 1200 rows and more ran at full rate), so these readouts now read FILM_RATE_EXTRA_ROWS more
+ * tests 2 and 3: a larger readout ran at full rate), so these readouts now read FILM_RATE_EXTRA_ROWS_* more
  * (film-formats.h) and this check stays only as a safety net.
  * --------------------------------------------------------------------------------------------- */
 #ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
@@ -8155,7 +8155,7 @@ static void ratefix_poll(void)
     if (size != last_size)
     {
         last_size = size;
-        due = now + 1500;       /* V10: a measured check only (the extra rows, FILM_RATE_EXTRA_ROWS,
+        due = now + 1500;       /* V10: a measured check only (the extra rows, FILM_RATE_EXTRA_ROWS_*,
                                  * should keep the preview at full rate by themselves) */
     }
 
