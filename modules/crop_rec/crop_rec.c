@@ -109,6 +109,10 @@ static int crop_preset_1x1_res = 0;
  * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
 #define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43 || CROP_Small14) && is_LCD_Output())
 
+/* V10 RATE TEST 3: rows read by the Small readouts, set by rt3_task only (0 = as built) */
+static int rt3_rows = 0;
+static volatile int rt3_running = 0;
+
 
 
 CONFIG_INT("crop.preset_1x3", crop_preset_1x3_res_menu, 1);
@@ -2254,6 +2258,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         {
             RAW_H    = (CROP_Small43 ? 0x13E : 0x136) + reg_width;   /* 1136 / 1104 px */
             RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS + reg_height;   /* 1072 + 168 (FILM_RATE_EXTRA_ROWS) + 29 */
+            if (rt3_rows) RAW_V = rt3_rows + 29 + reg_height;        /* V10 RATE TEST 3 */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -8137,6 +8142,7 @@ static void ratefix_task(void * unused)
 /* from crop_rec_polling_cbr: after a switch, Live View start, the menu or x10, check once */
 static void ratefix_poll(void)
 {
+    if (rt3_running) return;        /* V10 RATE TEST 3 measures the slow state itself */
     static int last_res = -1, last_lv = 0, last_menu = 0, last_zoom = 0, last_rec = 0;
     static int due = 0;
     int now = get_ms_clock();
@@ -8175,8 +8181,93 @@ static void ratefix_poll(void)
     }
 }
 
+/* ---- V10 RATE TEST 3: S8 (Medium, 1600 wide) runs at full rate with 1240 rows, the Small readouts
+ * (8mm 1104, 1/3" 1136 wide) did not.  Each step: 16mm, then 8mm or 1/3" reading N rows, measured with
+ * no fix.  ML/LOGS/RATETEST.LOG ---- */
+static int rt3_menu = 0;
+
+static void rt3_write(const char * txt)
+{
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/RATETEST.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, txt, strlen(txt));
+    FIO_CloseFile(f);
+}
+
+static void rt3_go(int fmt)
+{
+    slim_film_apply(fmt);
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < 4000 && !RECORDING && !gui_menu_shown())
+        msleep(100);
+}
+
+static const short rt3_steps[][2] = {
+    /* format, rows */
+    { 5, 1240 }, { 5, 1400 }, { 5, 1560 }, { 5, 1640 }, { 5, 1720 }, { 5, 1760 }, { 5, 1800 },
+    { 9, 1240 }, { 9, 1560 }, { 9, 1680 }, { 9, 1760 },
+    { 4, 1240 },
+};
+
+static void rt3_task(void * unused)
+{
+    char line[128];
+    int fmt0 = slim_film_fmt;
+    rt3_write("=== V10 rate test 3: displayed pictures a second (x10), 24 = full rate at 23.976\n");
+    for (int k = 0; k < COUNT(rt3_steps); k++)
+    {
+        if (!lv || RECORDING || gui_menu_shown()) { rt3_write("stopped (menu, recording or no LV)\n"); break; }
+        int fmt = rt3_steps[k][0], rows = rt3_steps[k][1];
+        const char * name = fmt == 5 ? "8mm (1104 wide)" : fmt == 9 ? "1/3\" (1136 wide)" : "S8 (1600 wide)";
+        NotifyBox(3000, "Rate test %d / %d: %s, %d rows", k + 1, COUNT(rt3_steps), name, rows);
+        rt3_rows = 0;
+        rt3_go(3);                                  /* 16mm */
+        rt3_rows = (fmt == 4) ? 0 : rows;
+        rt3_go(fmt);
+        msleep(1500);
+        int r = ratefix_measure(1500);
+        snprintf(line, sizeof(line), "%2d %s, %d rows: %d.%d\n", k, name, rows, r / 10, r % 10);
+        rt3_write(line);
+    }
+    rt3_rows = 0;
+    rt3_go(fmt0);
+    rt3_write("=== done\n");
+    NotifyBox(4000, "Rate test done: ML/LOGS/RATETEST.LOG");
+    rt3_running = 0;
+}
+
+static MENU_UPDATE_FUNC(rt3_update)
+{
+    MENU_SET_ENABLED(1);
+}
+
+static struct menu_entry rt3_menu_entry[] =
+{
+    {
+        .name      = "Rate Test 3",
+        .priv      = &rt3_menu,
+        .max       = 1,
+        .choices   = CHOICES("Run", "Run"),
+        .update    = rt3_update,
+        .icon_type = IT_DICE,
+        .help      = "V10 TEST: 12 steps (about 3 min), switching 16mm / 8mm / 1/3\", when the menu closes.",
+        .help2     = "Results to ML/LOGS/RATETEST.LOG. Do not record or open the menu while it runs.",
+    },
+};
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    /* V10 RATE TEST 3: started by any change of its row (the slim menu does not call .select) */
+    static int rt3_seen = 0, rt3_fire = 0;
+    if (rt3_menu != rt3_seen) { rt3_seen = rt3_menu; rt3_fire = 1; }
+    if (rt3_fire && lv && !gui_menu_shown() && !RECORDING && !rt3_running)
+    {
+        rt3_fire = 0;
+        rt3_running = 1;
+        if ((uint32_t) task_create("rate_test3", 0x1e, 0x2000, rt3_task, (void*)0) & 1)
+            rt3_running = 0;
+    }
+
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
     slim_photo_track();
 
@@ -9793,6 +9884,7 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        menu_add("Movie", rt3_menu_entry, COUNT(rt3_menu_entry));      /* V10 RATE TEST 3 */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
