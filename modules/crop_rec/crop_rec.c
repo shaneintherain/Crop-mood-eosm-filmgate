@@ -3119,18 +3119,6 @@ static void FAST engio_write_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
         
         int new = reg_override_func(reg, old);
 
-        /* V10: on the 1072-row readouts (8mm, 1/3", 1/4", S8) Canon starts the unit at 0xC0F09000
-         * (writes 1) set up for its own x5 frame (0xC0F09008: 0x453 + 1 = 1108 lines, 2592 columns);
-         * these frames are 1101 lines, and the preview then runs at half rate.  Restarting Canon's
-         * AE / AWB fixed it, and the only register it changed (V10 dumps, before / after) was this
-         * one: 1 -> 0x80000000.  So it is written as 0x80000000 from the start (see ratefix_task for
-         * the fallback, should Canon start it some other way). */
-        if (reg == 0xC0F09000 && old == 1 &&
-            CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
-        {
-            new = 0x80000000;
-        }
-
         if (new)
         {
             dbg_printf("[%x] %x: %x -> %x\n", regs[0], reg, old, new);
@@ -8083,8 +8071,10 @@ static int slim_photo_recent(int ms)
  * So: after such an event, and every 5 s, on these readouts, the preview rate is measured (how
  * often the displayed LV buffer changes) and, if it is near half the frame rate, AE / AWB go off and on once (and once
  * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
- * The source (V10 register dumps before / after the fix): 0xC0F09000 = 1 (slow) or 0x80000000 (fast);
- * engio_write_hook now writes 0x80000000 there on these readouts, so this is only the fallback.
+ * Not the source: 0xC0F09000 (the only register the restart changed, 1 -> 0x80000000): written
+ * directly it went back to 1 and the preview stayed slow (V10 test).  So, to keep the slow start short,
+ * the restart is done straight away (0.3 s) when the readout changes (start-up, a switch), without
+ * measuring first; a measured check follows 2 s later.
  * --------------------------------------------------------------------------------------------- */
 #ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
 #define YUV422_LV_BUFFER_DISPLAY_ADDR (*(uint32_t*)(0x3E650+0x118))     /* EOS M (consts.h) */
@@ -8092,6 +8082,7 @@ static int slim_photo_recent(int ms)
 #define RATEFIX_RO (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
 
 static volatile int ratefix_running = 0;
+static volatile int ratefix_blind = 0;
 
 /* displayed pictures a second x 10, counted over ms */
 static int ratefix_measure(int ms)
@@ -8116,6 +8107,24 @@ static int ratefix_ok(void)
 static void ratefix_task(void * unused)
 {
     int fps10 = fps_get_current_x1000() / 100;
+    if (ratefix_blind)
+    {
+        /* straight after the readout changed: restart AE / AWB at once (it is slow from the first
+         * frame), then let the measured check (2 s later) confirm it */
+        ratefix_blind = 0;
+        if (ratefix_ok())
+        {
+            call("aewb_enableaewb", 0);
+            call("lv_ae", 0);
+            call("lv_wb", 0);
+            msleep(300);
+            call("aewb_enableaewb", 1);
+            call("lv_ae", 1);
+            call("lv_wb", 1);
+        }
+        ratefix_running = 0;
+        return;
+    }
     int before = ratefix_measure(500);
     int after = before;
     int tries = 0;
@@ -8168,28 +8177,11 @@ static void ratefix_poll(void)
     if (size != last_size)
     {
         last_size = size;
-        due = now + 500;
+        due = now + 300;
+        ratefix_blind = 1;      /* restart AE / AWB without measuring first */
     }
 
-    /* the source (V10 dumps): Canon leaves the unit at 0xC0F09000 started (1) on these readouts; its
-     * AE / AWB restart leaves it at 0x80000000.  The engio hook did not catch Canon's write (V10 test:
-     * still slow at first), so it is written here directly, as soon as it is seen at 1. */
-    static int direct_writes = 0;
-    if (lv && RATEFIX_RO && !RECORDING && shamem_read(0xC0F09000) == 1)
-    {
-        EngDrvOut(0xC0F09000, 0x80000000);
-        if (direct_writes++ < 20)
-        {
-            char line[64];
-            int len = snprintf(line, sizeof(line), "res %d  0xC0F09000 1 -> 0x80000000 (direct)\n", crop_preset_1x1_res);
-            FILE * f = FIO_CreateFileOrAppend("ML/LOGS/RATEFIX.LOG");
-            if (f) { FIO_WriteFile(f, line, len); FIO_CloseFile(f); }
-        }
-    }
-
-    /* and every 5 s while on these readouts: at start-up the preset is applied a few seconds after
-     * Live View starts (no event to see), so the first check can come too early (V10 test: start-up
-     * stayed slow).  A check measures for 0.8 s and only acts when the preview is at half rate. */
+    /* and every 5 s while on these readouts (a measured check: acts only at half rate) */
     if (!due && ratefix_ok())
         due = now + 5000;
 
@@ -8198,10 +8190,15 @@ static void ratefix_poll(void)
         due = 0;
         if (ratefix_ok())
         {
+            int blind = ratefix_blind;
             ratefix_running = 1;
             if ((uint32_t) task_create("ratefix", 0x1e, 0x1000, ratefix_task, (void*)0) & 1)
                 ratefix_running = 0;
+            if (blind)
+                due = now + 2000;   /* then the measured check */
         }
+        else
+            ratefix_blind = 0;
     }
 }
 
