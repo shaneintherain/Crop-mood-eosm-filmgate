@@ -8171,6 +8171,22 @@ static void ratefix_poll(void)
         due = now + 500;
     }
 
+    /* the source (V10 dumps): Canon leaves the unit at 0xC0F09000 started (1) on these readouts; its
+     * AE / AWB restart leaves it at 0x80000000.  The engio hook did not catch Canon's write (V10 test:
+     * still slow at first), so it is written here directly, as soon as it is seen at 1. */
+    static int direct_writes = 0;
+    if (lv && RATEFIX_RO && !RECORDING && shamem_read(0xC0F09000) == 1)
+    {
+        EngDrvOut(0xC0F09000, 0x80000000);
+        if (direct_writes++ < 20)
+        {
+            char line[64];
+            int len = snprintf(line, sizeof(line), "res %d  0xC0F09000 1 -> 0x80000000 (direct)\n", crop_preset_1x1_res);
+            FILE * f = FIO_CreateFileOrAppend("ML/LOGS/RATEFIX.LOG");
+            if (f) { FIO_WriteFile(f, line, len); FIO_CloseFile(f); }
+        }
+    }
+
     /* and every 5 s while on these readouts: at start-up the preset is applied a few seconds after
      * Live View starts (no event to see), so the first check can come too early (V10 test: start-up
      * stayed slow).  A check measures for 0.8 s and only acts when the preview is at half rate. */
