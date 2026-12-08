@@ -7287,27 +7287,53 @@ static MENU_UPDATE_FUNC(rate_test_update)
     MENU_SET_ENABLED(1);
 }
 
-static MENU_SELECT_FUNC(rate_test_select)
+/* the slim Movie menu changes .priv without calling .select: crop_rec_polling_cbr watches the values */
+static int rate_auto = 0;
+
+/* ---- measuring the preview rate: how often the displayed LV buffer and the HD buffer change ---- */
+#ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
+#define YUV422_LV_BUFFER_DISPLAY_ADDR (*(uint32_t*)(0x3E650+0x118))     /* EOS M (consts.h) */
+#endif
+#define RT_HD_ADDR (shamem_read(0xC0F04108))                            /* EOS M HD buffer (consts.h) */
+static void rt_measure(int ms, int * lv_x10, int * hd_x10)
 {
-    rate_test = !rate_test;                 /* each change: a dump when the menu is closed */
+    uint32_t last_lv = YUV422_LV_BUFFER_DISPLAY_ADDR;
+    uint32_t last_hd = RT_HD_ADDR;
+    int n_lv = 0, n_hd = 0;
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < ms)
+    {
+        uint32_t a = YUV422_LV_BUFFER_DISPLAY_ADDR;
+        uint32_t b = RT_HD_ADDR;
+        if (a != last_lv) { n_lv++; last_lv = a; }
+        if (b != last_hd) { n_hd++; last_hd = b; }
+        msleep(5);
+    }
+    *lv_x10 = n_lv * 10000 / ms;
+    *hd_x10 = n_hd * 10000 / ms;
 }
 
-/* from crop_rec_polling_cbr, with Live View up and no menu */
-static void rate_test_run(void)
+static void rt_write(const char * fname, const char * txt)
 {
-    int a = rate_test_fire;
-    rate_test_fire = 0;
-    msleep(500);
-    if (!lv || gui_menu_shown() || RECORDING) return;
-    if (a == 0) return;
+    FILE * f = FIO_CreateFileOrAppend(fname);
+    if (!f) return;
+    FIO_WriteFile(f, txt, strlen(txt));
+    FIO_CloseFile(f);
+}
 
-    static int dump_no = 0;
+static int dump_no = 0;
+
+static void rt_dump(const char * label)
+{
+    int lv10, hd10;
+    rt_measure(2000, &lv10, &hd10);
     dump_no++;
     FILE * f = FIO_CreateFileOrAppend("ML/LOGS/REGDUMP.LOG");
     if (!f) { NotifyBox(2000, "Dump: no file"); return; }
-    char line[96];
-    int len = snprintf(line, sizeof(line), "=== dump %d  1x1 res %d  1x3 res %d  preset %d  zoom %d  fps %d\n",
-        dump_no, crop_preset_1x1_res, crop_preset_1x3_res, crop_preset_index, lv_dispsize, fps_get_current_x1000());
+    char line[160];
+    int len = snprintf(line, sizeof(line), "=== dump %d %s  1x1 res %d  1x3 res %d  preset %d  zoom %d  fps %d  LV %d.%d/s  HD %d.%d/s\n",
+        dump_no, label, crop_preset_1x1_res, crop_preset_1x3_res, crop_preset_index, lv_dispsize, fps_get_current_x1000(),
+        lv10 / 10, lv10 % 10, hd10 / 10, hd10 % 10);
     FIO_WriteFile(f, line, len);
     /* engio shadow copies (what was last written), non-zero only */
     static const uint32_t blocks[] = { 0xC0F06000, 0xC0F07000, 0xC0F08000, 0xC0F09000, 0xC0F0A000, 0xC0F0B000,
@@ -7331,9 +7357,102 @@ static void rate_test_run(void)
             FIO_WriteFile(f, line, len);
         }
     FIO_CloseFile(f);
-    NotifyBox(2000, "Dump %d written", dump_no);
-    return;
-    NotifyBox(1500, "Rate Test %c done", 'A' + a);
+    NotifyBox(2000, "Dump %d written (LV %d.%d/s)", dump_no, lv10 / 10, lv10 % 10);
+}
+
+/* from crop_rec_polling_cbr, with Live View up and no menu: one dump */
+static void rate_test_run(void)
+{
+    rate_test_fire = 0;
+    msleep(500);
+    if (!lv || gui_menu_shown() || RECORDING) return;
+    rt_dump("(manual)");
+}
+
+/* ---- the automatic test: each step brings back the slow state (16mm -> S8), measures, does one part
+ * of what starting a recording does, measures again, undoes it; results to ML/LOGS/RATETEST.LOG ---- */
+#define RT_LOG "ML/LOGS/RATETEST.LOG"
+static volatile int rt_running = 0;
+
+static int rt_wait_lv(int ms)
+{
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < ms)
+    {
+        if (RECORDING || gui_menu_shown()) return 0;
+        msleep(100);
+    }
+    return lv && !RECORDING && !gui_menu_shown();
+}
+
+static void rt_go(int fmt)
+{
+    slim_film_apply(fmt);
+    rt_wait_lv(5000);       /* crop_rec_polling_cbr applies it; Live View restarts */
+}
+
+static const char * rt_names[] = {
+    "nothing", "raw stream restart", "raw packing 12-bit", "raw packing 10-bit",
+    "AE/AWB off (kept off)", "AE/AWB off-on", "ML overlays off (kept off)", "Canon front buffer off",
+    "Canon dialog refresh slow", "Live View pause/resume", "x10 and back", "recording state (1 s)",
+};
+
+static void rt_action(int k, int undo)
+{
+    const uint32_t addr = 0xFF539C1C;       /* StartDialogRefreshTimer: mov r0, #50 (as mlv_lite) */
+    static int patched = 0;
+    extern void idle_globaldraw_dis();
+    extern void idle_globaldraw_en();
+    switch (k)
+    {
+        case 1: if (!undo) { raw_lv_release(); msleep(100); raw_lv_request(); } break;
+        case 2: raw_lv_request_bpp(undo ? 14 : 12); break;
+        case 3: raw_lv_request_bpp(undo ? 14 : 10); break;
+        case 4: call("aewb_enableaewb", undo); call("lv_ae", undo); call("lv_wb", undo); break;
+        case 5: if (!undo) { call("aewb_enableaewb", 0); call("lv_ae", 0); call("lv_wb", 0); msleep(1000);
+                             call("aewb_enableaewb", 1); call("lv_ae", 1); call("lv_wb", 1); } break;
+        case 6: if (undo) { idle_globaldraw_en(); redraw(); } else idle_globaldraw_dis(); break;
+        case 7: if (undo) canon_gui_enable_front_buffer(0); else canon_gui_disable_front_buffer(); break;
+        case 8: if (undo) { if (patched) { unpatch_memory(addr); patched = 0; } }
+                else if (!patched) patched = !patch_instruction(addr, 0xe3a00032, 0xe3a00a02, "crop_rec: rate test");
+                break;
+        case 9: if (!undo) { PauseLiveView(); msleep(300); ResumeLiveView(); msleep(2000); } break;
+        case 10: if (!undo) { set_lv_zoom(10); msleep(1500); set_lv_zoom(5); msleep(2000); } break;
+        case 11: if (!undo) { set_recording_custom(CUSTOM_RECORDING_RAW); msleep(1000);
+                              set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING); } break;
+    }
+}
+
+static void rt_task(void * unused)
+{
+    char line[160];
+    int b10, bh, a10, ah;
+    int fmt0 = slim_film_fmt;
+    rt_write(RT_LOG, "=== V10 rate test: LV = displayed pictures a second, HD = HD buffer changes a second\n");
+    rt_go(3);                                       /* 16mm: the reference */
+    rt_measure(2000, &a10, &ah);
+    snprintf(line, sizeof(line), "16mm reference: LV %d.%d  HD %d.%d\n", a10/10, a10%10, ah/10, ah%10);
+    rt_write(RT_LOG, line);
+    rt_go(4);                                       /* S8 */
+    rt_dump("S8 slow, start of auto test");
+    for (int k = 0; k < COUNT(rt_names); k++)
+    {
+        if (!lv || RECORDING || gui_menu_shown()) { rt_write(RT_LOG, "stopped (menu, recording or no LV)\n"); break; }
+        NotifyBox(3000, "Rate test %d / %d: %s", k + 1, COUNT(rt_names), rt_names[k]);
+        rt_go(3); rt_go(4);                         /* the slow state again: 16mm -> S8 */
+        rt_measure(2000, &b10, &bh);
+        rt_action(k, 0);
+        msleep(1000);
+        rt_measure(2000, &a10, &ah);
+        rt_action(k, 1);
+        snprintf(line, sizeof(line), "%2d %-28s before LV %2d.%d HD %2d.%d   after LV %2d.%d HD %2d.%d\n",
+            k, rt_names[k], b10/10, b10%10, bh/10, bh%10, a10/10, a10%10, ah/10, ah%10);
+        rt_write(RT_LOG, line);
+    }
+    rt_go(fmt0);
+    rt_write(RT_LOG, "=== done\n");
+    NotifyBox(4000, "Rate test done: ML/LOGS/RATETEST.LOG");
+    rt_running = 0;
 }
 
 static struct menu_entry rate_test_menu[] =
@@ -7344,10 +7463,19 @@ static struct menu_entry rate_test_menu[] =
         .max       = 1,
         .choices   = CHOICES("Dump", "Dump"),
         .update    = rate_test_update,
-        .select    = rate_test_select,
         .icon_type = IT_DICE,
         .help      = "V10 TEST: why the S8 / 8mm / 1/3\" / 1/4\" preview runs at half rate.",
         .help2     = "Each press: registers to ML/LOGS/REGDUMP.LOG when the menu closes.",
+    },
+    {
+        .name      = "Auto Rate Test",
+        .priv      = &rate_auto,
+        .max       = 1,
+        .choices   = CHOICES("Run", "Run"),
+        .update    = rate_test_update,
+        .icon_type = IT_DICE,
+        .help      = "V10 TEST: runs ~12 steps (about 5 min), switching 16mm / S8, when the menu closes.",
+        .help2     = "Results to ML/LOGS/RATETEST.LOG. Do not record or open the menu while it runs.",
     },
 };
 
@@ -8149,13 +8277,27 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     /* V10 REG DUMP: the slim Movie menu changes the value without calling .select, so any change of
      * the row's value asks for a dump (the earlier rate tests 3-6 never ran because of this) */
     static int rate_test_seen = 0;
+    static int rate_auto_seen = 0;
+    static int rate_auto_fire = 0;
     if (rate_test != rate_test_seen)
     {
         rate_test_seen = rate_test;
         rate_test_fire = 1;
     }
-    if (rate_test_fire && lv && !gui_menu_shown() && !RECORDING)
-        rate_test_run();        /* V10 RATE TEST */
+    if (rate_auto != rate_auto_seen)
+    {
+        rate_auto_seen = rate_auto;
+        rate_auto_fire = 1;
+    }
+    if (rate_test_fire && lv && !gui_menu_shown() && !RECORDING && !rt_running)
+        rate_test_run();        /* V10 REG DUMP */
+    if (rate_auto_fire && lv && !gui_menu_shown() && !RECORDING && !rt_running)
+    {
+        rate_auto_fire = 0;
+        rt_running = 1;
+        if ((uint32_t) task_create("rate_test", 0x1e, 0x2000, rt_task, (void*)0) & 1)
+            rt_running = 0;
+    }
     slim_photo_track();
 
     /* Powering down: Canon stops Live View and runs the sensor cleaning.  Do none of the Live View
