@@ -3819,10 +3819,7 @@ void SetAspectRatioCorrectionValues()
             switch (crop_preset_1x1_res)
             {
                 case 0:  YUV_LV_Buf = 0x13505A0; YUV_LV_S_V = 0x1050244; break; // CROP_2_5K
-                case 1:  /* CROP_2_8K: 307 lines (as 3K) showed the readout down to ~56 rows above the
-                          * recording's bottom (V10 master chart, S16 2.35:1: a black strip under the
-                          * corrected frame line); 0.267 lines a row, so 15 more lines (322) */
-                         YUV_LV_Buf = 0x14205A0; YUV_LV_S_V = 0x1050248; break;
+                case 1:                                                         // CROP_2_8K
                 case 2:  YUV_LV_Buf = 0x13305A0; YUV_LV_S_V = 0x1050248; break; // CROP_3K
                 case 3:  YUV_LV_Buf = 0x19505A0; YUV_LV_S_V = 0x10501BA; break; // CROP_1440p
                 case 6:  if (crop_rec_preview_fit()) { YUV_LV_Buf = 0x1C805A0; YUV_LV_S_V = 0x10501A0; }   // 456 lines: same scale as 16:9
@@ -3882,9 +3879,7 @@ void SetAspectRatioCorrectionValues()
             switch (crop_preset_1x1_res)
             {
                 case 0:                                                         // CROP_2_5K
-                case 1:  /* CROP_2_8K: 344 lines (as 3K) showed the readout down to ~50 rows above the
-                          * recording's bottom (V10 master chart, S16 2.35:1); 0.298 lines a row, so 15 more */
-                         YUV_LV_Buf = 0x1670CA8; YUV_LV_S_V = 0x1050209; break;
+                case 1:                                                         // CROP_2_8K
                 case 2:                                                         // CROP_3K
                          YUV_LV_Buf = 0x1580CA8; YUV_LV_S_V = 0x1050209; break;
                 case 3:  YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A; break; // CROP_1440p
