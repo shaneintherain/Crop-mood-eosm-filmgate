@@ -109,6 +109,10 @@ static int crop_preset_1x1_res = 0;
  * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
 #define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43 || CROP_Small14) && is_LCD_Output())
 
+/* V10 RATE TEST 2: register variant for S8's readout, set by rt2_task only (0 = as built) */
+static int rt2_variant = 0;
+static volatile int rt2_running = 0;
+
 
 
 CONFIG_INT("crop.preset_1x3", crop_preset_1x3_res_menu, 1);
@@ -2203,6 +2207,22 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         EDMAC_24_Redirect = 0;
         EDMAC_9_Vertical_Change = 0;
         Preview_Control_Basic = 0;
+
+        /* V10 RATE TEST 2 (rt2_variant, see rt2_task): register variants of S8's readout */
+        static const int rt2_rows[] = { 0, 1120, 1160, 1200, 1240, 1280 };
+        if (rt2_variant >= 1 && rt2_variant <= 5)
+        {
+            int rows = rt2_rows[rt2_variant];
+            if (is_EOSM) RAW_V = rows + 29 + reg_height;
+            Preview_V = rows;
+            YUV_HD_S_V = 0x250000 | ((rows * 37 + 348) / 696);
+        }
+        if (rt2_variant == 6 && is_EOSM) { TimerA = 0x2CB; TimerB = 0x747; }   /* longer line, 23.977 */
+        if (rt2_variant == 7)
+        {
+            Black_Bar = 2; EDMAC_24_Redirect = 1; EDMAC_9_Vertical_Change = 1; Preview_V_Recover = 22;
+        }
+        if (rt2_variant == 8) Preview_V = 1080;
     }
 
     /* FilmGate Large (V10, 2/3" 16:9): 2080 x 1392 instead of 1440p's 2560 x 1440: a 610-clock line
@@ -4147,7 +4167,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        EDMAC_9_Vertical_Change = 0;
+        EDMAC_9_Vertical_Change = (rt2_variant == 7 && crop_preset_1x1_res == 12);   /* V10 RATE TEST 2 */
     }
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 14)    // Wide: as 2.8K
@@ -8159,6 +8179,7 @@ static void ratefix_task(void * unused)
 /* from crop_rec_polling_cbr: after a switch, Live View start, the menu or x10, check once */
 static void ratefix_poll(void)
 {
+    if (rt2_running) return;        /* V10 RATE TEST 2 measures the slow state itself */
     static int last_res = -1, last_lv = 0, last_menu = 0, last_zoom = 0, last_rec = 0;
     static int due = 0;
     int now = get_ms_clock();
@@ -8202,8 +8223,109 @@ static void ratefix_poll(void)
     }
 }
 
+/* ---- V10 RATE TEST 2: what else brings S8's preview to full rate (or keeps it there from the
+ * start)?  Each step: 16mm, then S8 with one register variant (rows, line, EDMAC, Preview_V), measured
+ * with no fix; or S8 as built, then one part of the AE / AWB restart.  ML/LOGS/RATETEST.LOG ---- */
+static int rt2_menu = 0;
+
+static void rt2_write(const char * txt)
+{
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/RATETEST.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, txt, strlen(txt));
+    FIO_CloseFile(f);
+}
+
+static int rt2_settle(int ms)
+{
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < ms)
+    {
+        if (RECORDING || gui_menu_shown()) return 0;
+        msleep(100);
+    }
+    return lv && !RECORDING && !gui_menu_shown();
+}
+
+static void rt2_go(int fmt)
+{
+    slim_film_apply(fmt);
+    rt2_settle(4000);
+}
+
+static const char * rt2_names[] = {
+    "as built (1072 rows)", "1120 rows", "1160 rows", "1200 rows", "1240 rows", "1280 rows",
+    "longer line (716 clocks)", "EDMAC as 2/3\" 16:9", "Preview_V 1080",
+    "lv_ae off-on only", "lv_wb off-on only", "aewb_enableaewb off-on only", "lv_ae + lv_wb off-on",
+};
+
+static void rt2_task(void * unused)
+{
+    char line[128];
+    int fmt0 = slim_film_fmt;
+    rt2_write("=== V10 rate test 2: displayed pictures a second (x10), S8 at 23.976 is 24 at full rate\n");
+    for (int k = 0; k < COUNT(rt2_names); k++)
+    {
+        if (!lv || RECORDING || gui_menu_shown()) { rt2_write("stopped (menu, recording or no LV)\n"); break; }
+        NotifyBox(3000, "Rate test %d / %d: %s", k + 1, COUNT(rt2_names), rt2_names[k]);
+        rt2_variant = 0;
+        rt2_go(3);                                  /* 16mm */
+        rt2_variant = (k <= 8) ? k : 0;
+        rt2_go(4);                                  /* S8, with the variant */
+        msleep(1500);
+        int before = ratefix_measure(1500);
+        int after = before;
+        const char * c = 0;
+        if (k == 9)  c = "lv_ae";
+        if (k == 10) c = "lv_wb";
+        if (k == 11) c = "aewb_enableaewb";
+        if (c)       { call(c, 0); msleep(300); call(c, 1); }
+        if (k == 12) { call("lv_ae", 0); call("lv_wb", 0); msleep(300); call("lv_ae", 1); call("lv_wb", 1); }
+        if (k >= 9)  { msleep(800); after = ratefix_measure(1500); }
+        snprintf(line, sizeof(line), "%2d %s: %d.%d", k, rt2_names[k], before / 10, before % 10);
+        rt2_write(line);
+        if (k >= 9) { snprintf(line, sizeof(line), " -> %d.%d", after / 10, after % 10); rt2_write(line); }
+        rt2_write("\n");
+    }
+    rt2_variant = 0;
+    rt2_go(fmt0);
+    rt2_write("=== done\n");
+    NotifyBox(4000, "Rate test done: ML/LOGS/RATETEST.LOG");
+    rt2_running = 0;
+}
+
+static MENU_UPDATE_FUNC(rt2_update)
+{
+    MENU_SET_ENABLED(1);
+}
+
+static struct menu_entry rt2_menu_entry[] =
+{
+    {
+        .name      = "Rate Test 2",
+        .priv      = &rt2_menu,
+        .max       = 1,
+        .choices   = CHOICES("Run", "Run"),
+        .update    = rt2_update,
+        .icon_type = IT_DICE,
+        .help      = "V10 TEST: 13 steps (about 3 min), switching 16mm / S8, when the menu closes.",
+        .help2     = "Results to ML/LOGS/RATETEST.LOG. Do not record or open the menu while it runs.",
+    },
+};
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    /* V10 RATE TEST 2: started by any change of its row (the slim menu does not call .select) */
+    static int rt2_seen = 0, rt2_fire = 0;
+    if (rt2_menu != rt2_seen) { rt2_seen = rt2_menu; rt2_fire = 1; }
+    if (rt2_fire && lv && !gui_menu_shown() && !RECORDING && !rt2_running)
+    {
+        rt2_fire = 0;
+        rt2_running = 1;
+        if ((uint32_t) task_create("rate_test2", 0x1e, 0x2000, rt2_task, (void*)0) & 1)
+            rt2_running = 0;
+    }
+
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
     slim_photo_track();
 
@@ -9820,6 +9942,7 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        menu_add("Movie", rt2_menu_entry, COUNT(rt2_menu_entry));      /* V10 RATE TEST 2 */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
