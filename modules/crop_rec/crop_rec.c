@@ -2178,7 +2178,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = 0x1B2 + reg_width;                       /* 1600 px, as Narrow */
-            RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 */
+            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS_MEDIUM + reg_height;   /* 1072 + 168 + 29: 1240 rows (film-formats.h) */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -2253,7 +2253,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = (CROP_Small43 ? 0x13E : 0x136) + reg_width;   /* 1136 / 1104 px */
-            RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 */
+            RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 (more rows: see FILM_RATE_EXTRA_ROWS_MEDIUM) */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -3118,6 +3118,7 @@ static void FAST engio_write_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
         uint32_t old = *(buf+1);
         
         int new = reg_override_func(reg, old);
+
         if (new)
         {
             dbg_printf("[%x] %x: %x -> %x\n", regs[0], reg, old, new);
@@ -8058,8 +8059,148 @@ static int slim_photo_recent(int ms)
     return lens_info.job_state || get_ms_clock() - slim_photo_last_ms < ms;
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * V10: the half-rate preview on the 1072-row readouts (Small, Small 4:3, Small 1/4", Medium: 8mm,
+ * 1/3", 1/4", S8).  After a switch to them, at start-up, after the menu or x10, Canon's preview shows
+ * every other frame (12 pictures a second at 23.976 / 25: the displayed LV buffer and the HD buffer
+ * change at half the frame rate).  Starting a recording fixed it until the next switch.  The rate
+ * test (in camera) found the part of a recording's start that does it: switching Canon's AE / AWB
+ * off (mlv_lite's small hacks); switching them off and on again leaves the preview at full rate.
+ * Nothing else did: the rows, EDMAC#9, the first row, the raw stream or packing, ML's overlays,
+ * Canon's front buffer or dialog refresh, a Live View pause / resume, x10.
+ * So: after such an event, and every 5 s, on these readouts, the preview rate is measured (how
+ * often the displayed LV buffer changes) and, if it is near half the frame rate, AE / AWB go off and on once (and once
+ * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
+ * Not the source: 0xC0F09000 (the only register the restart changed, 1 -> 0x80000000): written
+ * directly it went back to 1 and the preview stayed slow (V10 test).  The source: the row count (rate
+ * tests 2 and 3: a larger readout ran at full rate): Medium reads FILM_RATE_EXTRA_ROWS_MEDIUM more
+ * (film-formats.h) and needs this only as a safety net; the Small readouts would need too many.
+ * --------------------------------------------------------------------------------------------- */
+#ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
+#define YUV422_LV_BUFFER_DISPLAY_ADDR (*(uint32_t*)(0x3E650+0x118))     /* EOS M (consts.h) */
+#endif
+#define RATEFIX_RO (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
+
+static volatile int ratefix_running = 0;
+static volatile int ratefix_blind = 0;
+
+/* displayed pictures a second x 10, counted over ms */
+static int ratefix_measure(int ms)
+{
+    uint32_t last = YUV422_LV_BUFFER_DISPLAY_ADDR;
+    int n = 0;
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < ms)
+    {
+        uint32_t a = YUV422_LV_BUFFER_DISPLAY_ADDR;
+        if (a != last) { n++; last = a; }
+        msleep(5);
+    }
+    return n * 10000 / ms;
+}
+
+static int ratefix_ok(void)
+{
+    return lv && !gui_menu_shown() && !RECORDING && lv_dispsize == 5 && RATEFIX_RO;
+}
+
+static void ratefix_task(void * unused)
+{
+    int fps10 = fps_get_current_x1000() / 100;
+    if (ratefix_blind)
+    {
+        /* the Small readouts, straight after the readout changed: they are slow from the first frame */
+        ratefix_blind = 0;
+        if (ratefix_ok())
+        {
+            call("aewb_enableaewb", 0);
+            msleep(300);
+            call("aewb_enableaewb", 1);
+        }
+        ratefix_running = 0;
+        return;
+    }
+    int before = ratefix_measure(500);
+    int after = before;
+    int tries = 0;
+
+    /* slow: under 70 % of the frame rate */
+    while (fps10 > 0 && after * 10 < fps10 * 7 && tries < 2 && ratefix_ok())
+    {
+        /* V10 rate test 2: aewb_enableaewb off-on alone fixed it; lv_ae, lv_wb (alone or both) did not */
+        call("aewb_enableaewb", 0);
+        msleep(tries ? 1000 : 300);
+        call("aewb_enableaewb", 1);
+        msleep(500);
+        tries++;
+        after = ratefix_ok() ? ratefix_measure(500) : after;
+    }
+
+    if (tries && !RECORDING)
+    {
+        char line[96];
+        int len = snprintf(line, sizeof(line), "res %d  fps %d.%d  before %d.%d  after %d.%d  (%d AE/AWB cycle%s)\n",
+            crop_preset_1x1_res, fps10 / 10, fps10 % 10, before / 10, before % 10, after / 10, after % 10,
+            tries, tries > 1 ? "s" : "");
+        FILE * f = FIO_CreateFileOrAppend("ML/LOGS/RATEFIX.LOG");
+        if (f) { FIO_WriteFile(f, line, len); FIO_CloseFile(f); }
+    }
+    ratefix_running = 0;
+}
+
+/* from crop_rec_polling_cbr: after a switch, Live View start, the menu or x10, check once */
+static void ratefix_poll(void)
+{
+    static int last_res = -1, last_lv = 0, last_menu = 0, last_zoom = 0, last_rec = 0;
+    static int due = 0;
+    int now = get_ms_clock();
+    int res = (CROP_PRESET_MENU == CROP_PRESET_1X1) ? crop_preset_1x1_res : -1;
+    int menu = gui_menu_shown();
+    int rec = RECORDING;
+
+    if (res != last_res || lv != last_lv || menu != last_menu || lv_dispsize != last_zoom || rec != last_rec)
+        due = now + 2000;       /* let it settle */
+    last_res = res; last_lv = lv; last_menu = menu; last_zoom = lv_dispsize; last_rec = rec;
+
+    /* the moment the preset reaches the sensor (the readout size register changes: start-up, a switch),
+     * check sooner: the preview is slow from its first frame */
+    static uint32_t last_size = 0;
+    uint32_t size = shamem_read(0xC0F06804);
+    if (size != last_size)
+    {
+        last_size = size;
+        /* Medium reads more rows (FILM_RATE_EXTRA_ROWS_MEDIUM) and runs at full rate by itself: a
+         * measured check only.  The Small readouts cannot (1640+ rows needed, past Canon's ~1310-row
+         * preview limit: corrupted, V10 tests): restart AE at once, then the measured check */
+        int small = CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 11;
+        due = now + (small ? 300 : 1500);
+        ratefix_blind = small;
+    }
+
+    /* and every 5 s while on these readouts (a measured check: acts only at half rate) */
+    if (!due && ratefix_ok())
+        due = now + 5000;
+
+    if (due && now >= due && !ratefix_running)
+    {
+        due = 0;
+        if (ratefix_ok())
+        {
+            int blind = ratefix_blind;
+            ratefix_running = 1;
+            if ((uint32_t) task_create("ratefix", 0x1e, 0x1000, ratefix_task, (void*)0) & 1)
+                ratefix_running = 0;
+            if (blind)
+                due = now + 2000;   /* then the measured check */
+        }
+        else
+            ratefix_blind = 0;
+    }
+}
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
     slim_photo_track();
 
     /* Powering down: Canon stops Live View and runs the sensor cleaning.  Do none of the Live View

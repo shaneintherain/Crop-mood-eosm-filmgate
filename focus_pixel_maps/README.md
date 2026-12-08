@@ -11,7 +11,8 @@ a new readout size need these maps:
 | `80000331_1672x1309.fpm` | 1:1 Narrow (1600x1280) | 1/2" 4:3 (and 1/2" 16:9, Super 8, 8mm, 1/3", 1/4" before V10) |
 | `80000331_1176x1101.fpm` | 1:1 Small (1104x1072, V10) | 8mm, 1/4" |
 | `80000331_1208x1101.fpm` | 1:1 Small 4:3 (1136x1072, V10) | 1/3" |
-| `80000331_1672x1101.fpm` | 1:1 Medium (1600x1072, V10) | Super 8; 1/2" 16:9 Crop |
+| `80000331_1672x1269.fpm` | 1:1 Medium (1600x1072, V10: 168 more rows read below) | Super 8; 1/2" 16:9 Crop |
+| `80000331_1672x1101.fpm` | 1:1 Medium (1600x1072, V10 test builds) | Super 8; 1/2" 16:9 Crop (clips from earlier builds) |
 | `80000331_2152x1421.fpm` | 1:1 Large (2080x1392, V10) | 2/3" 16:9 Crop |
 | `80000331_2552x1235.fpm` | 1:1 Wide (2480x1206, V10) | 16mm 2.35:1 Crop |
 
