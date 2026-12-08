@@ -8218,16 +8218,22 @@ static void tour_write(const char * txt)
     FIO_CloseFile(f);
 }
 
+/* the menu stops it at once; Live View only after 8 s without it (a switch into or out of some
+ * readouts, 1x3 for one, restarts LV: the first tours stopped there, at steps 6 and 10) */
+static int tour_no_lv_since = 0;
 static int tour_stopped(void)
 {
-    return !lv || gui_menu_shown();
+    if (gui_menu_shown()) return 1;
+    if (lv) { tour_no_lv_since = 0; return 0; }
+    if (!tour_no_lv_since) tour_no_lv_since = get_ms_clock();
+    return get_ms_clock() - tour_no_lv_since > 8000;
 }
 
-/* wait ms; 0 if the tour must stop */
+/* wait ms (longer while LV is off); 0 if the tour must stop */
 static int tour_wait(int ms)
 {
     int t0 = get_ms_clock();
-    while (get_ms_clock() - t0 < ms)
+    while (get_ms_clock() - t0 < ms || !lv)
     {
         if (tour_stopped()) return 0;
         msleep(50);
@@ -8282,13 +8288,26 @@ static void tour_task(void * arg)
             if (idx >= film_formats[f].first && idx < film_formats[f].first + film_formats[f].count)
                 { fmt = f; frame = idx - film_formats[f].first; }
         if (fmt < 0) continue;
-        if (tour_stopped() || RECORDING) break;
+        /* a clip may still be finishing: give it time before taking it as a recording by hand */
+        int t0 = get_ms_clock();
+        while (RECORDING && get_ms_clock() - t0 < 10000) msleep(100);
+        if (!tour_wait(0) || RECORDING)
+        {
+            snprintf(line, sizeof(line), "stopped before %c%02d: %s\n", k, i + 1,
+                     gui_menu_shown() ? "menu open" : RECORDING ? "recording" : "no Live View");
+            tour_write(line);
+            break;
+        }
 
         slim_film_frame_set(fmt, frame);
         slim_film_apply(fmt);
-        if (!tour_wait(4000)) break;
-        NotifyBox(6000, "%c%02d / %d   %s", k, i + 1, n, film_frames[idx].name);
-        if (!tour_wait(6000)) break;
+        if (!tour_wait(4000) || (NotifyBox(6000, "%c%02d / %d   %s", k, i + 1, n, film_frames[idx].name), !tour_wait(6000)))
+        {
+            snprintf(line, sizeof(line), "stopped at %c%02d %s: %s\n", k, i + 1, film_frames[idx].name,
+                     gui_menu_shown() ? "menu open" : "no Live View for 8 s");
+            tour_write(line);
+            break;
+        }
         NotifyBoxHide();
 
         int r = clips ? tour_clip() : 0;
