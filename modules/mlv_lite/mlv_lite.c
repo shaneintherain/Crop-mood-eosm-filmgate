@@ -782,10 +782,24 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
     if (film_frames[f].readout == FILM_RO_WIDE && (is_LCD_Output() || is_1080i_Full_Output()))
         pic_x = -FILM_WIDE_PREVIEW_LEFT_PX;
 
-    *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw + pic_x);
-    *y = N2BM_Y(cy_line - nh / 2 + dy_rows * kn / kd);
+    /* V10 master chart: the measured corrections (film_frame_fixes) */
+    const struct film_frame_fix * fx = &film_frame_fixes[film_frames[f].readout];
+    int fix_t = 0, fix_b = 0, fix_x = 0;
+    if (is_LCD_Output())        { fix_t = fx->lcd_t;  fix_b = fx->lcd_b; }
+    if (is_1080i_Full_Output())
+    {
+        fix_t = fx->hdmi_t; fix_b = fx->hdmi_b;
+        /* sensor px -> readout columns (1x3 and 3x3 bin 3 columns) -> layer px */
+        int per_col = (ro->bin_x == 3 || film_frames[f].readout == FILM_RO_3X3) ? 3 : 1;
+        fix_x = fx->hdmi_dx * fit_w / (rw * per_col);
+    }
+    int top = cy_line - nh / 2 + dy_rows * kn / kd + nh * fix_t / 1000;
+    int bot = cy_line - nh / 2 + dy_rows * kn / kd + nh + nh * fix_b / 1000;
+
+    *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw + pic_x + fix_x);
+    *y = N2BM_Y(top);
     *w = N2BM_X(nw) - N2BM_X(0);
-    *h = N2BM_Y(nh) - N2BM_Y(0);
+    *h = N2BM_Y(bot - top) - N2BM_Y(0);
     return 1;
 }
 

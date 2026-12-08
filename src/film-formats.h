@@ -55,6 +55,33 @@ struct film_readout
  * the frame is centred on the screen.  Measured: the frame's right edge 2 px from the screen's. */
 #define FILM_WIDE_PREVIEW_LEFT_PX 12
 
+/* V10 master chart (Wide tour, Dec 2026): the frame lines against the recorded clips, measured by
+ * matching each LCD photo, Atomos frame and clip to the chart.  The top and side edges matched within
+ * ~10 sensor px, but the bottom frame line sat above the recording's bottom edge on both outputs
+ * (3x3 ~1-1.4 % of the frame height, 2.35:1 on 2.8K / Wide ~4 %), and on HDMI 1080i full the 1x3, 1",
+ * 2.8K, 1440p, Wide and Large frame lines sat 9-29 sensor px right of the recording.  Corrections that
+ * move the frame line onto the recording: top / bottom edge in 1/1000 of the frame's height
+ * (+ = down), and HDMI 1080i full sideways in sensor px (+ = right).  0 = not measured or within the
+ * error.  1620p (2/3" 4:3) and the Close chart readouts (S8, 8mm, 1/2", 1/3", 1/4") are not measured. */
+struct film_frame_fix
+{
+    short lcd_t, lcd_b;     /* LCD: top / bottom edge, per mille of the frame height */
+    short hdmi_t, hdmi_b;   /* HDMI 1080i full: the same */
+    short hdmi_dx;          /* HDMI 1080i full: sideways, sensor px */
+};
+
+static const struct film_frame_fix film_frame_fixes[FILM_RO_COUNT] __attribute__((unused)) =
+{
+    [FILM_RO_3X3]  = {  0, 10,  2, 14,   0 },   /* A35 16:9 -38 / LCD -27, CM 16:9 -45 / -33 rows at the bottom */
+    [FILM_RO_1X3S] = {  1,  5,  3,  8, -20 },   /* S16, 16mm Actual: HDMI 15-21 px right */
+    [FILM_RO_1X3N] = {  0,  0,  1,  8, -29 },   /* 1" Actual: HDMI 28-30 px right */
+    [FILM_RO_28K]  = {  3, 47, -4, 42, -15 },   /* S16 2.35:1: bottom 50 (HDMI) / 56 (LCD) rows short */
+    [FILM_RO_1440] = {  5,  8,  3,  5,  -9 },
+    [FILM_RO_WIDE] = { 10, 40, 13, 44,  -9 },   /* 16mm 2.35:1: bottom 45 / 40 rows short */
+    [FILM_RO_LARGE]= {  0, -6,  4, 11, -22 },   /* 2/3" 16:9: HDMI 21-24 px right */
+    [FILM_RO_1X3]  = {  3, 10,  6,  8,   0 },   /* Crop Mood 1x3 */
+};
+
 /* V10: Medium (S8, 1/2" 16:9) reads 168 more rows below the 1072 the preview shows.  At 1072 rows
  * Canon's preview ran at half rate (12 a second at 23.976) until AE was restarted.  It depends on the
  * size of the readout (V10 rate tests 2 and 3, at 23.976): Medium (1600 wide) 1120 and 1160 rows froze,
