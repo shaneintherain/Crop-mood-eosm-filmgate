@@ -8058,8 +8058,107 @@ static int slim_photo_recent(int ms)
     return lens_info.job_state || get_ms_clock() - slim_photo_last_ms < ms;
 }
 
+/* ---------------------------------------------------------------------------------------------
+ * V10: the half-rate preview on the 1072-row readouts (Small, Small 4:3, Small 1/4", Medium: 8mm,
+ * 1/3", 1/4", S8).  After a switch to them, at start-up, after the menu or x10, Canon's preview shows
+ * every other frame (12 pictures a second at 23.976 / 25: the displayed LV buffer and the HD buffer
+ * change at half the frame rate).  Starting a recording fixed it until the next switch.  The rate
+ * test (in camera) found the part of a recording's start that does it: switching Canon's AE / AWB
+ * off (mlv_lite's small hacks); switching them off and on again leaves the preview at full rate.
+ * Nothing else did: the rows, EDMAC#9, the first row, the raw stream or packing, ML's overlays,
+ * Canon's front buffer or dialog refresh, a Live View pause / resume, x10.
+ * So: after such an event, on these readouts, the preview rate is measured (how often the displayed
+ * LV buffer changes) and, if it is near half the frame rate, AE / AWB go off and on once (and once
+ * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
+ * --------------------------------------------------------------------------------------------- */
+#ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
+#define YUV422_LV_BUFFER_DISPLAY_ADDR (*(uint32_t*)(0x3E650+0x118))     /* EOS M (consts.h) */
+#endif
+#define RATEFIX_RO (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
+
+static volatile int ratefix_running = 0;
+
+/* displayed pictures a second x 10, counted over ms */
+static int ratefix_measure(int ms)
+{
+    uint32_t last = YUV422_LV_BUFFER_DISPLAY_ADDR;
+    int n = 0;
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < ms)
+    {
+        uint32_t a = YUV422_LV_BUFFER_DISPLAY_ADDR;
+        if (a != last) { n++; last = a; }
+        msleep(5);
+    }
+    return n * 10000 / ms;
+}
+
+static int ratefix_ok(void)
+{
+    return lv && !gui_menu_shown() && !RECORDING && lv_dispsize == 5 && RATEFIX_RO;
+}
+
+static void ratefix_task(void * unused)
+{
+    int fps10 = fps_get_current_x1000() / 100;
+    int before = ratefix_measure(800);
+    int after = before;
+    int tries = 0;
+    /* slow: under 70 % of the frame rate */
+    while (fps10 > 0 && after * 10 < fps10 * 7 && tries < 2 && ratefix_ok())
+    {
+        call("aewb_enableaewb", 0);
+        call("lv_ae", 0);
+        call("lv_wb", 0);
+        msleep(tries ? 1000 : 300);
+        call("aewb_enableaewb", 1);
+        call("lv_ae", 1);
+        call("lv_wb", 1);
+        msleep(500);
+        tries++;
+        after = ratefix_ok() ? ratefix_measure(800) : after;
+    }
+    if (tries && !RECORDING)
+    {
+        char line[96];
+        int len = snprintf(line, sizeof(line), "res %d  fps %d.%d  before %d.%d  after %d.%d  (%d AE/AWB cycle%s)\n",
+            crop_preset_1x1_res, fps10 / 10, fps10 % 10, before / 10, before % 10, after / 10, after % 10,
+            tries, tries > 1 ? "s" : "");
+        FILE * f = FIO_CreateFileOrAppend("ML/LOGS/RATEFIX.LOG");
+        if (f) { FIO_WriteFile(f, line, len); FIO_CloseFile(f); }
+    }
+    ratefix_running = 0;
+}
+
+/* from crop_rec_polling_cbr: after a switch, Live View start, the menu or x10, check once */
+static void ratefix_poll(void)
+{
+    static int last_res = -1, last_lv = 0, last_menu = 0, last_zoom = 0, last_rec = 0;
+    static int due = 0;
+    int now = get_ms_clock();
+    int res = (CROP_PRESET_MENU == CROP_PRESET_1X1) ? crop_preset_1x1_res : -1;
+    int menu = gui_menu_shown();
+    int rec = RECORDING;
+
+    if (res != last_res || lv != last_lv || menu != last_menu || lv_dispsize != last_zoom || rec != last_rec)
+        due = now + 2000;       /* let it settle */
+    last_res = res; last_lv = lv; last_menu = menu; last_zoom = lv_dispsize; last_rec = rec;
+
+    if (due && now >= due && !ratefix_running)
+    {
+        due = 0;
+        if (ratefix_ok())
+        {
+            ratefix_running = 1;
+            if ((uint32_t) task_create("ratefix", 0x1e, 0x1000, ratefix_task, (void*)0) & 1)
+                ratefix_running = 0;
+        }
+    }
+}
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
     slim_photo_track();
 
     /* Powering down: Canon stops Live View and runs the sensor cleaning.  Do none of the Live View
