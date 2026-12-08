@@ -3645,8 +3645,12 @@ static void spotmeter_slim_step(void)
      * removed). */
     int fnt = FONT(FONT_MED, COLOR_WHITE, COLOR_BG);
     int tw = bmp_string_width(fnt, "-0.0");
+    /* at raw clipping (+2.5: the top of the scale) a "+" follows the number, "+2.5+": the light
+     * may be any amount brighter.  Its slot is always kept, so the digits do not move. */
+    int pw = bmp_string_width(fnt, "+");
+    int over = ok && t >= (SM_GREY_X100 + 5) / 10;
     int dots_w = 3 * (2 * MONITOR_CLIP_R + 3) + 3;
-    int bw = 6 + tw + 6 + dots_w;
+    int bw = 6 + tw + pw + 6 + dots_w;
     int bh = font_med.height + 4;
     int bx = xcb - bw / 2, by = ycb + SM_HALF + 6;
 
@@ -3656,6 +3660,8 @@ static void spotmeter_slim_step(void)
     bmp_draw_rect(COLOR_WHITE, xcb - SM_HALF, ycb - SM_HALF, 2 * SM_HALF, 2 * SM_HALF);
     bmp_fill(COLOR_BG, bx, by, bw, bh);
     bmp_printf(fnt, bx + 6 + tw - bmp_string_width(fnt, txt), by + 2, "%s", txt);   /* right-aligned digits */
+    if (over)
+        bmp_printf(fnt, bx + 6 + tw, by + 2, "+");
 
     monitoring_clip_corner(bx + bw, by, clip & 1, clip & 2, clip & 4);
     sm_drawn = 1;
