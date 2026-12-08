@@ -8098,12 +8098,47 @@ static int ratefix_ok(void)
     return lv && !gui_menu_shown() && !RECORDING && lv_dispsize == 5 && RATEFIX_RO;
 }
 
+/* once per start: the registers before and after the first fix, to ML/LOGS/REGDUMP.LOG, to find
+ * what Canon's AE / AWB restart changes (and set that directly, so the preview is never slow) */
+static void ratefix_dump(const char * label, int rate10)
+{
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/REGDUMP.LOG");
+    if (!f) return;
+    char line[128];
+    int len = snprintf(line, sizeof(line), "=== %s  1x1 res %d  fps %d  LV %d.%d/s\n",
+        label, crop_preset_1x1_res, fps_get_current_x1000(), rate10 / 10, rate10 % 10);
+    FIO_WriteFile(f, line, len);
+    static const uint32_t blocks[] = { 0xC0F06000, 0xC0F07000, 0xC0F08000, 0xC0F09000, 0xC0F0A000, 0xC0F0B000,
+                                       0xC0F11000, 0xC0F12000, 0xC0F37000, 0xC0F38000, 0xC0F42000 };
+    for (int b = 0; b < COUNT(blocks); b++)
+        for (uint32_t r = blocks[b]; r < blocks[b] + 0x1000; r += 4)
+        {
+            uint32_t v = shamem_read(r);
+            if (!v) continue;
+            len = snprintf(line, sizeof(line), "S %08x %08x\n", r, v);
+            FIO_WriteFile(f, line, len);
+        }
+    static const uint32_t ed[] = { 0xC0F04000, 0xC0F26000, 0xC0F30000 };
+    for (int b = 0; b < COUNT(ed); b++)
+        for (uint32_t r = ed[b]; r < ed[b] + 0x1000; r += 4)
+        {
+            uint32_t v = MEM(r);
+            if (!v) continue;
+            len = snprintf(line, sizeof(line), "E %08x %08x\n", r, v);
+            FIO_WriteFile(f, line, len);
+        }
+    FIO_CloseFile(f);
+}
+
 static void ratefix_task(void * unused)
 {
+    static int dumped = 0;
     int fps10 = fps_get_current_x1000() / 100;
-    int before = ratefix_measure(800);
+    int before = ratefix_measure(500);
     int after = before;
     int tries = 0;
+    int dump_now = !dumped && fps10 > 0 && before * 10 < fps10 * 7;
+    if (dump_now) ratefix_dump("slow, before the first fix", before);
     /* slow: under 70 % of the frame rate */
     while (fps10 > 0 && after * 10 < fps10 * 7 && tries < 2 && ratefix_ok())
     {
@@ -8116,7 +8151,12 @@ static void ratefix_task(void * unused)
         call("lv_wb", 1);
         msleep(500);
         tries++;
-        after = ratefix_ok() ? ratefix_measure(800) : after;
+        after = ratefix_ok() ? ratefix_measure(500) : after;
+    }
+    if (dump_now && ratefix_ok())
+    {
+        ratefix_dump("after the first fix", after);
+        dumped = 1;
     }
     if (tries && !RECORDING)
     {
@@ -8143,6 +8183,16 @@ static void ratefix_poll(void)
     if (res != last_res || lv != last_lv || menu != last_menu || lv_dispsize != last_zoom || rec != last_rec)
         due = now + 2000;       /* let it settle */
     last_res = res; last_lv = lv; last_menu = menu; last_zoom = lv_dispsize; last_rec = rec;
+
+    /* the moment the preset reaches the sensor (the readout size register changes: start-up, a switch),
+     * check sooner: the preview is slow from its first frame */
+    static uint32_t last_size = 0;
+    uint32_t size = shamem_read(0xC0F06804);
+    if (size != last_size)
+    {
+        last_size = size;
+        due = now + 500;
+    }
 
     /* and every 5 s while on these readouts: at start-up the preset is applied a few seconds after
      * Live View starts (no event to see), so the first check can come too early (V10 test: start-up
