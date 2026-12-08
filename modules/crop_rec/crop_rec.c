@@ -8272,7 +8272,7 @@ static void tour_task(void * arg)
     int kind = (int) arg;
     const unsigned char * list = kind == 2 ? tour_close : tour_wide;
     int n = kind == 2 ? COUNT(tour_close) : COUNT(tour_wide);
-    char k = kind == 2 ? 'C' : 'W';
+    const char * k = kind == 2 ? "C" : "W";     /* %s printed as WWWW... on the camera: %s */
     int fmt0 = slim_film_fmt, frames0 = slim_film_frames;
     int clips = tour_clips, done = 0;
     char line[128];
@@ -8293,7 +8293,7 @@ static void tour_task(void * arg)
         while (RECORDING && get_ms_clock() - t0 < 10000) msleep(100);
         if (!tour_wait(0) || RECORDING)
         {
-            snprintf(line, sizeof(line), "stopped before %c%02d: %s\n", k, i + 1,
+            snprintf(line, sizeof(line), "stopped before %s%02d: %s\n", k, i + 1,
                      gui_menu_shown() ? "menu open" : RECORDING ? "recording" : "no Live View");
             tour_write(line);
             break;
@@ -8301,9 +8301,9 @@ static void tour_task(void * arg)
 
         slim_film_frame_set(fmt, frame);
         slim_film_apply(fmt);
-        if (!tour_wait(4000) || (NotifyBox(6000, "%c%02d / %d   %s", k, i + 1, n, film_frames[idx].name), !tour_wait(6000)))
+        if (!tour_wait(4000) || (NotifyBox(6000, "%s%02d / %d   %s", k, i + 1, n, film_frames[idx].name), !tour_wait(6000)))
         {
-            snprintf(line, sizeof(line), "stopped at %c%02d %s: %s\n", k, i + 1, film_frames[idx].name,
+            snprintf(line, sizeof(line), "stopped at %s%02d %s: %s\n", k, i + 1, film_frames[idx].name,
                      gui_menu_shown() ? "menu open" : "no Live View for 8 s");
             tour_write(line);
             break;
@@ -8311,7 +8311,7 @@ static void tour_task(void * arg)
         NotifyBoxHide();
 
         int r = clips ? tour_clip() : 0;
-        snprintf(line, sizeof(line), "%c%02d %s: %s\n", k, i + 1, film_frames[idx].name,
+        snprintf(line, sizeof(line), "%s%02d %s: %s\n", k, i + 1, film_frames[idx].name,
                  r > 0 ? "clip" : r < 0 ? "clip failed, no more clips" : clips ? "no clip (recording did not start)" : "-");
         tour_write(line);
         if (r < 0) clips = 0;
