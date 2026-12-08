@@ -8241,30 +8241,50 @@ static int tour_wait(int ms)
     return 1;
 }
 
-/* a 2.5 s clip, started and stopped with the REC key (mlv_lite); 1 recorded, 0 not, -1 stop the tour */
+/* wait until cond() or ms; returns cond() */
+static int tour_until(int (*cond)(void), int ms)
+{
+    int t0 = get_ms_clock();
+    while (!cond() && get_ms_clock() - t0 < ms) msleep(50);
+    return cond();
+}
+static int tour_rec_idle(void) { return !mlv_raw_rec_busy() && !RECORDING; }
+static int tour_rec_raw(void)  { return RECORDING_RAW; }
+static int tour_rec_ended(void) { return RECORDING_RAW || !mlv_raw_rec_busy(); }
+static int tour_rec_begun(void) { return mlv_raw_rec_busy() || RECORDING; }
+
+/* a 2.5 s clip, started and stopped with the REC key (mlv_lite); 1 recorded, 0 not, -1 stop the clips.
+ * First tours (V10): 7 of 22 clips.  After a switch mlv_lite's buffers are often not ready yet: the REC
+ * key then prepares them (several seconds, "Starting...") or gives up ("LiveView stabilizing"); the
+ * tour waited only 3 s.  Now it waits for mlv_lite to start or give up, and tries up to 3 times. */
 static int tour_clip(void)
 {
-    int t0;
-    module_send_keypress(MODULE_KEY_REC);
-    t0 = get_ms_clock();
-    while (!RECORDING && get_ms_clock() - t0 < 3000) msleep(50);
-    if (!RECORDING) return 0;
-    if (RECORDING_H264)
+    for (int attempt = 0; attempt < 3; attempt++)
     {
-        /* not raw: Canon's H.264 started; stop it and record no more clips */
-        msleep(1000);
+        if (!tour_until(tour_rec_idle, 15000)) return -1;
+        if (attempt) msleep(2000);
         module_send_keypress(MODULE_KEY_REC);
-        t0 = get_ms_clock();
-        while (RECORDING && get_ms_clock() - t0 < 10000) msleep(50);
-        return -1;
+        tour_until(tour_rec_begun, 3000);   /* mlv_lite starts its task */
+        tour_until(tour_rec_ended, 15000);  /* recording, or it gave up */
+        if (RECORDING_RAW)
+        {
+            msleep(2500);
+            module_send_keypress(MODULE_KEY_REC);
+            if (!tour_until(tour_rec_idle, 30000)) return -1;
+            msleep(1000);
+            return 1;
+        }
+        if (RECORDING_H264 && !mlv_raw_rec_busy())
+        {
+            /* Canon's H.264 started, not raw (raw video off): stop it, no more clips */
+            msleep(1000);
+            module_send_keypress(MODULE_KEY_REC);
+            tour_until(tour_rec_idle, 10000);
+            return -1;
+        }
+        if (mlv_raw_rec_busy()) return -1;  /* still starting after 15 s: leave it alone */
     }
-    msleep(2500);
-    module_send_keypress(MODULE_KEY_REC);
-    t0 = get_ms_clock();
-    while (RECORDING && get_ms_clock() - t0 < 20000) msleep(50);
-    if (RECORDING) return -1;
-    msleep(1000);
-    return 1;
+    return 0;
 }
 
 static void tour_task(void * arg)
@@ -8312,7 +8332,7 @@ static void tour_task(void * arg)
 
         int r = clips ? tour_clip() : 0;
         snprintf(line, sizeof(line), "%s%02d %s: %s\n", k, i + 1, film_frames[idx].name,
-                 r > 0 ? "clip" : r < 0 ? "clip failed, no more clips" : clips ? "no clip (recording did not start)" : "-");
+                 r > 0 ? "clip" : r < 0 ? "clip failed, no more clips" : clips ? "no clip (did not start in 3 tries)" : "-");
         tour_write(line);
         if (r < 0) clips = 0;
         done = i + 1;
