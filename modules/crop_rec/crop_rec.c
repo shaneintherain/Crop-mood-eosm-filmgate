@@ -8198,8 +8198,194 @@ static void ratefix_poll(void)
     }
 }
 
+/* ---- V10 Chart Tour: steps through every film / video / Crop Mood frame in front of the master charts
+ * (Wide: the large frames, calibrated on Crop Mood 3x3 3:2; Close: S8, 8mm, 1/2", 1/3", 1/4", calibrated
+ * on 1/2" 4:3), so the LCD or the HDMI recorder can record each frame line, and (Tour Clips) a 2.5 s
+ * clip of each, to check the recorded window.  Each step: apply, 4 s to settle, 6 s with its code and
+ * name on the screen (the codes are the chart's), the clip.  ML/LOGS/TOUR.LOG lists the steps and
+ * clips in order.  The menu, recording by hand or leaving LV stops it; the format is restored. ---- */
+static const unsigned char tour_wide[]  = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21, 28, 29, 30, 31, 32 };
+static const unsigned char tour_close[] = { 14, 15, 16, 17, 22, 23, 24, 25, 26, 27 };
+static int tour_menu = 0;                   /* 0 off, 1 run Wide, 2 run Close: starts when the menu closes */
+static int tour_clips = 1;
+static volatile int tour_running = 0;
+
+static void tour_write(const char * txt)
+{
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/TOUR.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, txt, strlen(txt));
+    FIO_CloseFile(f);
+}
+
+/* the menu stops it at once; Live View only after 8 s without it (a switch into or out of some
+ * readouts, 1x3 for one, restarts LV: the first tours stopped there, at steps 6 and 10) */
+static int tour_no_lv_since = 0;
+static int tour_stopped(void)
+{
+    if (gui_menu_shown()) return 1;
+    if (lv) { tour_no_lv_since = 0; return 0; }
+    if (!tour_no_lv_since) tour_no_lv_since = get_ms_clock();
+    return get_ms_clock() - tour_no_lv_since > 8000;
+}
+
+/* wait ms (longer while LV is off); 0 if the tour must stop */
+static int tour_wait(int ms)
+{
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < ms || !lv)
+    {
+        if (tour_stopped()) return 0;
+        msleep(50);
+    }
+    return 1;
+}
+
+/* wait until cond() or ms; returns cond() */
+static int tour_until(int (*cond)(void), int ms)
+{
+    int t0 = get_ms_clock();
+    while (!cond() && get_ms_clock() - t0 < ms) msleep(50);
+    return cond();
+}
+static int tour_rec_idle(void) { return !mlv_raw_rec_busy() && !RECORDING; }
+static int tour_rec_raw(void)  { return RECORDING_RAW; }
+static int tour_rec_ended(void) { return RECORDING_RAW || !mlv_raw_rec_busy(); }
+static int tour_rec_begun(void) { return mlv_raw_rec_busy() || RECORDING; }
+
+/* a 2.5 s clip, started and stopped with the REC key (mlv_lite); 1 recorded, 0 not, -1 stop the clips.
+ * First tours (V10): 7 of 22 clips.  After a switch mlv_lite's buffers are often not ready yet: the REC
+ * key then prepares them (several seconds, "Starting...") or gives up ("LiveView stabilizing"); the
+ * tour waited only 3 s.  Now it waits for mlv_lite to start or give up, and tries up to 3 times. */
+static int tour_clip(void)
+{
+    for (int attempt = 0; attempt < 3; attempt++)
+    {
+        if (!tour_until(tour_rec_idle, 15000)) return -1;
+        if (attempt) msleep(2000);
+        module_send_keypress(MODULE_KEY_REC);
+        tour_until(tour_rec_begun, 3000);   /* mlv_lite starts its task */
+        tour_until(tour_rec_ended, 15000);  /* recording, or it gave up */
+        if (RECORDING_RAW)
+        {
+            msleep(2500);
+            module_send_keypress(MODULE_KEY_REC);
+            if (!tour_until(tour_rec_idle, 30000)) return -1;
+            msleep(1000);
+            return 1;
+        }
+        if (RECORDING_H264 && !mlv_raw_rec_busy())
+        {
+            /* Canon's H.264 started, not raw (raw video off): stop it, no more clips */
+            msleep(1000);
+            module_send_keypress(MODULE_KEY_REC);
+            tour_until(tour_rec_idle, 10000);
+            return -1;
+        }
+        if (mlv_raw_rec_busy()) return -1;  /* still starting after 15 s: leave it alone */
+    }
+    return 0;
+}
+
+static void tour_task(void * arg)
+{
+    int kind = (int) arg;
+    const unsigned char * list = kind == 2 ? tour_close : tour_wide;
+    int n = kind == 2 ? COUNT(tour_close) : COUNT(tour_wide);
+    const char * k = kind == 2 ? "C" : "W";     /* %s printed as WWWW... on the camera: %s */
+    int fmt0 = slim_film_fmt, frames0 = slim_film_frames;
+    int clips = tour_clips, done = 0;
+    char line[128];
+    int fps = fps_get_current_x1000();
+
+    snprintf(line, sizeof(line), "=== Chart Tour %s, %d.%03d fps, clips %s\n", kind == 2 ? "CLOSE" : "WIDE",
+             fps / 1000, fps % 1000, clips ? "on" : "off");
+    tour_write(line);
+    for (int i = 0; i < n; i++)
+    {
+        int idx = list[i], fmt = -1, frame = 0;
+        for (int f = 0; f < FILM_FORMAT_COUNT; f++)
+            if (idx >= film_formats[f].first && idx < film_formats[f].first + film_formats[f].count)
+                { fmt = f; frame = idx - film_formats[f].first; }
+        if (fmt < 0) continue;
+        /* a clip may still be finishing: give it time before taking it as a recording by hand */
+        int t0 = get_ms_clock();
+        while (RECORDING && get_ms_clock() - t0 < 10000) msleep(100);
+        if (!tour_wait(0) || RECORDING)
+        {
+            snprintf(line, sizeof(line), "stopped before %s%02d: %s\n", k, i + 1,
+                     gui_menu_shown() ? "menu open" : RECORDING ? "recording" : "no Live View");
+            tour_write(line);
+            break;
+        }
+
+        slim_film_frame_set(fmt, frame);
+        slim_film_apply(fmt);
+        if (!tour_wait(4000) || (NotifyBox(6000, "%s%02d / %d   %s", k, i + 1, n, film_frames[idx].name), !tour_wait(6000)))
+        {
+            snprintf(line, sizeof(line), "stopped at %s%02d %s: %s\n", k, i + 1, film_frames[idx].name,
+                     gui_menu_shown() ? "menu open" : "no Live View for 8 s");
+            tour_write(line);
+            break;
+        }
+        NotifyBoxHide();
+
+        int r = clips ? tour_clip() : 0;
+        snprintf(line, sizeof(line), "%s%02d %s: %s\n", k, i + 1, film_frames[idx].name,
+                 r > 0 ? "clip" : r < 0 ? "clip failed, no more clips" : clips ? "no clip (did not start in 3 tries)" : "-");
+        tour_write(line);
+        if (r < 0) clips = 0;
+        done = i + 1;
+    }
+    snprintf(line, sizeof(line), "=== %d of %d steps%s\n", done, n, done < n ? " (stopped)" : "");
+    tour_write(line);
+
+    slim_film_frames = frames0;
+    slim_film_apply(fmt0);
+    NotifyBox(4000, "Chart Tour: %d of %d steps, ML/LOGS/TOUR.LOG", done, n);
+    tour_running = 0;
+}
+
+static MENU_UPDATE_FUNC(tour_update)
+{
+    MENU_SET_ENABLED(1);
+}
+
+static struct menu_entry tour_menu_entries[] =
+{
+    {
+        .name      = "Chart Tour",
+        .priv      = &tour_menu,
+        .max       = 2,
+        .choices   = CHOICES("Off", "Run Wide", "Run Close"),
+        .update    = tour_update,
+        .icon_type = IT_DICE,
+        .help      = "V10: steps through every frame in front of the master chart, when the menu closes.",
+        .help2     = "Wide 22 steps (~5 min), Close 10 (~2.5 min). The menu stops it. ML/LOGS/TOUR.LOG",
+    },
+    {
+        .name      = "Tour Clips",
+        .priv      = &tour_clips,
+        .max       = 1,
+        .choices   = CHOICES("Off", "2.5 s each"),
+        .update    = tour_update,
+        .icon_type = IT_BOOL,
+        .help      = "Chart Tour: also record a 2.5 s clip of every frame (raw video must be on).",
+    },
+};
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    /* V10 Chart Tour: the slim menu does not call .select, so it starts on the value, when the menu closes */
+    if (tour_menu && !tour_running && lv && !gui_menu_shown() && !RECORDING)
+    {
+        int kind = tour_menu;
+        tour_menu = 0;
+        tour_running = 1;
+        if ((uint32_t) task_create("chart_tour", 0x1e, 0x2000, tour_task, (void*) kind) & 1)
+            tour_running = 0;
+    }
+
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
     slim_photo_track();
 
@@ -9816,6 +10002,7 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        menu_add("Movie", tour_menu_entries, COUNT(tour_menu_entries));    /* V10 Chart Tour */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }
