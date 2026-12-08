@@ -109,10 +109,6 @@ static int crop_preset_1x1_res = 0;
  * the readout's lines past the screen are not shown.  (Scaling the HD path instead worked too.) */
 #define SMALL_LCD_ZOOM  ((CROP_Small || CROP_Small43 || CROP_Small14) && is_LCD_Output())
 
-/* V10 TEST: how the Small readouts (1760 rows) set up the preview: 0 as before (corrupted),
- * 1 EDMAC#9 sized to the rows, 2 also the EDMAC#24 redirect and Large's bars */
-static int small_edmac_test = 1;
-
 
 
 CONFIG_INT("crop.preset_1x3", crop_preset_1x3_res_menu, 1);
@@ -2257,7 +2253,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = (CROP_Small43 ? 0x13E : 0x136) + reg_width;   /* 1136 / 1104 px */
-            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS_SMALL + reg_height;    /* 1072 + 688 + 29: 1760 rows (film-formats.h) */
+            RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 (more rows: see FILM_RATE_EXTRA_ROWS_MEDIUM) */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -2286,13 +2282,6 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         EDMAC_24_Redirect = 0;
         EDMAC_9_Vertical_Change = 0;
         Preview_Control_Basic = 0;
-
-        /* V10 TEST (Small EDMAC): 1760 rows are past Canon's preview limit (~1310 rows, see Large);
-         * 2 = Large's whole recipe (EDMAC#9 is set below, in the preview flags) */
-        if (small_edmac_test == 2)
-        {
-            Black_Bar = 2; EDMAC_24_Redirect = 1; Preview_V_Recover = 22;
-        }
     }
 
     if (CROP_1080p)
@@ -4158,8 +4147,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         /* LCD fit: centred (GetShiftValue) with the sides cleared, as 1620p */
         Shift_Preview = crop_rec_narrow_fit();
         Clear_Artifacts = crop_rec_narrow_fit();
-        /* V10 TEST (Small EDMAC): the Small readouts' 1760 rows, EDMAC#9 sized to them */
-        EDMAC_9_Vertical_Change = (small_edmac_test && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 11);
+        EDMAC_9_Vertical_Change = 0;
     }
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 14)    // Wide: as 2.8K
@@ -8085,8 +8073,8 @@ static int slim_photo_recent(int ms)
  * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
  * Not the source: 0xC0F09000 (the only register the restart changed, 1 -> 0x80000000): written
  * directly it went back to 1 and the preview stayed slow (V10 test).  The source: the row count (rate
- * tests 2 and 3: a larger readout ran at full rate), so these readouts now read FILM_RATE_EXTRA_ROWS_* more
- * (film-formats.h) and this check stays only as a safety net.
+ * tests 2 and 3: a larger readout ran at full rate): Medium reads FILM_RATE_EXTRA_ROWS_MEDIUM more
+ * (film-formats.h) and needs this only as a safety net; the Small readouts would need too many.
  * --------------------------------------------------------------------------------------------- */
 #ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
 #define YUV422_LV_BUFFER_DISPLAY_ADDR (*(uint32_t*)(0x3E650+0x118))     /* EOS M (consts.h) */
@@ -8094,6 +8082,7 @@ static int slim_photo_recent(int ms)
 #define RATEFIX_RO (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
 
 static volatile int ratefix_running = 0;
+static volatile int ratefix_blind = 0;
 
 /* displayed pictures a second x 10, counted over ms */
 static int ratefix_measure(int ms)
@@ -8118,6 +8107,19 @@ static int ratefix_ok(void)
 static void ratefix_task(void * unused)
 {
     int fps10 = fps_get_current_x1000() / 100;
+    if (ratefix_blind)
+    {
+        /* the Small readouts, straight after the readout changed: they are slow from the first frame */
+        ratefix_blind = 0;
+        if (ratefix_ok())
+        {
+            call("aewb_enableaewb", 0);
+            msleep(300);
+            call("aewb_enableaewb", 1);
+        }
+        ratefix_running = 0;
+        return;
+    }
     int before = ratefix_measure(500);
     int after = before;
     int tries = 0;
@@ -8167,8 +8169,12 @@ static void ratefix_poll(void)
     if (size != last_size)
     {
         last_size = size;
-        due = now + 1500;       /* V10: a measured check only (the extra rows, FILM_RATE_EXTRA_ROWS_*,
-                                 * should keep the preview at full rate by themselves) */
+        /* Medium reads more rows (FILM_RATE_EXTRA_ROWS_MEDIUM) and runs at full rate by itself: a
+         * measured check only.  The Small readouts cannot (1640+ rows needed, past Canon's ~1310-row
+         * preview limit: corrupted, V10 tests): restart AE at once, then the measured check */
+        int small = CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 11;
+        due = now + (small ? 300 : 1500);
+        ratefix_blind = small;
     }
 
     /* and every 5 s while on these readouts (a measured check: acts only at half rate) */
@@ -8180,25 +8186,17 @@ static void ratefix_poll(void)
         due = 0;
         if (ratefix_ok())
         {
+            int blind = ratefix_blind;
             ratefix_running = 1;
             if ((uint32_t) task_create("ratefix", 0x1e, 0x1000, ratefix_task, (void*)0) & 1)
                 ratefix_running = 0;
+            if (blind)
+                due = now + 2000;   /* then the measured check */
         }
+        else
+            ratefix_blind = 0;
     }
 }
-
-static struct menu_entry small_edmac_menu[] =
-{
-    {
-        .name      = "Small EDMAC (test)",
-        .priv      = &small_edmac_test,
-        .max       = 2,
-        .choices   = CHOICES("Off", "EDMAC#9", "EDMAC#9 + redirect"),
-        .icon_type = IT_DICE,
-        .help      = "V10 TEST: the 8mm, 1/3\" and 1/4\" preview with 1760 rows read.",
-        .help2     = "After changing it, switch to 16mm and back. Off = the corrupted preview.",
-    },
-};
 
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
@@ -9818,7 +9816,6 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
-        menu_add("Movie", small_edmac_menu, COUNT(small_edmac_menu));      /* V10 TEST */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }

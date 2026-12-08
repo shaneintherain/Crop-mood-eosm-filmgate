@@ -55,22 +55,21 @@ struct film_readout
  * the frame is centred on the screen.  Measured: the frame's right edge 2 px from the screen's. */
 #define FILM_WIDE_PREVIEW_LEFT_PX 12
 
-/* V10: the 1072-row readouts (Small, Small 4:3, Small 1/4", Medium) read more rows below the 1072 the
- * preview shows.  At 1072 rows Canon's preview ran at half rate (12 a second at 23.976) until AE was
- * restarted.  It depends on the size of the readout, not the rows alone (V10 rate tests 2 and 3, at
- * 23.976): Medium (1600 wide) 1120 and 1160 rows froze, 1200 to 1280 full rate; Small (1104 wide) slow
- * up to 1560 rows, full rate from 1640 to 1800; Small 4:3 (1136 wide) slow at 1240, full rate from 1560
- * to 1760.  So Medium reads 1240 rows, the Small readouts 1760.  The extra rows are below the frame:
- * the preview (crop_rec Preview_V), the frame lines and the recorded window stay where they were
- * (mlv_lite moves the window up by half of them, as it centres it in the taller buffer).  The line
- * time is unchanged, so the recorded frame's rolling shutter is too. */
+/* V10: Medium (S8, 1/2" 16:9) reads 168 more rows below the 1072 the preview shows.  At 1072 rows
+ * Canon's preview ran at half rate (12 a second at 23.976) until AE was restarted.  It depends on the
+ * size of the readout (V10 rate tests 2 and 3, at 23.976): Medium (1600 wide) 1120 and 1160 rows froze,
+ * 1200 to 1280 full rate.  The extra rows are below the frame: the preview (crop_rec Preview_V), the
+ * frame lines and the recorded window stay where they were (mlv_lite moves the window up by half of
+ * them, as it centres it in the taller buffer).  The line time is unchanged, so the recorded frame's
+ * rolling shutter is too.
+ * The Small readouts (8mm, 1/3", 1/4": 1104 / 1136 wide) were slow up to 1560 rows, full rate from 1640
+ * (1/3": 1560), but past ~1310 rows Canon's preview is corrupted, with or without EDMAC#9 sized to the
+ * rows or the EDMAC#24 redirect (V10 tests): they stay at 1072, with crop_rec's AE restart. */
 #define FILM_RATE_EXTRA_ROWS_MEDIUM 168     /* 1072 + 168 = 1240 rows */
-#define FILM_RATE_EXTRA_ROWS_SMALL  688     /* 1072 + 688 = 1760 rows */
 
 static inline int film_readout_extra_rows(int ro)
 {
-    return (ro == FILM_RO_SMALL || ro == FILM_RO_SMALL43 || ro == FILM_RO_SMALL14) ? FILM_RATE_EXTRA_ROWS_SMALL
-         : (ro == FILM_RO_MEDIUM) ? FILM_RATE_EXTRA_ROWS_MEDIUM : 0;
+    return (ro == FILM_RO_MEDIUM) ? FILM_RATE_EXTRA_ROWS_MEDIUM : 0;
 }
 
 static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unused)) =
