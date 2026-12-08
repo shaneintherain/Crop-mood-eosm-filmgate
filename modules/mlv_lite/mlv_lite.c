@@ -1155,7 +1155,7 @@ void update_cropping_offsets()
     {
         const struct film_readout * fro = &film_readouts[film_frames[film_f].readout];
         sx = COERCE(sx + fro->dx, left_margin, raw_info.active_area.x2 - res_x);
-        sy = COERCE(sy + fro->dy, top_margin,  raw_info.active_area.y2 - res_y);
+        sy = COERCE(sy + fro->dy - film_readout_extra_rows(film_frames[film_f].readout) / 2, top_margin,  raw_info.active_area.y2 - res_y);
     }
 
     skip_x = sx;

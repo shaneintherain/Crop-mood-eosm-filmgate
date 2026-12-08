@@ -2178,7 +2178,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = 0x1B2 + reg_width;                       /* 1600 px, as Narrow */
-            RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 */
+            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS + reg_height;   /* 1072 + 168 (FILM_RATE_EXTRA_ROWS) + 29 */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -2253,7 +2253,7 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H    = (CROP_Small43 ? 0x13E : 0x136) + reg_width;   /* 1136 / 1104 px */
-            RAW_V    = 0x44D + reg_height;                      /* 1072 + 29 */
+            RAW_V    = 0x44D + FILM_RATE_EXTRA_ROWS + reg_height;   /* 1072 + 168 (FILM_RATE_EXTRA_ROWS) + 29 */
             if (Framerate_24) { TimerA = 0x1F1; TimerB = 0xA77; }  /* as Narrow: 23.9765 */
             if (Framerate_25) { TimerA = 0x1ED; TimerB = 0xA1E; }  /* 25.0009 */
             if (Framerate_30) { TimerA = 0x1E9; TimerB = 0x882; }  /* 29.9707 */
@@ -8072,9 +8072,9 @@ static int slim_photo_recent(int ms)
  * often the displayed LV buffer changes) and, if it is near half the frame rate, AE / AWB go off and on once (and once
  * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
  * Not the source: 0xC0F09000 (the only register the restart changed, 1 -> 0x80000000): written
- * directly it went back to 1 and the preview stayed slow (V10 test).  So, to keep the slow start short,
- * the restart is done straight away (0.3 s) when the readout changes (start-up, a switch), without
- * measuring first; a measured check follows 2 s later.
+ * directly it went back to 1 and the preview stayed slow (V10 test).  The source: the row count (rate
+ * test 2: 1200 rows and more ran at full rate), so these readouts now read FILM_RATE_EXTRA_ROWS more
+ * (film-formats.h) and this check stays only as a safety net.
  * --------------------------------------------------------------------------------------------- */
 #ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
 #define YUV422_LV_BUFFER_DISPLAY_ADDR (*(uint32_t*)(0x3E650+0x118))     /* EOS M (consts.h) */
@@ -8082,7 +8082,6 @@ static int slim_photo_recent(int ms)
 #define RATEFIX_RO (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res >= 9 && crop_preset_1x1_res <= 12)
 
 static volatile int ratefix_running = 0;
-static volatile int ratefix_blind = 0;
 
 /* displayed pictures a second x 10, counted over ms */
 static int ratefix_measure(int ms)
@@ -8107,24 +8106,6 @@ static int ratefix_ok(void)
 static void ratefix_task(void * unused)
 {
     int fps10 = fps_get_current_x1000() / 100;
-    if (ratefix_blind)
-    {
-        /* straight after the readout changed: restart AE / AWB at once (it is slow from the first
-         * frame), then let the measured check (2 s later) confirm it */
-        ratefix_blind = 0;
-        if (ratefix_ok())
-        {
-            call("aewb_enableaewb", 0);
-            call("lv_ae", 0);
-            call("lv_wb", 0);
-            msleep(300);
-            call("aewb_enableaewb", 1);
-            call("lv_ae", 1);
-            call("lv_wb", 1);
-        }
-        ratefix_running = 0;
-        return;
-    }
     int before = ratefix_measure(500);
     int after = before;
     int tries = 0;
@@ -8132,13 +8113,10 @@ static void ratefix_task(void * unused)
     /* slow: under 70 % of the frame rate */
     while (fps10 > 0 && after * 10 < fps10 * 7 && tries < 2 && ratefix_ok())
     {
+        /* V10 rate test 2: aewb_enableaewb off-on alone fixed it; lv_ae, lv_wb (alone or both) did not */
         call("aewb_enableaewb", 0);
-        call("lv_ae", 0);
-        call("lv_wb", 0);
         msleep(tries ? 1000 : 300);
         call("aewb_enableaewb", 1);
-        call("lv_ae", 1);
-        call("lv_wb", 1);
         msleep(500);
         tries++;
         after = ratefix_ok() ? ratefix_measure(500) : after;
@@ -8177,8 +8155,8 @@ static void ratefix_poll(void)
     if (size != last_size)
     {
         last_size = size;
-        due = now + 300;
-        ratefix_blind = 1;      /* restart AE / AWB without measuring first */
+        due = now + 1500;       /* V10: a measured check only (the extra rows, FILM_RATE_EXTRA_ROWS,
+                                 * should keep the preview at full rate by themselves) */
     }
 
     /* and every 5 s while on these readouts (a measured check: acts only at half rate) */
@@ -8190,15 +8168,10 @@ static void ratefix_poll(void)
         due = 0;
         if (ratefix_ok())
         {
-            int blind = ratefix_blind;
             ratefix_running = 1;
             if ((uint32_t) task_create("ratefix", 0x1e, 0x1000, ratefix_task, (void*)0) & 1)
                 ratefix_running = 0;
-            if (blind)
-                due = now + 2000;   /* then the measured check */
         }
-        else
-            ratefix_blind = 0;
     }
 }
 
