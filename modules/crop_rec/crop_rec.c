@@ -8067,8 +8067,8 @@ static int slim_photo_recent(int ms)
  * off (mlv_lite's small hacks); switching them off and on again leaves the preview at full rate.
  * Nothing else did: the rows, EDMAC#9, the first row, the raw stream or packing, ML's overlays,
  * Canon's front buffer or dialog refresh, a Live View pause / resume, x10.
- * So: after such an event, on these readouts, the preview rate is measured (how often the displayed
- * LV buffer changes) and, if it is near half the frame rate, AE / AWB go off and on once (and once
+ * So: after such an event, and every 5 s, on these readouts, the preview rate is measured (how
+ * often the displayed LV buffer changes) and, if it is near half the frame rate, AE / AWB go off and on once (and once
  * more, longer, if that was not enough).  Each fix is logged to ML/LOGS/RATEFIX.LOG.
  * --------------------------------------------------------------------------------------------- */
 #ifndef YUV422_LV_BUFFER_DISPLAY_ADDR
@@ -8143,6 +8143,12 @@ static void ratefix_poll(void)
     if (res != last_res || lv != last_lv || menu != last_menu || lv_dispsize != last_zoom || rec != last_rec)
         due = now + 2000;       /* let it settle */
     last_res = res; last_lv = lv; last_menu = menu; last_zoom = lv_dispsize; last_rec = rec;
+
+    /* and every 5 s while on these readouts: at start-up the preset is applied a few seconds after
+     * Live View starts (no event to see), so the first check can come too early (V10 test: start-up
+     * stayed slow).  A check measures for 0.8 s and only acts when the preview is at half rate. */
+    if (!due && ratefix_ok())
+        due = now + 5000;
 
     if (due && now >= due && !ratefix_running)
     {
