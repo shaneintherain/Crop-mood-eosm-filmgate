@@ -1950,14 +1950,6 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         
         YUV_HD_S_H    = 0x10502D6;
         YUV_HD_S_V    = 0x10501b8 + YUV_HD_S_V_width;
-        /* V10 (S16 2.35:1): the LCD and HDMI 1080i previews ended ~50 of the 1206 rows short of the
-         * bottom (master chart); a taller buffer went black on both.  So the picture is 5.5 % smaller
-         * both ways (261/766, 261/464), and moved right to stay centred (GetShiftValue) */
-        if (is_LCD_Output() || is_1080i_Full_Output())
-        {
-            YUV_HD_S_H = 0x10502FE;
-            YUV_HD_S_V = 0x10501D0 + YUV_HD_S_V_width;
-        }
         YUV_HD_S_V_E  = 0;
         Black_Bar     = 2;
 
@@ -3747,17 +3739,8 @@ int GetShiftValue()
                 return 0;
             }
 
-            case 1:
-            {
-                /* V10: 2.8K's picture 5.5 % narrower on these two (YUV_HD_S_H): 20 px right on the LCD's
-                 * 720, 40 on HDMI 1080i's ~1620 (multiples of 4 px) */
-                if (is_LCD_Output())  return 0x1F4A0 + 2 * 20;
-                if (is_480p_Output()) return 0x1B160;
-                if (is_1080i_Full_Output()) return 0x5BF2C + 2 * 40;
-                if (is_1080i_Info_Output()) return 0x5ED58;
-            }
-
             case 0:
+            case 1:
             {
                 if (is_LCD_Output())  return 0x1F4A0;
                 if (is_480p_Output()) return 0x1B160;

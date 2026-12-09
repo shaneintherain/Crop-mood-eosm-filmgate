@@ -750,8 +750,6 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
         kd = ro->lcd_kd;
         cy_line = ro->lcd_cy;
     }
-    if (film_frames[f].readout == FILM_RO_28K && (is_LCD_Output() || is_1080i_Full_Output()))
-        fit_w = FILM_28K_SMALL_FIT_W;
     int nw = res_x * fit_w / rw;
     int nh = res_y * kn / kd;
 
