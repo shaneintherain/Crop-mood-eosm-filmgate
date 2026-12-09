@@ -3640,7 +3640,8 @@ int GetShiftValue()
     if (!line) return base;
     nx &= ~3;                                   /* 8-byte steps */
     if (base + 2 * nx < 0) nx = 0;
-    if (base + 2 * nx + ny * line < 0) ny = 0;  /* no room above: not moved */
+    if (base + 2 * nx + ny * line < 0)          /* not enough room above: move up as far as there is */
+        ny = -((base + 2 * nx) / line);
     /* layer px: LCD 1:1; HDMI 1080i 720 / 1920 across, 480 / 540 lines down */
     screen_nudge_x = (line == 1440) ? nx : (nx * 720 + (nx < 0 ? -960 : 960)) / 1920;
     screen_nudge_y = (line == 1440) ? ny : (ny * 480 + (ny < 0 ? -270 : 270)) / 540;

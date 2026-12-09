@@ -62,9 +62,11 @@ struct film_readout
  * Large 34 low.  So crop_rec moves the picture (GetShiftValue) by these, and mlv_lite moves the frame
  * line with it (crop_rec_screen_nudge).  LCD: screen px (x a multiple of 4: the shift is in 8-byte
  * steps).  HDMI 1080i: x in its 1920 px (a multiple of 4), y in buffer lines (2 rows of 1080).  A move
- * that would take the shift below 0 is not made.  Not moved: 3x3 (within 2 px), 2.8K (its preview did
+ * that would take the shift below 0 goes only as far as 0.  Not moved: 3x3 (within 2 px), 2.8K (its preview did
  * not take changes), the Close readouts (within ~3 px, Close tour).  HDMI x is worked out from the
- * earlier build's photos and the dx changes since (untested). */
+ * earlier build's photos and the dx changes since.  Build 48374875361 photos: every mode within 4 px
+ * on both, except 1" Actual (LCD 7 low, HDMI 18 rows low) and 2/3" 4:3 on HDMI (15 left, ~24 rows low,
+ * its top hidden by the Atomos bar): those two re-tuned. */
 struct film_screen_nudge
 {
     short lcd_x, lcd_y;     /* + right / down, LCD px */
@@ -74,11 +76,11 @@ struct film_screen_nudge
 static const struct film_screen_nudge film_screen_nudges[FILM_RO_COUNT] __attribute__((unused)) =
 {
     [FILM_RO_1X3S]  = { -8,  -6, -8,  -6 },    /* S16, 16mm Actual, 1" 16:9 */
-    [FILM_RO_1X3N]  = { -4,  -6,  0,  -8 },    /* 1" Actual (HDMI: no room above, see crop_rec) */
+    [FILM_RO_1X3N]  = { -4, -13,  0, -17 },    /* 1" Actual (HDMI: as far up as there is room) */
     [FILM_RO_1440]  = {  0, -15,  8, -16 },    /* 16mm 16:9, 1.85 */
     [FILM_RO_WIDE]  = {  0, -23, 12, -26 },    /* 16mm 2.35 */
     [FILM_RO_LARGE] = {  0, -17, 16, -17 },    /* 2/3" 16:9 */
-    [FILM_RO_1620]  = { 12, -11, 28,  -5 },    /* 2/3" 4:3 */
+    [FILM_RO_1620]  = { 12, -11, 44, -17 },    /* 2/3" 4:3 */
 };
 
 /* V10 centring, second pass (Kill Global Draw Wide tour, both runs within 1 px): mlv_lite starts the
