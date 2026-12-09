@@ -55,6 +55,10 @@ struct film_readout
  * the frame is centred on the screen.  Measured: the frame's right edge 2 px from the screen's. */
 #define FILM_WIDE_PREVIEW_LEFT_PX 12
 
+/* V10: on the LCD and HDMI 1080i, 2.8K's preview (S16 2.35:1) is 5.5 % smaller, so it shows the whole
+ * recording (it ended ~50 rows short): 720 / 1.055 px wide, centred (crop_rec GetShiftValue) */
+#define FILM_28K_SMALL_FIT_W 682
+
 /* V10 master chart (Wide tour, Dec 2026): the frame lines against the recorded clips, measured by
  * matching each LCD photo, Atomos frame and clip to the chart.  The top and side edges matched within
  * ~10 sensor px, but the bottom frame line sat above the recording's bottom edge on both outputs
@@ -75,7 +79,8 @@ static const struct film_frame_fix film_frame_fixes[FILM_RO_COUNT] __attribute__
     [FILM_RO_3X3]  = {  0, 10,  2, 14,   0 },   /* A35 16:9 -38 / LCD -27, CM 16:9 -45 / -33 rows at the bottom */
     [FILM_RO_1X3S] = {  1,  5,  3,  8, -20 },   /* S16, 16mm Actual: HDMI 15-21 px right */
     [FILM_RO_1X3N] = {  0,  0,  1,  8, -29 },   /* 1" Actual: HDMI 28-30 px right */
-    [FILM_RO_28K]  = {  3, 47, -4, 42, -15 },   /* S16 2.35:1: bottom 50 (HDMI) / 56 (LCD) rows short */
+    [FILM_RO_28K]  = {  0, 10,  0, 10,   0 },   /* S16 2.35:1: the preview 5.5 % smaller (FILM_28K_SMALL_FIT_W):
+                                                 * 0.253 lines a row, not 1/4 (worked out, untested) */
     [FILM_RO_1440] = {  5,  8,  3,  5,  -9 },
     [FILM_RO_WIDE] = { 10, 40, 13, 44,  -9 },   /* 16mm 2.35:1: bottom 45 / 40 rows short */
     [FILM_RO_LARGE]= {  0, -6,  4, 11, -22 },   /* 2/3" 16:9: HDMI 21-24 px right */
