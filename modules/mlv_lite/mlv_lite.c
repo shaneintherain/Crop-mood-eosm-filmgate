@@ -795,8 +795,14 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
         int per_col = (ro->bin_x == 3 || film_frames[f].readout == FILM_RO_3X3) ? 3 : 1;
         fix_x = fx->hdmi_dx * fit_w / (rw * per_col);
     }
-    int top = cy_line - nh / 2 + dy_rows * kn / kd + nh * fix_t / 1000;
-    int bot = cy_line - nh / 2 + dy_rows * kn / kd + nh + nh * fix_b / 1000;
+    /* V10: crop_rec moved the picture to centre the frame on the screen (film_screen_nudges) */
+    int nud_x = 0, nud_y = 0;
+    if (is_LCD_Output() || is_1080i_Full_Output())
+        if (!crop_rec_screen_nudge(&nud_x, &nud_y)) nud_x = nud_y = 0;
+    fix_x += nud_x;
+
+    int top = cy_line - nh / 2 + dy_rows * kn / kd + nh * fix_t / 1000 + nud_y;
+    int bot = cy_line - nh / 2 + dy_rows * kn / kd + nh + nh * fix_b / 1000 + nud_y;
 
     *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw + pic_x + fix_x);
     *y = N2BM_Y(top);

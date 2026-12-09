@@ -3611,7 +3611,41 @@ static uint32_t DefaultClear  = 0; // expected value which we want to patch
 static uint32_t NewShiftVal   = 0; // new shift value, trial and error
 static uint32_t NewClearVal   = 0; // new clear value, should be same as width from 0xC0F04210?
 
+static int GetShiftValue_base();
+
+/* V10 screen centring: the picture moved (film_screen_nudges), and what was moved, for mlv_lite's frame line
+ * (720 x 480 layer px) */
+static int screen_nudge_x = 0, screen_nudge_y = 0;
+
+int crop_rec_screen_nudge(int * x, int * y)
+{
+    if (!Center_Preview_ON) { *x = *y = 0; return 0; }
+    *x = screen_nudge_x; *y = screen_nudge_y;
+    return 1;
+}
+
 int GetShiftValue()
+{
+    int base = GetShiftValue_base();
+    screen_nudge_x = screen_nudge_y = 0;
+    int ro = slim_film_active_readout();
+    if (ro < 0 || ro >= FILM_RO_COUNT || crop_rec_film_display_format() <= 0)
+        return base;
+    const struct film_screen_nudge * n = &film_screen_nudges[ro];
+    int line = 0, nx = 0, ny = 0;
+    if (is_LCD_Output())        { line = 1440; nx = n->lcd_x;  ny = n->lcd_y;  }
+    if (is_1080i_Full_Output()) { line = 3840; nx = n->hdmi_x; ny = n->hdmi_y; }
+    if (!line) return base;
+    nx &= ~3;                                   /* 8-byte steps */
+    if (base + 2 * nx < 0) nx = 0;
+    if (base + 2 * nx + ny * line < 0) ny = 0;  /* no room above: not moved */
+    /* layer px: LCD 1:1; HDMI 1080i 720 / 1920 across, 480 / 540 lines down */
+    screen_nudge_x = (line == 1440) ? nx : (nx * 720 + (nx < 0 ? -960 : 960)) / 1920;
+    screen_nudge_y = (line == 1440) ? ny : (ny * 480 + (ny < 0 ? -270 : 270)) / 540;
+    return base + 2 * nx + ny * line;
+}
+
+static int GetShiftValue_base()
 {
     /* Narrow fits (LCD): lines * 1440 + 2 * pixels from the left (the 1620p rule).  The shift must be a
      * multiple of 8 bytes (4 px): 26 and 28 bytes turned the preview blue (the recording was fine);

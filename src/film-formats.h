@@ -55,6 +55,32 @@ struct film_readout
  * the frame is centred on the screen.  Measured: the frame's right edge 2 px from the screen's. */
 #define FILM_WIDE_PREVIEW_LEFT_PX 12
 
+/* V10 screen centring (Kill Global Draw Wide tour, Dec 2026): with the recorded windows moved to the
+ * sensor centre (film_readouts dx / dy), the frame sat off the centre of the screen in some readouts:
+ * LCD (photos inside Canon's recording border) 1x3 6 px low, 7.5 right; 1440p 15 low; Wide 23 low;
+ * Large 17 low; 1620p 11 low, 12 left.  HDMI 1080i (Atomos, 1920 x 1080) 1x3 12 low, 1440p 32, Wide 51,
+ * Large 34 low.  So crop_rec moves the picture (GetShiftValue) by these, and mlv_lite moves the frame
+ * line with it (crop_rec_screen_nudge).  LCD: screen px (x a multiple of 4: the shift is in 8-byte
+ * steps).  HDMI 1080i: x in its 1920 px (a multiple of 4), y in buffer lines (2 rows of 1080).  A move
+ * that would take the shift below 0 is not made.  Not moved: 3x3 (within 2 px), 2.8K (its preview did
+ * not take changes), the Close readouts (within ~3 px, Close tour).  HDMI x is worked out from the
+ * earlier build's photos and the dx changes since (untested). */
+struct film_screen_nudge
+{
+    short lcd_x, lcd_y;     /* + right / down, LCD px */
+    short hdmi_x, hdmi_y;   /* + right / down, HDMI px / buffer lines */
+};
+
+static const struct film_screen_nudge film_screen_nudges[FILM_RO_COUNT] __attribute__((unused)) =
+{
+    [FILM_RO_1X3S]  = { -8,  -6, -8,  -6 },    /* S16, 16mm Actual, 1" 16:9 */
+    [FILM_RO_1X3N]  = { -4,  -6,  0,  -8 },    /* 1" Actual (HDMI: no room above, see crop_rec) */
+    [FILM_RO_1440]  = {  0, -15,  8, -16 },    /* 16mm 16:9, 1.85 */
+    [FILM_RO_WIDE]  = {  0, -23, 12, -26 },    /* 16mm 2.35 */
+    [FILM_RO_LARGE] = {  0, -17, 16, -17 },    /* 2/3" 16:9 */
+    [FILM_RO_1620]  = { 12, -11, 28,  -5 },    /* 2/3" 4:3 */
+};
+
 /* V10 centring, second pass (Kill Global Draw Wide tour, both runs within 1 px): mlv_lite starts the
  * recorded window on a multiple of 8 columns ((skip_x + 7) & ~7), which moves it up to 7 columns right:
  * 7 sensor px on 1:1, 21 on 1x3 and 3x3.  With that taken out, the dx below put 1440p (16mm 16:9 /
