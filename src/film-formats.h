@@ -55,6 +55,15 @@ struct film_readout
  * the frame is centred on the screen.  Measured: the frame's right edge 2 px from the screen's. */
 #define FILM_WIDE_PREVIEW_LEFT_PX 12
 
+/* V10 centring (master chart, Dec 2026): recorded windows against Crop Mood 3x3 3:2 (the whole sensor, so
+ * its centre is the sensor's): dx / dy below moved so the frames sit on it.  Measured before: 1x3 Short
+ * (S16, 16mm Actual, 1" 16:9) 23 left, 31 up; 1x3 Narrow (1") 35 left, 32 up; 1440p (16mm 16:9, 1.85)
+ * and Wide (16mm 2.35) 4 left, 38 up; Large (2/3" 16:9) 47 up.  Every frame stays inside its readout
+ * (film_tests), so 16mm 16:9 moves 28 of its 38 rows and 16mm Actual / 1" 16:9 sit at the readout's
+ * bottom.  Not moved (no spare rows or columns): 3x3 (A35 12 px right: the Crop Mood frames fill the
+ * width), 2.8K (S16 2.35:1, 12 right, 58 up), 1620p (2/3" 4:3), 1x3 2.35:1 (Crop Mood 1x3, 32 up); the
+ * Close readouts (S8 to 1/4") were within ~11 px.  Even values only (the Bayer pattern). */
+
 /* V10 master chart (Wide tour, Dec 2026): the frame lines against the recorded clips, measured by
  * matching each LCD photo, Atomos frame and clip to the chart.  The top and side edges matched within
  * ~10 sensor px, but the bottom frame line sat above the recording's bottom edge on both outputs
@@ -114,7 +123,7 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
      * the rest.  3x3, 1x3 and 2.8K were centred within the measuring error. */
     { 1736, 1160, 90, 217, 1, 720,   0,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 3x3 3:2   (measured on the camera) */
     { 3072, 1308, 15,  64, 1, 720,   0,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 3K    (measured) */
-    { 2560, 1440,  9,  32, 1, 720,   0,  22, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 1440p (measured); was 98 rows low, start moved up 120 */
+    { 2560, 1440,  9,  32, 1, 720,   4,  50, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 1440p (measured); was 98 rows low, start moved up 120 */
     { 1920, 1280,  3,   8, 1, 720, -38, -20, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 1280p (measured); was 140 rows low, 38 px right; start up 120 */
     { 2520, 1080,  2,   7, 1, 720,  14, -38, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 2.5K  (720 / 2520); was 38 rows low, 14 px left */
     { 1736, 2214,  9,  65, 3, 720,   0,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1x3 2.35:1: squeezed 3x, the camera desqueezes the preview:
@@ -130,7 +139,7 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * ~40 px left (LCD), so 1600 wide (centre 32 px right) and dx 8.
                                                  * Preview (LCD): 600 px wide at 1280p's scale, centred (crop_rec_narrow_fit);
                                                  * over HDMI 1080i full the same (TEST); other HDMI layouts stretched (other_fit_w 720) */
-    { 1072, 2214, 239, 1107, 3, 694, 0,  0, 720, 9, 65, 0, 0, 0, 0, 0 },  /* 1x3 Narrow (FilmGate): the 1x3 2.35:1 rows, only the middle 3216
+    { 1072, 2214, 239, 1107, 3, 694,12, 32, 720, 9, 65, 0, 0, 0, 0, 0 },  /* 1x3 Narrow (FilmGate): the 1x3 2.35:1 rows, only the middle 3216
                                                  * sensor columns (first column 8 steps of 124 in, cmos_new[5] 0x220).
                                                  * For the 1x3 frames that are not full width (S16, 16mm, 1").  The
                                                  * line stays at 512 clocks (shorter ones gave pink / black frames on
@@ -192,7 +201,7 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * 416 lines, over the bars): 2 / 5 (640 px), 371 lines, 45 of its
                                                  * lines (40 of the layer's) down: line 254.  Worked out from the Small
                                                  * measurements, not measured */
-    { 2080, 1392, 14,  43, 1, 679,   0,  -84,   0,  0,  0, 15, 43, 718, 269, 265 },
+    { 2080, 1392, 14,  43, 1, 679,   0,  -36,   0,  0,  0, 15, 43, 718, 269, 265 },
                                                 /* 1:1 Large (FilmGate V10, 2/3" 16:9): 1620p's columns (cmos_new[5]
                                                  * 0x344, where the sensor centre is column 1040: 1620p's dx -40), so
                                                  * 2080 wide is centred: dx 0; the first row two steps (240) lower
@@ -202,7 +211,7 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * LCD 15 / 43 (718 px), the 399-line frame between the bars, 26
                                                  * lines down: line 269; HDMI 1080i full 14 / 43 (679 px), 373 lines,
                                                  * 43 of its lines (38 of the layer's) down: line 265.  Worked out */
-    { 1072, 1880, 81, 376, 3, 694,   0,   48, 720, 9, 65, 81, 376, 694, 230, 230 },
+    { 1072, 1880, 81, 376, 3, 694,   8,   72, 720, 9, 65, 81, 376, 694, 230, 230 },
                                                 /* 1x3 Short (FilmGate V10, 16mm Actual, S16, 1" 16:9: every 1x3 frame
                                                  * up to 1736 rows): 1x3 Narrow's columns (dx 0)
                                                  * and 1880 rows starting one row step (120) lower (cmos_new[7] 0xB06):
@@ -213,7 +222,7 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * HDMI 1080i full 455 of its lines (405 of the layer's), 31 down:
                                                  * line 230.  Other HDMI layouts: 1x3 Narrow's stretched 2.35:1 scale
                                                  * (not centred for these rows: untested).  Worked out, not measured */
-    { 2480, 1206, 175, 603, 1, 720,  40,   20, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 2480, 1206, 175, 603, 1, 720,  44,   58, 0, 0, 0, 0, 0, 0, 0, 0 },
                                                 /* 1:1 Wide (FilmGate V10, 16mm 2.35:1): 1440p's columns (its centre,
                                                  * dx 0 there, is column 1280: dx 40), 2.8K's rows (2.8K's frame
                                                  * measured 19 rows high, dy 0: the centre is row ~622, dy 20; the
