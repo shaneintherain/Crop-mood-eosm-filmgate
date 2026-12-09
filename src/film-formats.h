@@ -81,13 +81,13 @@ static const struct film_frame_fix film_frame_fixes[FILM_RO_COUNT] __attribute__
     [FILM_RO_LARGE]= {  0, -6,  4, 11, -22 },   /* 2/3" 16:9: HDMI 21-24 px right */
     [FILM_RO_1X3]  = {  3, 10,  6,  8,   0 },   /* Crop Mood 1x3 */
     /* Close chart tour (Dec 2026): on HDMI 1080i the frame lines sat 10-14 sensor px right of the recording,
-     * the LCD within ~6 px; 2/3" 4:3 (master chart v2, against 2/3" 16:9) 38 px right on HDMI */
+     * the LCD within ~6 px; 2/3" 4:3 (master chart v2) 19 px right on HDMI */
     [FILM_RO_NARROW]  = { 0, 0, 0, 0, -11 },     /* 1/2" 4:3 */
     [FILM_RO_MEDIUM]  = { 0, 0, 0, 0, -11 },     /* S8, 1/2" 16:9 */
     [FILM_RO_SMALL]   = { 0, 0, 0, 0, -10 },     /* 8mm */
     [FILM_RO_SMALL43] = { 0, 0, 0, 0, -14 },     /* 1/3" */
     [FILM_RO_SMALL14] = { 0, 0, 0, 0, -10 },     /* 1/4" */
-    [FILM_RO_1620]    = { 0, 0, 0, 0, -38 },     /* 2/3" 4:3 */
+    [FILM_RO_1620]    = { 0, 0, 0, 0, -19 },     /* 2/3" 4:3: 19 px right (-38 was double: photo, frame ~half that left) */
 };
 
 /* V10: Medium (S8, 1/2" 16:9) reads 168 more rows below the 1072 the preview shows.  At 1072 rows
