@@ -773,7 +773,9 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
     int top_margin  = (raw_info.active_area.y1 + 1) & ~1;
     int cx = left_margin + (max_res_x - res_x) / 2;
     int cy = top_margin  + (max_res_y - res_y) / 2;
-    int off_x = COERCE(cx + ro->dx, left_margin, raw_info.active_area.x2 - res_x) - cx;
+    /* and as the recording starts it: on a multiple of 8 columns (raw_video_rec_task, (skip_x + 7) & ~7),
+     * up to 7 columns right of skip_x (V10 master chart: 12 sensor px on A35, S16 and 1") */
+    int off_x = ((COERCE(cx + ro->dx, left_margin, raw_info.active_area.x2 - res_x) + 7) & ~7) - cx;
     int off_y = COERCE(cy + ro->dy, top_margin,  raw_info.active_area.y2 - res_y) - cy;
     dy_rows += off_y;
 
