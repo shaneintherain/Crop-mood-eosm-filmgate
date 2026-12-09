@@ -3613,6 +3613,7 @@ static uint32_t NewClearVal   = 0; // new clear value, should be same as width f
 
 static int GetShiftValue_base();
 static int slim_film_active_readout(void);
+int crop_rec_film_display_format();
 
 /* V10 screen centring: the picture moved (film_screen_nudges), and what was moved, for mlv_lite's frame line
  * (720 x 480 layer px) */
