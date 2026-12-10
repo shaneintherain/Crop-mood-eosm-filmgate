@@ -299,7 +299,6 @@ static int audio_tc_mode(void)
 extern int StartASIFDMAADC(void *, uint32_t, void *, uint32_t, void (*)(), uint32_t);
 extern int SetNextASIFADCBuffer(void *, uint32_t);
 extern int StopASIFDMAADC();
-extern void SoundDevActiveIn(uint32_t);
 extern void PowerMicAmp(uint32_t);
 extern void SetSamplingRate(int sample_rate, int unknown);
 extern int beep_playing;
