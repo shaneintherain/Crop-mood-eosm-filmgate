@@ -315,6 +315,30 @@ static volatile int tc_paused = 0;              /* mlv_snd has (or is about to h
 static volatile int tc_dma_on = 0;              /* our capture is running */
 static int tc_fed = 0;                          /* buffers fed to the decoder */
 
+/* V10 test log, ML/LOGS/TCLISTEN.LOG: each start / stop / pause, and once a second for the first
+ * 10 s after each start (buffers, levels, decoded frames).  At most 300 lines per power-on. */
+static int tc_log_lines = 0;
+static int tc_log_next_ms = 0;
+static int tc_peak_l = 0, tc_peak_r = 0;
+static void tc_log(const char * fmt, ...)
+{
+    if (tc_log_lines >= 300) return;
+    tc_log_lines++;
+    char line[160];
+    int n = snprintf(line, sizeof(line), "%7d ", get_ms_clock());
+    va_list ap;
+    va_start(ap, fmt);
+    n += vsnprintf(line + n, sizeof(line) - n - 1, fmt, ap);
+    va_end(ap);
+    if (n > (int)sizeof(line) - 2) n = sizeof(line) - 2;
+    line[n++] = '\n'; line[n] = 0;
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/TCLISTEN.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, line, n);
+    FIO_CloseFile(f);
+}
+
+
 /* ASIF callback (interrupt): buffer tc_cbr_count % 3 is full, the next one is filling: queue
  * the one after it (fed to the decoder by the task in the meantime: two buffer times) */
 static void tc_listen_cbr()
@@ -373,29 +397,6 @@ static void tc_listen_stop(void)
     tc_dec_ready = 0;
     tc_log("stop: %d buffers, ran out %s, %d ms%s", (int)tc_cbr_count, runout >= 3 ? "yes" : "NO",
            get_ms_clock() - t0, tc_paused ? " (REC)" : "");
-}
-
-/* V10 test log, ML/LOGS/TCLISTEN.LOG: each start / stop / pause, and once a second for the first
- * 10 s after each start (buffers, levels, decoded frames).  At most 300 lines per power-on. */
-static int tc_log_lines = 0;
-static int tc_log_next_ms = 0;
-static int tc_peak_l = 0, tc_peak_r = 0;
-static void tc_log(const char * fmt, ...)
-{
-    if (tc_log_lines >= 300) return;
-    tc_log_lines++;
-    char line[160];
-    int n = snprintf(line, sizeof(line), "%7d ", get_ms_clock());
-    va_list ap;
-    va_start(ap, fmt);
-    n += vsnprintf(line + n, sizeof(line) - n - 1, fmt, ap);
-    va_end(ap);
-    if (n > (int)sizeof(line) - 2) n = sizeof(line) - 2;
-    line[n++] = '\n'; line[n] = 0;
-    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/TCLISTEN.LOG");
-    if (!f) return;
-    FIO_WriteFile(f, line, n);
-    FIO_CloseFile(f);
 }
 
 /* feed the buffers completed since the last call (task) */
