@@ -5248,7 +5248,7 @@ static struct menu_entry slim_tuned_table_menu[] =
         .choices   = CHOICES("Canon", "Tuned (TEST)"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Lossless code table. Tuned: made for 12/11/10 bit, smaller files (TEST).",
+        .help      = "Lossless code tables. Tuned: 3 tables for 12/11/10 bit, picked frame by frame (TEST).",
         .help2     = "14 bit always uses Canon's. Test clips only until it is confirmed.",
     },
 };

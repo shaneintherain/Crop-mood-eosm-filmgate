@@ -131,41 +131,64 @@ int lossless_init()
 
 static uint32_t start_time = 0;
 
-/* ---- V10 (TEST): a code table for reduced bit depths ----
+/* ---- V10 (TEST): code tables for reduced bit depths ----
  * Canon's encoder codes each pixel's difference from its neighbour with a fixed table made for
  * 14-bit stills: the shortest codes go to differences of 32-63.  At 12 / 11 / 10 bit (crop_rec's
- * lower analog gain) the differences are about 4x smaller and fall where that table's codes are
- * long: a dark frame took 6.7 bits a pixel where its content needed ~3.5.  On EOS M 2.0.2,
- * TwoInTwoOutJpegPath gives the encoder its table from RAM (two 48-byte tables, one per component
- * of the two-component stream, from 0x8E0E8: 16 bytes BITS, 16 bytes HUFFVAL, 16 zero, as a JPEG
- * DHT), and the encoder writes the table it used into each frame's header (so decoders follow it).
- * With the test setting on (mlv_lite), this puts our table there before a frame is compressed and
- * Canon's back after.  Ours: Huffman code lengths from V10 test clips (dark ISO 100 / 400, a night
- * scene, highlights, that scene at 2x and 4x contrast); in those, 37 % / 22 % / 29 % smaller than
- * Canon's at 12 bit, 8 % smaller at 2x contrast, 5 % larger at 4x.  Done only when Canon's table is
- * found where expected. */
+ * lower analog gain) the differences are about 4x smaller and mostly fall where that table's codes
+ * are long.  On EOS M 2.0.2, TwoInTwoOutJpegPath gives the encoder its table from RAM (two 48-byte
+ * tables, one per component of the two-component stream, from 0x8E0E8: 16 bytes BITS, 16 bytes
+ * HUFFVAL, 16 zero, as a JPEG DHT), and the encoder writes the table it used into each frame's
+ * header, so decoders follow it (V10 test: Canon / tuned clips of one scene decoded the same; the
+ * tuned one 7.0 % smaller, as computed).
+ * Which table suits depends on the picture: the less detail (or noise), the smaller the
+ * differences.  So there are three, and each frame uses the one the last frame's size points to
+ * (bits a pixel with the table it had; switch points from the V10 test clips, with some overlap
+ * so it does not flip back and forth):
+ *   A  dark / low detail       (dark ISO 100 / 400 ~44 % smaller than Canon, night scene 20 %, highlights 30 %)
+ *   B  ordinary scenes         (lit indoor scene 9 % smaller; at 2x its contrast 1 %)
+ *   C  Canon's, for very detailed or noisy pictures (where it is best)
+ * Each frame is coded with one table and carries it, so a switch never breaks a frame; a frame
+ * after a sudden change of scene may be up to ~20 % larger than it could be, once. */
 static int tuned_table_on = 0;
-void lossless_set_tuned_table(int on) { tuned_table_on = on; }
+static int tuned_choice = 1;            /* 0 = A, 1 = B, 2 = C (Canon's) */
+void lossless_set_tuned_table(int on) { tuned_table_on = on; tuned_choice = 1; }
 
 static const uint8_t canon_table_bits[16] = { 0, 1, 4, 2, 3, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0 };
-static const uint8_t tuned_table[48] =
+static const uint8_t tuned_tables[2][48] =
 {
-    /* BITS: codes of length 1..16 */
-    0x00, 0x02, 0x02, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00,
-    /* HUFFVAL: difference categories, shortest code first (2, 3: 2 bits; 1, 4: 3; 0, 5, 6: 4 ...) */
-    0x02, 0x03, 0x01, 0x04, 0x00, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0E, 0x0D, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    {   /* A: lengths (category 0..14) 3 2 2 2 4 5 6 7 8 9 10 11 12 14 13 */
+        0x00, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00,
+        0x01, 0x02, 0x03, 0x00, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0E, 0x0D, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    },
+    {   /* B: lengths 4 4 3 2 3 3 3 4 5 6 7 8 9 11 10 */
+        0x00, 0x01, 0x04, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x03, 0x02, 0x04, 0x05, 0x06, 0x00, 0x01, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0E, 0x0D, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    },
 };
 #define EOSM_TTL_TABLES 0x0008E0E8
 
-/* puts the tuned table in place; returns 1 if it did (and Canon's is in 'saved') */
+/* the next frame's table, from this frame's size (bits a pixel x 100, with the table it had) */
+static void tuned_table_next(uint32_t output_size, int pixels)
+{
+    if (pixels <= 0) return;
+    int bpp = (int) ((uint64_t) output_size * 800 / pixels);
+    if      (tuned_choice == 0 && bpp > 650) tuned_choice = 1;
+    else if (tuned_choice == 1 && bpp < 620) tuned_choice = 0;
+    else if (tuned_choice == 1 && bpp > 840) tuned_choice = 2;
+    else if (tuned_choice == 2 && bpp < 820) tuned_choice = 1;
+}
+
+/* puts the chosen table in place; returns 1 if it did (and Canon's is in 'saved') */
 static int tuned_table_swap_in(uint8_t saved[96])
 {
-    if (!tuned_table_on || !is_camera("EOSM", "2.0.2"))
+    if (!tuned_table_on || tuned_choice > 1 || !is_camera("EOSM", "2.0.2"))
         return 0;
     uint8_t * t = (uint8_t *) EOSM_TTL_TABLES;
     if (memcmp(t, canon_table_bits, 16) || memcmp(t + 48, canon_table_bits, 16))
         return 0;                               /* not Canon's table there: leave it alone */
+    const uint8_t * tuned_table = tuned_tables[tuned_choice];
     memcpy(saved, t, 96);
     memcpy(t, tuned_table, 48);
     memcpy(t + 48, tuned_table, 48);
@@ -325,6 +348,8 @@ int lossless_compress_raw_rectangle(
 
     if (tuned)
         tuned_table_swap_out(canon_tables);
+    if (tuned_table_on && !err)
+        tuned_table_next(output_size, width * height);
 
     if (verbose >= 1)
     {
