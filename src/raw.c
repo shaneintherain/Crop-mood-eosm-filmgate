@@ -228,7 +228,8 @@ int BitDepth_Analog = 14; // default bit-depth is 14
 /* V10: white levels for crop_rec's analog-gain bit depths (EOS M), from clips of a blown-out scene on
  * the user's camera.  ISO 200 and 400 clip sharply at ~5760-5880 (12), ~3900-3955 (11), ~2970-2990
  * (10); ISO 100 clips lower and more spread out (each pixel fills up a little differently):
- * ~5560-5880, ~3780-3950, ~2905-2990.  The level is put at the bottom of that spread, so clipped
+ * ~5590-5880, ~3745-3950, ~2905-2990 (inside large blown areas, 14+ px from any edge, so not lens
+ * fringing: those pixels hold still frame to frame, ~2 levels, as clipped pixels do).  The level is put at the bottom of that spread, so clipped
  * areas come out white, not pink.  ISO 200 / 400 exactly get the higher set; every other ISO (100,
  * thirds, Auto, the unmeasured 800+) the ISO 100 set, which is safe for all of them.
  * Were 5336 / 3692 / 2870 (fixed): ~0.17 stop given back at ISO 200 / 400, 0.06-0.1 stop at 100.
@@ -239,8 +240,8 @@ int raw_analog_white_level(int bits)
     switch (bits)
     {
         case 12: return hi ? 5750 : 5560;
-        case 11: return hi ? 3895 : 3780;
-        case 10: return hi ? 2965 : 2905;
+        case 11: return hi ? 3895 : 3740;
+        case 10: return hi ? 2965 : 2900;
     }
     return 0;
 }
