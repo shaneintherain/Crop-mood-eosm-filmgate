@@ -66,7 +66,9 @@ struct film_readout
  * not take changes), the Close readouts (within ~3 px, Close tour).  HDMI x is worked out from the
  * earlier build's photos and the dx changes since.  Build 48374875361 photos: every mode within 4 px
  * on both, except 1" Actual (LCD 7 low, HDMI 18 rows low) and 2/3" 4:3 on HDMI (15 left, ~24 rows low,
- * its top hidden by the Atomos bar): those two re-tuned. */
+ * its top hidden by the Atomos bar): those two re-tuned.  Build 48381265099: 2/3" 4:3 HDMI now centred
+ * across; but both are already as high as the shift goes (HDMI 1620p 0 lines, 1x3 Narrow 2; LCD 1x3
+ * Narrow nearly), so 1" stays 13 rows low on HDMI and ~5 px on the LCD, 2/3" 4:3 24 rows low on HDMI. */
 struct film_screen_nudge
 {
     short lcd_x, lcd_y;     /* + right / down, LCD px */
