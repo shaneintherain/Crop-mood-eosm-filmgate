@@ -31,7 +31,10 @@ CR=modules/crop_rec/crop_rec.c
   python3 tests/extract.py $CR function slim_readout_x10
   python3 tests/extract.py $CR function slim_crop_fps_mask
 } > "$OUT/crop_rec_menu_snippets.h"
-python3 tests/extract.py $CR function slim_film_apply > "$OUT/crop_rec_apply_snippet.h"
+{
+  python3 tests/extract.py $CR function slim_film_bit_depth
+  python3 tests/extract.py $CR function slim_film_apply
+} > "$OUT/crop_rec_apply_snippet.h"
 {
   python3 tests/extract.py $CR line     "#define STD_FPS_TIGHT_CLOCKS"
   python3 tests/extract.py $CR function std_fps_shown_x100

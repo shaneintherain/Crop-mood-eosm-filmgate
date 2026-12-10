@@ -83,7 +83,7 @@ int main(void)
                 CHECK(a->w == b->w, "format %s: frames have different widths", film_formats[f].name);
             else if (strstr(b->frame, "4:3") == NULL)
                 /* S16 2.35:1 (2.8K) is 2.5 % narrower on purpose: the room centres it on the sensor */
-                CHECK(ABS_DIFF(film_frame_desq_w(ia), film_frame_desq_w(ib)) * 100 <= film_frame_desq_w(ia) * (b->readout == FILM_RO_28K ? 3 : 1),
+                CHECK(ABS_DIFF(film_frame_desq_w(ia), film_frame_desq_w(ib)) * 100 <= film_frame_desq_w(ia) * (b->readout == FILM_RO_TALL ? 3 : 1),
                       "format %s: desqueezed widths %d and %d differ", film_formats[f].name, film_frame_desq_w(ia), film_frame_desq_w(ib));
         }
 
@@ -168,9 +168,10 @@ int main(void)
         CHECK(film_pick(FILM_RO_LARGE, 7, 5, &fr) == 7 && fr == 0, "2/3\" on Large must be its 16:9 frame (it has no other)");
         CHECK(film_pick(FILM_RO_1440, 7, 0, &fr) != 7, "2/3\" no longer uses 1440p (V10: Large)");
         /* a format that cannot use the readout is replaced by the first one that can */
-        CHECK(film_pick(FILM_RO_28K, 3, 0, &fr) == 2 && fr == 3, "2.8K from 16mm -> S16 2.35:1");
-        CHECK(film_pick(FILM_RO_28K, 9, 0, &fr) == 2 && fr == 3, "2.8K from 1/3\" -> S16 2.35:1 (the only 2.8K frame)");
-        CHECK(film_pick(FILM_RO_28K, 2, 0, &fr) == 2 && fr == 3, "S16 on 2.8K: saved 1x3 frame repaired to 2.35:1");
+        CHECK(film_pick(FILM_RO_TALL, 3, 0, &fr) == 2 && fr == 3, "Tall from 16mm -> S16 2.35:1");
+        CHECK(film_pick(FILM_RO_TALL, 9, 0, &fr) == 2 && fr == 3, "Tall from 1/3\" -> S16 2.35:1 (the only Tall frame)");
+        CHECK(film_pick(FILM_RO_TALL, 2, 0, &fr) == 2 && fr == 3, "S16 on Tall: saved 1x3 frame repaired to 2.35:1");
+        CHECK(film_pick(FILM_RO_28K, 2, 3, &fr) == -1, "2.8K is not a film format any more (S16 2.35:1 moved to Tall)");
         CHECK(film_pick(FILM_RO_1X3S, 2, 2, &fr) == 2 && fr == 2, "S16 1.85:1 (1x3) is kept on the 1x3 Short readout");
         CHECK(film_pick(FILM_RO_1X3S, 3, 2, &fr) == 3 && fr == 0, "16mm on 1x3 Short: saved 1:1 frame repaired to Actual");
         CHECK(film_pick(FILM_RO_1X3N, 3, 0, &fr) != 3, "16mm Actual is no longer on 1x3 Narrow");
@@ -206,7 +207,7 @@ int main(void)
         /* no readout is left without a format, except 3K (S16 2.35:1 moved to 2.8K) and 1280p / 2.5K
          * (their frames moved to Narrow): plain crop_rec modes again */
         for (int ro = 0; ro < FILM_RO_COUNT; ro++)
-            if (ro != FILM_RO_3K && ro != FILM_RO_1280 && ro != FILM_RO_25K)
+            if (ro != FILM_RO_3K && ro != FILM_RO_1280 && ro != FILM_RO_25K && ro != FILM_RO_28K)
                 CHECK(film_pick(ro, 0, 0, &fr) >= 0, "readout %d belongs to no format", ro);
         CHECK(film_pick(FILM_RO_3K, 2, 3, &fr) == -1, "3K is not a film format any more");
         CHECK(film_pick(FILM_RO_1280, 4, 0, &fr) == -1, "1280p is not a film format any more");

@@ -29,7 +29,7 @@
 
 /* Sensor readouts the formats are cut from (the crop_rec 1:1 / 3x3 modes).  kn/kd is the
  * scale of one readout pixel on the camera's 720x480 LCD layer (used for the black-bar frame). */
-enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_MEDIUM, FILM_RO_LARGE, FILM_RO_1X3S, FILM_RO_WIDE, FILM_RO_COUNT };
+enum { FILM_RO_3X3, FILM_RO_3K, FILM_RO_1440, FILM_RO_1280, FILM_RO_25K, FILM_RO_1X3, FILM_RO_1620, FILM_RO_28K, FILM_RO_NARROW, FILM_RO_1X3N, FILM_RO_SMALL, FILM_RO_SMALL43, FILM_RO_SMALL14, FILM_RO_MEDIUM, FILM_RO_LARGE, FILM_RO_1X3S, FILM_RO_WIDE, FILM_RO_TALL, FILM_RO_COUNT };
 
 struct film_readout
 {
@@ -268,6 +268,13 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * 1012-row frame rows 117-1129).  Preview: 2.8K's set-up, the full
                                                  * width (0.290 px a column) and 350 lines (0.290 a row), the readout
                                                  * centred on line 240 (LCD and HDMI).  Worked out, not measured */
+    { 2880, 1308, 15,  64, 1, 720, -24,    0, 0, 0, 0, 0, 0, 0, 0, 0 },
+                                                /* 1:1 Tall (FilmGate V10, S16 2.35:1): 2.8K's columns and first row
+                                                 * (dx -24 as 2.8K's), 1308 rows (3K's) so the 1204-row frame is in
+                                                 * the middle (rows 52-1256; its centre ~7 rows above the sensor's,
+                                                 * 2.8K's frame was 58).  Preview: 3K's 307 lines (15 / 64 a row,
+                                                 * 3K's measured) at 2.8K's 720 px: ~6 % squashed vertically.
+                                                 * Worked out, not measured */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -299,10 +306,12 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "Super 16 Actual",     968, 1720, "12.52x7.41mm gate (1x3: 2904x1720 desqueezed)", "1x3 Short 1072x1880", "Actual",      FILM_RO_1X3S },
     { "Super 16 16:9 Crop",  968, 1632, "Super 16 gate width, cropped to 16:9 (1x3)",    "1x3 Short 1072x1880", "16:9 Crop",   FILM_RO_1X3S },
     { "Super 16 1.85:1 Crop",968, 1568, "Super 16 gate width, cropped to 1.85:1 (1x3)",  "1x3 Short 1072x1880", "1.85:1 Crop", FILM_RO_1X3S },
+    /* V10: on its own Tall readout (2.8K's columns, 1308 rows: the frame in the middle, clear of the
+     * rows 2.8K's preview did not reach; 11-bit, crop_rec slim_film_bit_depth).  Before: */
     /* 2.35:1 from the 2.8K readout: 2832x1204 (the readout gives 1206 rows; uncompressed needs a multiple
      * of 4).  12.18 mm wide, 97 % of the 12.52 mm gate and 2.5 % narrower than Actual, so the window can
      * move 24 px left to the sensor centre.  24 / 25 fps, 806 clocks per line (3K: 860) */
-    { "Super 16 2.35:1 Crop",2832,1204, "Super 16 gate width (97 %), cropped to 2.35:1","1:1 2.35:1 2880x1206 Higher", "2.35:1 Crop", FILM_RO_28K },
+    { "Super 16 2.35:1 Crop",2832,1204, "Super 16 gate width (97 %), cropped to 2.35:1","1:1 Tall 2880x1308", "2.35:1 Crop", FILM_RO_TALL },
     /* 16mm: Actual in 1x3 (792 x 3 = 2376, gate 2386), the crops at 1:1 */
     { "16mm Actual",         792, 1736, "10.26x7.49mm gate (1x3: 2376x1736 desqueezed)", "1x3 Short 1072x1880", "Actual",      FILM_RO_1X3S },
     { "16mm 16:9 Crop",     2384, 1340, "16mm gate width, cropped to 16:9",  "1:1 16:9 2560x1440", "16:9 Crop", FILM_RO_1440 },

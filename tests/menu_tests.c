@@ -21,7 +21,13 @@ static int g_preset = CROP_PRESET_3X3, crop_preset_1x1_res_menu = 3, crop_preset
 
 /* stand-in for the real mode switch (which writes the sensor settings): not under test here */
 static void slim_crop_apply_mode(void) { apply_calls++; }
-/* real slim_film_apply is extracted after this point */
+/* bit depth (slim_film_bit_depth): bit_depth_analog 0 = 14, 1 = 12, 2 = 11, 3 = 10 */
+static int bit_depth_analog = 1, film_bd_saved = -1, slim_bit_depth_ui = 2, lv_calib_resets = 0;
+#define OUTPUT_14BIT (bit_depth_analog == 0)
+#define OUTPUT_12BIT (bit_depth_analog == 1)
+#define OUTPUT_11BIT (bit_depth_analog == 2)
+static void raw_invalidate_lv_calibration(void) { lv_calib_resets++; }
+/* real slim_film_bit_depth and slim_film_apply are extracted after this point */
 #include "crop_rec_apply_snippet.h"
 
 static void set_state(int fmt, int frame)
@@ -64,7 +70,9 @@ int main(void)
 
     /* 3. leftover legacy modes are not film formats */
     slim_mode_ui = 0; slim_1x1_ar = 1; slim_unified_preset = 1;      /* 2.8K Higher */
-    CHECK(slim_film_sync() == 2 && slim_film_frame_get(2) == 3, "2.8K Higher is S16 2.35:1");
+    CHECK(slim_film_sync() == -1, "2.8K Higher is not a film format (S16 2.35:1 is on Tall)");
+    slim_mode_ui = 0; slim_1x1_ar = 12; slim_unified_preset = 0;     /* Tall */
+    CHECK(slim_film_sync() == 2 && slim_film_frame_get(2) == 3, "Tall is S16 2.35:1");
     slim_mode_ui = 0; slim_1x1_ar = 1; slim_unified_preset = 0;      /* 3K Highest */
     CHECK(slim_film_sync() == -1, "3K is not a film format any more");
     slim_mode_ui = 2; crop_preset_ar_menu = 0;                       /* 3x3 16:9 high fps */
@@ -185,6 +193,25 @@ int main(void)
     /* 4. the default install is FILM */
     slim_film_fmt = 0; slim_film_frames = 0;
     CHECK(!slim_video_standard(), "default standard is FILM");
+
+    /* 5. S16 2.35:1 records 11-bit; the other modes get the depth back; a depth set on it stays */
+    bit_depth_analog = 1; film_bd_saved = -1;
+    set_state(2, 3); slim_film_apply(2);
+    CHECK(bit_depth_analog == 2 && slim_bit_depth_ui == 1, "S16 2.35:1: 11-bit, got %d", bit_depth_analog);
+    set_state(3, 0); slim_film_apply(3);
+    CHECK(bit_depth_analog == 1 && film_bd_saved == -1, "16mm after S16 2.35:1: 12-bit back, got %d", bit_depth_analog);
+    bit_depth_analog = 0;
+    set_state(2, 3); slim_film_apply(2);
+    set_state(2, 0); slim_film_apply(2);
+    CHECK(bit_depth_analog == 0, "S16 Actual after S16 2.35:1: 14-bit back, got %d", bit_depth_analog);
+    bit_depth_analog = 3;
+    set_state(2, 3); slim_film_apply(2);
+    CHECK(bit_depth_analog == 3 && film_bd_saved == -1, "S16 2.35:1 leaves 10-bit alone, got %d", bit_depth_analog);
+    bit_depth_analog = 1;
+    set_state(2, 3); slim_film_apply(2);
+    bit_depth_analog = 1;                       /* chosen on S16 2.35:1 */
+    set_state(3, 0); slim_film_apply(3);
+    CHECK(bit_depth_analog == 1 && film_bd_saved == -1, "a depth chosen on S16 2.35:1 stays, got %d", bit_depth_analog);
 
     printf("menu_tests: %d checks, %d failed\n", checks, failures);
     return failures != 0;
