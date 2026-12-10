@@ -450,9 +450,10 @@ static void tc_listen_task(void * unused)
 {
     tc_sem = create_named_semaphore("tc_listen", 1);
 
-    /* not while the camera is still starting up (modules, Live View, the crop mode) */
-    while (get_ms_clock() < 10000)
-        msleep(500);
+    /* not in the first 2 s after power-on (was 10 s; the start-up problem it was meant for was the
+     * capture running into the shutdown, fixed there) */
+    while (get_ms_clock() < 2000)
+        msleep(100);
 
     TASK_LOOP
     {
