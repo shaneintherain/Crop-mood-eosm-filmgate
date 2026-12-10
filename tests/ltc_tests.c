@@ -73,9 +73,10 @@ static int run(const char*name, cfg_t c, int decoder_fps_x1000, int stereo, int 
         }
     }
     int expect_start = ((1*60+12)*60+44)*c.nominal+5;
-    printf("%-44s frames_ok=%4u of %d  first=%s  bad_steps=%d  last=%02d:%02d:%02d:%02d\n", name, t.frames_ok, nframes,
-           (first_h>=expect_start && first_h<=expect_start+3)?"ok":"WRONG", bad, t.h,t.m,t.s,t.f);
-    return (t.frames_ok >= (unsigned)(nframes-3) && bad==0 && first_h>=expect_start && first_h<=expect_start+3)?0:1;
+    printf("%-44s frames_ok=%4u of %d  first=%s  bad_steps=%d  last=%02d:%02d:%02d:%02d  fps_seen=%d\n", name, t.frames_ok, nframes,
+           (first_h>=expect_start && first_h<=expect_start+3)?"ok":"WRONG", bad, t.h,t.m,t.s,t.f, t.fps_seen);
+    return (t.frames_ok >= (unsigned)(nframes-3) && bad==0 && first_h>=expect_start && first_h<=expect_start+3
+            && t.fps_seen == c.nominal)?0:1;
 }
 
 int main(){

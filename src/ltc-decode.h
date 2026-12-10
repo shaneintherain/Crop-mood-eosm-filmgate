@@ -32,6 +32,11 @@ typedef struct
     uint32_t frames_ok;         /* number of valid frames decoded since init */
     uint32_t total;             /* samples fed since init */
     uint32_t last_ok;           /* value of 'total' when the last valid frame completed */
+
+    /* frame rate of the timecode itself: the frames in one whole second (frame 0 to the last
+     * before the next second starts), once two whole seconds in a row agree; 0 = not known yet */
+    int fps_seen;
+    int cur_s, cur_maxf, cur_from0, cur_count, prev_whole;
 } ltc_t;
 
 static inline void ltc_init(ltc_t * t, int rate, int fps_x1000)
@@ -42,6 +47,30 @@ static inline void ltc_init(ltc_t * t, int rate, int fps_x1000)
     if (fps_x1000 < 8000 || fps_x1000 > 60000) fps_x1000 = 24000;
     /* samples per bit = rate / (fps * 80), kept x16: rate * 16 * 1000 / (fps_x1000 * 80) */
     t->bitlen_x16 = rate * 200 / fps_x1000;
+    t->cur_s = -1;
+}
+
+/* a valid frame: count the frames of each second, for fps_seen */
+static inline void ltc_count_rate(ltc_t * t, int s, int f)
+{
+    if (s == t->cur_s && f == t->cur_maxf + 1)
+    {
+        t->cur_maxf = f;
+        t->cur_count++;
+        return;
+    }
+    /* a new second, straight after the last frame of the one before: that one is whole if it
+     * started at frame 0 and no frame went missing */
+    int whole = 0;
+    if (f == 0 && t->cur_s >= 0 && s == (t->cur_s + 1) % 60 && t->cur_from0 && t->cur_count == t->cur_maxf + 1)
+        whole = t->cur_maxf + 1;
+    if (whole && whole == t->prev_whole)
+        t->fps_seen = whole;
+    t->prev_whole = whole;
+    t->cur_s = s;
+    t->cur_maxf = f;
+    t->cur_from0 = (f == 0);
+    t->cur_count = 1;
 }
 
 /* one complete 80-bit frame is in t->bits: pick it apart */
@@ -63,6 +92,7 @@ static inline void ltc_frame_done(ltc_t * t)
 
     t->f = f; t->s = s; t->m = m; t->h = h;
     t->drop = b[10];
+    ltc_count_rate(t, s, f);
     t->frames_ok++;
     t->last_ok = t->total;
 }

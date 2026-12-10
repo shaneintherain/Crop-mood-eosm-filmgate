@@ -131,13 +131,15 @@ struct audio_level *get_audio_levels(void)
  *
  * "Timecode In" (Audio menu): 0 = camera mics (normal meters), 1 = timecode on the left
  * channel, 2 = timecode on the right channel.  In timecode mode the meters in the top bar
- * are replaced by a "TC" label, and while recording by the timecode read from the audio
- * the recorder (mlv_snd) is capturing.  Nothing is captured while not recording: the
- * "TC" label only uses the level Canon already reports.  After a take, the last valid
- * timecode stays up (dimmed) until the next REC.
+ * are replaced by the timecode read from the audio: while recording from what the recorder
+ * (mlv_snd) captures; in standby (V10) from a small capture of our own, the standby
+ * listener, which stops before the recorder starts its own and starts again after the take
+ * (audio_tc_listen_pause / _resume, called by mlv_snd).  Without Live View (or with the
+ * listener off) the top bar shows "TC", or the last take's end (dimmed) after a take.
  *
  *   cream  = level fine         orange = peak near full scale (held for 1 s)
- *   blue   = level very low     red    = recording, but no valid timecode for 1 s
+ *   blue   = level very low     red    = no valid timecode for 1 s (standby or recording)
+ *   yellow = the timecode's own frame rate is not the camera's (e.g. 25 on a 23.976 camera)
  * ------------------------------------------------------------------------------------ */
 static CONFIG_INT("audio.tc.input", audio_tc_input, 0);
 
@@ -157,7 +159,30 @@ static int tc_was_recording = 0;
 static volatile int tc_last_valid = 0;
 static volatile int tc_last_h, tc_last_m, tc_last_s, tc_last_f;
 
-/* called by mlv_snd for every audio buffer it records (a task, not an interrupt) */
+/* standby listener state (the listener itself is further down) */
+static volatile int tc_listening = 0;       /* capturing in standby now */
+static volatile int tc_listen_since = 0;    /* ms: when it started */
+static int tc_fps_warned = 0;               /* the frame rate warning shown for this rate */
+
+/* the camera's rate as a timecode rate (24, 25, 30), or 0 when there is none (18, 48, ...) */
+static int audio_tc_camera_rate(void)
+{
+    int f = fps_get_current_x1000();
+    if (f > 23900 && f < 24100) return 24;
+    if (f > 24900 && f < 25100) return 25;
+    if (f > 29900 && f < 30100) return 30;
+    return 0;
+}
+
+/* 1 when the timecode's own frame rate is known and is not the camera's */
+static int audio_tc_rate_mismatch(const ltc_t * t)
+{
+    int cam = audio_tc_camera_rate();
+    return cam && t->fps_seen && t->fps_seen != cam;
+}
+
+/* called by mlv_snd for every audio buffer it records (a task, not an interrupt), and by the
+ * standby listener */
 void audio_tc_feed(const int16_t * data, int bytes, int channels, int rate)
 {
     if (!audio_tc_input || !data || channels < 1 || channels > 2 || rate < 8000)
@@ -207,6 +232,20 @@ static int audio_tc_text(char * buf, int size)
     }
     tc_was_recording = rec;
 
+    if (!rec && tc_listening)
+    {
+        /* standby, listening: the live timecode, as while recording */
+        ltc_t t = tc_dec;
+        if (tc_dec_ready && (now - tc_last_feed_ms) < 1000 && ltc_recent(&t, 1000))
+        {
+            snprintf(buf, size, "%02d:%02d:%02d:%02d", t.h, t.m, t.s, t.f);
+            if (level_color != COLOR_CREAM) return level_color;
+            return audio_tc_rate_mismatch(&t) ? COLOR_YELLOW : COLOR_CREAM;
+        }
+        snprintf(buf, size, (now - tc_listen_since) < AUDIO_TC_GRACE ? "TC" : "--:--:--:--");
+        return (now - tc_listen_since) < AUDIO_TC_GRACE ? level_color : COLOR_RED;
+    }
+
     if (!rec)
     {
         if (tc_last_valid)
@@ -224,7 +263,8 @@ static int audio_tc_text(char * buf, int size)
     if (tc_dec_ready && (now - tc_last_feed_ms) < 1000 && ltc_recent(&t, 1000))
     {
         snprintf(buf, size, "%02d:%02d:%02d:%02d", t.h, t.m, t.s, t.f);
-        return level_color;
+        if (level_color != COLOR_CREAM) return level_color;
+        return audio_tc_rate_mismatch(&t) ? COLOR_YELLOW : COLOR_CREAM;
     }
 
     snprintf(buf, size, "--:--:--:--");
@@ -243,6 +283,184 @@ static int audio_sound_recording_on(void)
 static int audio_tc_mode(void)
 {
     return audio_tc_input && audio_sound_recording_on();
+}
+
+/* ---- standby listener (V10): timecode before REC ----
+ *
+ * While timecode mode is on, in movie mode with Live View running and raw video on, and not
+ * recording, capture the audio input as the recorder does (48 kHz, 16 bit stereo, mlv_snd's
+ * set-up) into three 50 ms buffers and feed it to the timecode decoder.  The camera has one
+ * audio input: mlv_snd calls audio_tc_listen_pause() before it starts capturing for a take
+ * (it waits until the listener has stopped) and audio_tc_listen_resume() after its own
+ * capture has stopped.  Stopping: the callback stops queueing buffers, and once the
+ * capture has run out (two callbacks) StopASIFDMAADC(), as mlv_snd stops.  If no buffer
+ * arrives for 0.6 s while listening (something else took the input: a beep, Canon), the
+ * listener stops and starts again. */
+extern int StartASIFDMAADC(void *, uint32_t, void *, uint32_t, void (*)(), uint32_t);
+extern int SetNextASIFADCBuffer(void *, uint32_t);
+extern int StopASIFDMAADC();
+extern void SoundDevActiveIn(uint32_t);
+extern void PowerMicAmp(uint32_t);
+extern void SetSamplingRate(int sample_rate, int unknown);
+extern int beep_playing;
+
+#define TC_LISTEN_RATE      48000
+#define TC_LISTEN_BYTES     (TC_LISTEN_RATE * 2 * 2 / 20)  /* 50 ms of 16-bit stereo: 9600 */
+#define TC_LISTEN_BUFS      3
+
+static int16_t * tc_buf[TC_LISTEN_BUFS];
+static volatile uint32_t tc_cbr_count = 0;      /* buffers completed since the start */
+static volatile int tc_cbr_ms = 0;              /* when the last one completed */
+static volatile int tc_stop_req = 0;            /* 1: stop queueing; 2, 3: callbacks since */
+static volatile int tc_paused = 0;              /* mlv_snd has (or is about to have) the input */
+static volatile int tc_dma_on = 0;              /* our capture is running */
+static int tc_fed = 0;                          /* buffers fed to the decoder */
+
+/* ASIF callback (interrupt): buffer tc_cbr_count % 3 is full, the next one is filling: queue
+ * the one after it (fed to the decoder by the task in the meantime: two buffer times) */
+static void tc_listen_cbr()
+{
+    if (tc_stop_req)
+    {
+        if (tc_stop_req < 3) tc_stop_req++;
+        return;
+    }
+    tc_cbr_count++;
+    tc_cbr_ms = get_ms_clock();
+    SetNextASIFADCBuffer(tc_buf[(tc_cbr_count + 1) % TC_LISTEN_BUFS], TC_LISTEN_BYTES);
+}
+
+static void tc_listen_start(void)
+{
+    if (tc_dma_on) return;
+    for (int i = 0; i < TC_LISTEN_BUFS; i++)
+        if (!tc_buf[i] && !(tc_buf[i] = fio_malloc(TC_LISTEN_BYTES)))
+            return;
+
+    /* as mlv_snd_prepare_audio() and mlv_snd_cbr_started() */
+    SoundDevActiveIn(0);
+    PowerMicAmp(0);
+    SetSamplingRate(TC_LISTEN_RATE, 0);
+    MEM(0xC092011C) = 6;            /* 16 bit stereo */
+    audio_configure(1);
+
+    tc_stop_req = 0;
+    tc_cbr_count = 0;
+    tc_fed = 0;
+    tc_cbr_ms = get_ms_clock();
+    tc_dec_ready = 0;               /* the decoder starts fresh */
+    tc_dma_on = 1;
+    StartASIFDMAADC(tc_buf[0], TC_LISTEN_BYTES, tc_buf[1], TC_LISTEN_BYTES, tc_listen_cbr, 0);
+    tc_listen_since = get_ms_clock();
+    tc_listening = 1;
+}
+
+static void tc_listen_stop(void)
+{
+    if (!tc_dma_on) return;
+    tc_listening = 0;
+    tc_stop_req = 1;
+    /* let the queued buffers run out (2 x 50 ms), as mlv_snd does before StopASIFDMAADC */
+    for (int i = 0; i < 30 && tc_stop_req < 3; i++)
+        msleep(10);
+    StopASIFDMAADC();
+    audio_configure(1);
+    tc_dma_on = 0;
+    tc_dec_ready = 0;
+}
+
+/* feed the buffers completed since the last call (task) */
+static void tc_listen_feed(void)
+{
+    uint32_t done = tc_cbr_count;
+    if (done - tc_fed > TC_LISTEN_BUFS - 1)
+        tc_fed = done - (TC_LISTEN_BUFS - 1);   /* fell behind: skip what may be refilled */
+    while (tc_fed != (int)done)
+    {
+        const int16_t * b = (const int16_t *) UNCACHEABLE(tc_buf[tc_fed % TC_LISTEN_BUFS]);
+        audio_tc_feed(b, TC_LISTEN_BYTES, 2, TC_LISTEN_RATE);
+        tc_fed++;
+    }
+}
+
+static int tc_listen_wanted(void)
+{
+    return audio_tc_mode() && lv && !LV_PAUSED && is_movie_mode() && raw_lv_is_enabled()
+        && NOT_RECORDING && !tc_paused && !beep_playing;
+}
+
+/* the frame rate warning, once per rate seen */
+static void tc_listen_check_rate(void)
+{
+    ltc_t t = tc_dec;
+    if (!tc_dec_ready || !ltc_recent(&t, 1000))
+        return;
+    if (!audio_tc_rate_mismatch(&t))
+    {
+        if (t.fps_seen) tc_fps_warned = 0;  /* matches now: warn again if it changes */
+        return;
+    }
+    if (tc_fps_warned == t.fps_seen)
+        return;
+    tc_fps_warned = t.fps_seen;
+    int cam = fps_get_current_x1000();
+    NotifyBox(4000, "Timecode is %d fps, camera %d.%03d", t.fps_seen, cam / 1000, cam % 1000);
+}
+
+static struct semaphore * tc_sem = NULL;     /* start / stop / pause one at a time */
+static int tc_paused_ms = 0;
+
+static void tc_listen_task(void * unused)
+{
+    tc_sem = create_named_semaphore("tc_listen", 1);
+
+    TASK_LOOP
+    {
+        msleep(tc_dma_on ? 40 : 200);
+
+        /* a pause that no take followed (recording did not start): give up after 5 s */
+        if (tc_paused && NOT_RECORDING && get_ms_clock() - tc_paused_ms > 5000)
+            tc_paused = 0;
+
+        take_semaphore(tc_sem, 0);
+        if (tc_listen_wanted())
+        {
+            if (!tc_dma_on)
+            {
+                tc_listen_start();
+                continue;
+            }
+            tc_listen_feed();
+            tc_listen_check_rate();
+            /* nothing for 0.6 s: something else took the input; start again */
+            if (get_ms_clock() - tc_cbr_ms > 600)
+                tc_listen_stop();
+        }
+        else if (tc_dma_on)
+        {
+            tc_listen_stop();
+        }
+        give_semaphore(tc_sem);
+    }
+}
+
+TASK_CREATE("tc_listen_task", tc_listen_task, 0, 0x1a, 0x1000);
+
+/* mlv_snd: before its own capture starts.  Returns once the listener has stopped (~0.1 s). */
+void audio_tc_listen_pause(void)
+{
+    tc_paused_ms = get_ms_clock();
+    tc_paused = 1;
+    if (!tc_sem) return;            /* the task has not started: nothing to stop */
+    take_semaphore(tc_sem, 0);
+    tc_listen_stop();
+    give_semaphore(tc_sem);
+}
+
+/* mlv_snd: its own capture has stopped */
+void audio_tc_listen_resume(void)
+{
+    tc_paused = 0;
 }
 
 // from linux snd_soc_update_bits()
@@ -1032,7 +1250,7 @@ static MENU_UPDATE_FUNC(audio_tc_update)
         MENU_SET_HELP("Needs Sound Recording ON. Timecode is read from the recorded audio.");
     }
     else if (audio_tc_input)
-        MENU_SET_HELP("Top bar: TC before REC, live timecode while recording, last take's end (dim) after.");
+        MENU_SET_HELP("Top bar: live timecode in standby (Live View) and while recording.");
 }
 
 static struct menu_entry audio_tc_menus[] = {
@@ -1044,8 +1262,8 @@ static struct menu_entry audio_tc_menus[] = {
         .icon_type  = IT_DICE,   /* always enabled: value 0 (OFF) must not grey the row */
         .edit_mode  = EM_INLINE_ADJUST,
         .update     = audio_tc_update,
-        .help       = "Timecode on one audio channel (e.g. Deity TC-1). Shows while recording.",
-        .help2      = "Orange = level too hot, blue = too low, red = no timecode while recording.",
+        .help       = "Timecode on one audio channel (e.g. Deity TC-1). Shows in standby and while recording.",
+        .help2      = "Orange = too hot, blue = too low, red = no timecode, yellow = not the camera's fps.",
     },
 };
 
