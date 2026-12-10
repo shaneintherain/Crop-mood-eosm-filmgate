@@ -62,6 +62,10 @@ extern void SetSamplingRate(int sample_rate, int channels);
 extern uint64_t get_us_clock();
 /* core (audio-common.c): reads timecode from the audio when "Timecode In" is on; harmless otherwise */
 extern WEAK_FUNC(ret_0) void audio_tc_feed(const int16_t *data, int bytes, int channels, int rate);
+/* core (V10): the standby timecode listener uses the audio input before REC; it is stopped
+ * before our capture starts and may start again after ours has stopped */
+extern WEAK_FUNC(ret_0) void audio_tc_listen_pause(void);
+extern WEAK_FUNC(ret_0) void audio_tc_listen_resume(void);
 
 extern void mlv_rec_get_slot_info(int32_t slot, uint32_t *size, void **address);
 extern int32_t mlv_rec_get_free_slot();
@@ -513,6 +517,7 @@ static void mlv_snd_cbr_starting(uint32_t event, void *ctx, mlv_hdr_t *hdr)
     
     /* recording is about to start, everything was set up there, now it is our turn */
     trace_write(trace_ctx, "mlv_snd_cbr_starting: starting mlv_snd");
+    audio_tc_listen_pause();    /* the input is ours from here (waits until the listener has stopped) */
     mlv_snd_start();
     mlv_snd_queue_wavi();
     mlv_snd_alloc_buffers();
@@ -589,6 +594,7 @@ static void mlv_snd_cbr_stopping(uint32_t event, void *ctx, mlv_hdr_t *hdr)
     mlv_snd_stop();
 
     mlv_snd_state = MLV_SND_STATE_IDLE;
+    audio_tc_listen_resume();
 }
 
 static void mlv_snd_cbr_stopped(uint32_t event, void *ctx, mlv_hdr_t *hdr)
@@ -601,6 +607,7 @@ static void mlv_snd_cbr_stopped(uint32_t event, void *ctx, mlv_hdr_t *hdr)
     trace_write(trace_ctx, "mlv_snd_cbr_stopped: seems recording aborted during setup");
     mlv_snd_stop();
     mlv_snd_state = MLV_SND_STATE_IDLE;
+    audio_tc_listen_resume();
 }
 
 

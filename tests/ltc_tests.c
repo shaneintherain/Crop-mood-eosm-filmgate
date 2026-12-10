@@ -73,9 +73,12 @@ static int run(const char*name, cfg_t c, int decoder_fps_x1000, int stereo, int 
         }
     }
     int expect_start = ((1*60+12)*60+44)*c.nominal+5;
-    printf("%-44s frames_ok=%4u of %d  first=%s  bad_steps=%d  last=%02d:%02d:%02d:%02d\n", name, t.frames_ok, nframes,
-           (first_h>=expect_start && first_h<=expect_start+3)?"ok":"WRONG", bad, t.h,t.m,t.s,t.f);
-    return (t.frames_ok >= (unsigned)(nframes-3) && bad==0 && first_h>=expect_start && first_h<=expect_start+3)?0:1;
+    int want_x100 = c.nominal == 24 ? (c.fps_real < 23.988 ? 2398 : 2400) :
+                    c.nominal == 30 ? (c.fps_real < 29.985 ? 2997 : 3000) : c.nominal * 100;
+    printf("%-44s frames_ok=%4u of %d  first=%s  bad_steps=%d  last=%02d:%02d:%02d:%02d  fps_seen=%d  rate=%d (%d)\n", name, t.frames_ok, nframes,
+           (first_h>=expect_start && first_h<=expect_start+3)?"ok":"WRONG", bad, t.h,t.m,t.s,t.f, t.fps_seen, t.rate_x1000, ltc_rate_x100(&t));
+    return (t.frames_ok >= (unsigned)(nframes-3) && bad==0 && first_h>=expect_start && first_h<=expect_start+3
+            && t.fps_seen == c.nominal && ltc_rate_x100(&t) == want_x100)?0:1;
 }
 
 int main(){
@@ -86,6 +89,9 @@ int main(){
     c=base; c.fps_real=23.983; fail+=run("23.983 fps (camera clock)", c, 23983,0,2002);
     c=base; c.fps_real=25; c.nominal=25; fail+=run("25 fps tc, decoder hint 24 (mismatch)", c, 24000,0,2000);
     c=base; c.fps_real=30; c.nominal=30; fail+=run("30 fps tc, decoder hint 24", c, 24000,0,2000);
+    c=base; c.fps_real=29.97; c.nominal=30; fail+=run("29.97 fps tc (30 frame labels)", c, 24000,0,2000);
+    c=base; c.fps_real=24.0*1.0001; fail+=run("24 fps tc, audio clock 100 ppm off", c, 24000,0,2000);
+    c=base; c.fps_real=23.976*0.9999; fail+=run("23.976 fps tc, audio clock 100 ppm off", c, 24000,0,2000);
     c=base; c.invert=1; fail+=run("inverted polarity", c, 24000,0,2000);
     c=base; c.dc=4000; fail+=run("DC offset 4000", c, 24000,0,2000);
     c=base; c.amp=900; c.noise=250; fail+=run("low level 900 + noise 250", c, 24000,0,2000);
