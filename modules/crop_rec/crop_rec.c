@@ -6004,35 +6004,6 @@ static void slim_crop_clamp_fps(void)
 }
 
 /* Point the crop settings at the readout of a Film Format's current Frame choice */
-/* V10: S16 2.35:1 (Tall) records 11-bit: at 12 its 2832x1204 frame was at the card's limit.  The depth
- * it replaced (12 or 14) is kept (saved, so it survives a restart) and comes back with the next mode.
- * A depth chosen while on S16 2.35:1 stays. */
-CONFIG_INT("crop.film_bd_saved", film_bd_saved, -1);
-static void slim_film_bit_depth(int ro)
-{
-    int prev = bit_depth_analog;
-    if (ro == FILM_RO_TALL)
-    {
-        if (OUTPUT_14BIT || OUTPUT_12BIT)
-        {
-            film_bd_saved = bit_depth_analog;
-            bit_depth_analog = 2;                   /* 11-bit */
-        }
-    }
-    else if (film_bd_saved >= 0)
-    {
-        if (OUTPUT_11BIT)
-            bit_depth_analog = COERCE(film_bd_saved, 0, 3);
-        film_bd_saved = -1;
-    }
-    if (bit_depth_analog != prev)
-    {
-        static const int ui[] = { 3, 2, 1, 0 };     /* bit_depth_analog -> slim_bit_depth_ui */
-        slim_bit_depth_ui = ui[COERCE(bit_depth_analog, 0, 3)];
-        raw_invalidate_lv_calibration();
-    }
-}
-
 static void slim_film_apply(int fmt)
 {
     fmt = COERCE(fmt, 0, FILM_FORMAT_COUNT - 1);
@@ -6060,7 +6031,6 @@ static void slim_film_apply(int fmt)
         case FILM_RO_TALL:    slim_mode_ui = 0; slim_1x1_ar = 12; break;     /* Tall 2880x1308 (S16 2.35:1) */
         default:           slim_mode_ui = 0; slim_1x1_ar = 4; break;         /* 1620p 4:3 */
     }
-    slim_film_bit_depth(film_frames[film_frame_index(fmt, slim_film_frame_get(fmt))].readout);
     slim_crop_apply_mode();
 }
 

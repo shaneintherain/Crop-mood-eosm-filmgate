@@ -83,6 +83,7 @@ static const struct film_screen_nudge film_screen_nudges[FILM_RO_COUNT] __attrib
     [FILM_RO_WIDE]  = {  0, -23, 12, -26 },    /* 16mm 2.35 */
     [FILM_RO_LARGE] = {  0, -17, 16, -17 },    /* 2/3" 16:9 */
     [FILM_RO_1620]  = { 12, -11, 44, -17 },    /* 2/3" 4:3 */
+    [FILM_RO_TALL]  = {  4,   0, 12,   0 },    /* S16 2.35:1: first Tall build 4 px (LCD) / 13 px (HDMI) left, centred down */
 };
 
 /* V10 centring, second pass (Kill Global Draw Wide tour, both runs within 1 px): mlv_lite starts the
@@ -274,7 +275,8 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * the middle (rows 52-1256; its centre ~7 rows above the sensor's,
                                                  * 2.8K's frame was 58).  Preview: 3K's 307 lines (15 / 64 a row,
                                                  * 3K's measured) at 2.8K's 720 px: ~6 % squashed vertically.
-                                                 * Worked out, not measured */
+                                                 * First test: the whole frame shows (no strip), frame lines on the
+                                                 * picture, centred top to bottom on both outputs */
 };
 
 /* One recording window.  Index 0 is OFF (no film window). */
@@ -307,7 +309,7 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "Super 16 16:9 Crop",  968, 1632, "Super 16 gate width, cropped to 16:9 (1x3)",    "1x3 Short 1072x1880", "16:9 Crop",   FILM_RO_1X3S },
     { "Super 16 1.85:1 Crop",968, 1568, "Super 16 gate width, cropped to 1.85:1 (1x3)",  "1x3 Short 1072x1880", "1.85:1 Crop", FILM_RO_1X3S },
     /* V10: on its own Tall readout (2.8K's columns, 1308 rows: the frame in the middle, clear of the
-     * rows 2.8K's preview did not reach; 11-bit, crop_rec slim_film_bit_depth).  Before: */
+     * rows 2.8K's preview did not reach; no more black strip, V10 test).  Before: */
     /* 2.35:1 from the 2.8K readout: 2832x1204 (the readout gives 1206 rows; uncompressed needs a multiple
      * of 4).  12.18 mm wide, 97 % of the 12.52 mm gate and 2.5 % narrower than Actual, so the window can
      * move 24 px left to the sensor centre.  24 / 25 fps, 806 clocks per line (3K: 860) */
