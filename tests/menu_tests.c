@@ -64,7 +64,9 @@ int main(void)
 
     /* 3. leftover legacy modes are not film formats */
     slim_mode_ui = 0; slim_1x1_ar = 1; slim_unified_preset = 1;      /* 2.8K Higher */
-    CHECK(slim_film_sync() == 2 && slim_film_frame_get(2) == 3, "2.8K Higher is S16 2.35:1");
+    CHECK(slim_film_sync() == -1, "2.8K Higher is not a film format (S16 2.35:1 is on Tall)");
+    slim_mode_ui = 0; slim_1x1_ar = 12; slim_unified_preset = 0;     /* Tall */
+    CHECK(slim_film_sync() == 2 && slim_film_frame_get(2) == 3, "Tall is S16 2.35:1");
     slim_mode_ui = 0; slim_1x1_ar = 1; slim_unified_preset = 0;      /* 3K Highest */
     CHECK(slim_film_sync() == -1, "3K is not a film format any more");
     slim_mode_ui = 2; crop_preset_ar_menu = 0;                       /* 3x3 16:9 high fps */

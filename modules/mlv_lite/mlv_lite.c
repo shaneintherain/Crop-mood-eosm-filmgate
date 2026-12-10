@@ -773,7 +773,9 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
     int top_margin  = (raw_info.active_area.y1 + 1) & ~1;
     int cx = left_margin + (max_res_x - res_x) / 2;
     int cy = top_margin  + (max_res_y - res_y) / 2;
-    int off_x = COERCE(cx + ro->dx, left_margin, raw_info.active_area.x2 - res_x) - cx;
+    /* and as the recording starts it: on a multiple of 8 columns (raw_video_rec_task, (skip_x + 7) & ~7),
+     * up to 7 columns right of skip_x (V10 master chart: 12 sensor px on A35, S16 and 1") */
+    int off_x = ((COERCE(cx + ro->dx, left_margin, raw_info.active_area.x2 - res_x) + 7) & ~7) - cx;
     int off_y = COERCE(cy + ro->dy, top_margin,  raw_info.active_area.y2 - res_y) - cy;
     dy_rows += off_y;
 
@@ -782,10 +784,30 @@ static int film_frame_rect_res(int f, int res_x, int res_y, int * x, int * y, in
     if (film_frames[f].readout == FILM_RO_WIDE && (is_LCD_Output() || is_1080i_Full_Output()))
         pic_x = -FILM_WIDE_PREVIEW_LEFT_PX;
 
-    *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw + pic_x);
-    *y = N2BM_Y(cy_line - nh / 2 + dy_rows * kn / kd);
+    /* V10 master chart: the measured corrections (film_frame_fixes) */
+    const struct film_frame_fix * fx = &film_frame_fixes[film_frames[f].readout];
+    int fix_t = 0, fix_b = 0, fix_x = 0;
+    if (is_LCD_Output())        { fix_t = fx->lcd_t;  fix_b = fx->lcd_b; }
+    if (is_1080i_Full_Output())
+    {
+        fix_t = fx->hdmi_t; fix_b = fx->hdmi_b;
+        /* sensor px -> readout columns (1x3 and 3x3 bin 3 columns) -> layer px */
+        int per_col = (ro->bin_x == 3 || film_frames[f].readout == FILM_RO_3X3) ? 3 : 1;
+        fix_x = fx->hdmi_dx * fit_w / (rw * per_col);
+    }
+    /* V10: crop_rec moved the picture to centre the frame on the screen (film_screen_nudges) */
+    int nud_x = 0, nud_y = 0;
+    if (is_LCD_Output() || is_1080i_Full_Output())
+        if (!crop_rec_screen_nudge(&nud_x, &nud_y)) nud_x = nud_y = 0;
+    fix_x += nud_x;
+
+    int top = cy_line - nh / 2 + dy_rows * kn / kd + nh * fix_t / 1000 + nud_y;
+    int bot = cy_line - nh / 2 + dy_rows * kn / kd + nh + nh * fix_b / 1000 + nud_y;
+
+    *x = N2BM_X(360 - nw / 2 + off_x * fit_w / rw + pic_x + fix_x);
+    *y = N2BM_Y(top);
     *w = N2BM_X(nw) - N2BM_X(0);
-    *h = N2BM_Y(nh) - N2BM_Y(0);
+    *h = N2BM_Y(bot - top) - N2BM_Y(0);
     return 1;
 }
 

@@ -99,6 +99,7 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Medium    (crop_preset_1x1_res == 12)  /* FilmGate V10 1600x1072: S8, 1/2" 16:9 */
 #define CROP_Large     (crop_preset_1x1_res == 13)  /* FilmGate V10 2080x1392: 2/3" 16:9 */
 #define CROP_Wide      (crop_preset_1x1_res == 14)  /* FilmGate V10 2480x1206: 16mm 2.35:1 */
+#define CROP_Tall      (crop_preset_1x1_res == 15)  /* FilmGate V10 2880x1308: S16 2.35:1 */
 
 
 
@@ -1091,6 +1092,13 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                     cmos_new[7] = 0xAA9;
                 }
 
+                /* Tall 2880x1308 (V10, S16 2.35:1): 2.8K's columns and first row, 102 more rows below */
+                if (CROP_Tall)
+                {
+                    cmos_new[5] = 0x280;
+                    cmos_new[7] = 0xAA9;
+                }
+
                 if (CROP_Small || CROP_Small14)     /* 1/4": the same readout */
                 {
                     cmos_new[5] = 0x44C;
@@ -2013,6 +2021,39 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
 
         YUV_HD_S_H    = 0x1050271;                            /* 2480 x 261 / 625: ~1035, as 2.8K's */
         YUV_HD_S_V    = 0x10501B8;                            /* as 2.8K */
+        YUV_HD_S_V_E  = 0;
+        Black_Bar     = 2;
+
+        Preview_Control = 1;
+        EDMAC_24_Redirect = 1;
+        EDMAC_9_Vertical_Change = 1;
+        Preview_Control_Basic = 0;
+    }
+
+    /* FilmGate V10 Tall 2880x1308 (S16 2.35:1): 2.8K's columns, line and frame timers, 3K's rows and
+     * its whole vertical preview set-up (Preview_V 1308, Preview_V_Recover 308, YUV_HD_S_V 0x1D4).
+     * 2.8K's preview stops ~50 rows short of its 1206-row readout, which the 1204-row frame fills (a
+     * black strip at the frame's bottom); here the frame is in the middle of 1308 rows, so the rows the
+     * preview may not reach are below it.  Changing 2.8K's own preview scale (taller or smaller) went
+     * black: the HD path wants Preview_V / YUV_HD_S_V as 2.8K's and 3K's (~2.79), which this keeps.
+     * The frame's rows are read at 2.8K's line: the same rolling shutter.  23.976 / 25 as 2.8K. */
+    if (CROP_Tall)
+    {
+        if (is_EOSM)
+        {
+            RAW_H         = 0x2F2 + reg_width;                /* as 2.8K: 2880 / 4 + 34 */
+            RAW_V         = 0x539 + reg_height;               /* 1308 + 29, as 3K */
+            TimerA        = 0x325;                            /* as 2.8K */
+            TimerB        = Framerate_24 ? 0x676 : 0x633;     /* as 2.8K (30 -> 25) */
+        }
+
+        Preview_H         = 2868;                             /* as 2.8K */
+        Preview_V         = 1308;                             /* as 3K */
+        Preview_V_Recover = 284 + 0x18;                       /* as 3K */
+        Preview_R         = 0x19000F;                         /* as 2.8K (the width) */
+
+        YUV_HD_S_H    = 0x10502D6;                            /* as 2.8K */
+        YUV_HD_S_V    = 0x10501D4;                            /* as 3K */
         YUV_HD_S_V_E  = 0;
         Black_Bar     = 2;
 
@@ -3611,7 +3652,44 @@ static uint32_t DefaultClear  = 0; // expected value which we want to patch
 static uint32_t NewShiftVal   = 0; // new shift value, trial and error
 static uint32_t NewClearVal   = 0; // new clear value, should be same as width from 0xC0F04210?
 
+static int GetShiftValue_base();
+static int slim_film_active_readout(void);
+int crop_rec_film_display_format();
+
+/* V10 screen centring: the picture moved (film_screen_nudges), and what was moved, for mlv_lite's frame line
+ * (720 x 480 layer px) */
+static int screen_nudge_x = 0, screen_nudge_y = 0;
+
+int crop_rec_screen_nudge(int * x, int * y)
+{
+    if (!Center_Preview_ON) { *x = *y = 0; return 0; }
+    *x = screen_nudge_x; *y = screen_nudge_y;
+    return 1;
+}
+
 int GetShiftValue()
+{
+    int base = GetShiftValue_base();
+    screen_nudge_x = screen_nudge_y = 0;
+    int ro = slim_film_active_readout();
+    if (ro < 0 || ro >= FILM_RO_COUNT || crop_rec_film_display_format() <= 0)
+        return base;
+    const struct film_screen_nudge * n = &film_screen_nudges[ro];
+    int line = 0, nx = 0, ny = 0;
+    if (is_LCD_Output())        { line = 1440; nx = n->lcd_x;  ny = n->lcd_y;  }
+    if (is_1080i_Full_Output()) { line = 3840; nx = n->hdmi_x; ny = n->hdmi_y; }
+    if (!line) return base;
+    nx &= ~3;                                   /* 8-byte steps */
+    if (base + 2 * nx < 0) nx = 0;
+    if (base + 2 * nx + ny * line < 0)          /* not enough room above: move up as far as there is */
+        ny = -((base + 2 * nx) / line);
+    /* layer px: LCD 1:1; HDMI 1080i 720 / 1920 across, 480 / 540 lines down */
+    screen_nudge_x = (line == 1440) ? nx : (nx * 720 + (nx < 0 ? -960 : 960)) / 1920;
+    screen_nudge_y = (line == 1440) ? ny : (ny * 480 + (ny < 0 ? -270 : 270)) / 540;
+    return base + 2 * nx + ny * line;
+}
+
+static int GetShiftValue_base()
 {
     /* Narrow fits (LCD): lines * 1440 + 2 * pixels from the left (the 1620p rule).  The shift must be a
      * multiple of 8 bytes (4 px): 26 and 28 bytes turned the preview blue (the recording was fine);
@@ -3741,6 +3819,7 @@ int GetShiftValue()
 
             case 0:
             case 1:
+            case 15:    // Tall (S16 2.35:1): 2.8K's columns, 3K's 307-line picture (as 2.8K's)
             {
                 if (is_LCD_Output())  return 0x1F4A0;
                 if (is_480p_Output()) return 0x1B160;
@@ -3820,6 +3899,7 @@ void SetAspectRatioCorrectionValues()
             {
                 case 0:  YUV_LV_Buf = 0x13505A0; YUV_LV_S_V = 0x1050244; break; // CROP_2_5K
                 case 1:                                                         // CROP_2_8K
+                case 15:                                                        // Tall: 2.8K / 3K
                 case 2:  YUV_LV_Buf = 0x13305A0; YUV_LV_S_V = 0x1050248; break; // CROP_3K
                 case 3:  YUV_LV_Buf = 0x19505A0; YUV_LV_S_V = 0x10501BA; break; // CROP_1440p
                 case 6:  if (crop_rec_preview_fit()) { YUV_LV_Buf = 0x1C805A0; YUV_LV_S_V = 0x10501A0; }   // 456 lines: same scale as 16:9
@@ -3863,6 +3943,7 @@ void SetAspectRatioCorrectionValues()
             {
                 case 0:                                                         // CROP_2_5K
                 case 1:                                                         // CROP_2_8K
+                case 15:                                                        // Tall: 2.8K / 3K
                 case 2:                                                         // CROP_3K
                          YUV_LV_Buf = 0x1170520; YUV_LV_S_V = 0x1050282; break;
                 case 3:  YUV_LV_Buf = 0x1710520; YUV_LV_S_V = 0x10501E5; break; // CROP_1440p
@@ -3880,6 +3961,7 @@ void SetAspectRatioCorrectionValues()
             {
                 case 0:                                                         // CROP_2_5K
                 case 1:                                                         // CROP_2_8K
+                case 15:                                                        // Tall: 2.8K / 3K
                 case 2:                                                         // CROP_3K
                          YUV_LV_Buf = 0x1580CA8; YUV_LV_S_V = 0x1050209; break;
                 case 3:  YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A; break; // CROP_1440p
@@ -3911,6 +3993,7 @@ void SetAspectRatioCorrectionValues()
             {
                 case 0:                                                         // CROP_2_5K
                 case 1:                                                         // CROP_2_8K
+                case 15:                                                        // Tall: 2.8K / 3K
                 case 2:                                                         // CROP_3K
                          YUV_LV_Buf = 0x1180A50; YUV_LV_S_V = 0x1050280; break;
                 case 3:  YUV_LV_Buf = 0x1730A50; YUV_LV_S_V = 0x10501E3; break; // CROP_1440p
@@ -4150,7 +4233,7 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
         EDMAC_9_Vertical_Change = 0;
     }
 
-    if (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res == 14)    // Wide: as 2.8K
+    if (CROP_PRESET_MENU == CROP_PRESET_1X1 && (crop_preset_1x1_res == 14 || crop_preset_1x1_res == 15))    // Wide, Tall: as 2.8K
     {
         Shift_Preview = 1;
         Clear_Artifacts = 1;
@@ -4659,6 +4742,10 @@ static MENU_UPDATE_FUNC(crop_preset_1x1_res_update)
     {
         MENU_SET_HELP("2480x1206 @ 23.976 and 25 FPS (FilmGate 16mm 2.35:1)");
     }
+    if (crop_preset_1x1_res_menu == 15)
+    {
+        MENU_SET_HELP("2880x1308 @ 23.976 and 25 FPS (FilmGate S16 2.35:1)");
+    }
 }
 
 static MENU_UPDATE_FUNC(crop_preset_1x3_res_update)
@@ -4827,6 +4914,7 @@ static MENU_UPDATE_FUNC(crop_preset_ar_update)
         if (crop_preset_1x1_res_menu == 12) MENU_SET_VALUE("1.49:1"); // Medium 1600x1072
         if (crop_preset_1x1_res_menu == 13) MENU_SET_VALUE("1.49:1"); // Large 2080x1392
         if (crop_preset_1x1_res_menu == 14) MENU_SET_VALUE("2.06:1"); // Wide 2480x1206
+        if (crop_preset_1x1_res_menu == 15) MENU_SET_VALUE("2.20:1"); // Tall 2880x1308
         MENU_SET_WARNING(MENU_WARN_ADVICE, "This option doesn't work in 1:1 crop.");
     }
 }
@@ -4924,7 +5012,7 @@ static MENU_UPDATE_FUNC(crop_preset_fps_update)
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X1)
     {
-        if ((crop_preset_1x1_res_menu == 1 || crop_preset_1x1_res_menu == 3) && crop_preset_fps_menu == 2) // CROP_2_8K, CROP_1440p and 30 FPS
+        if ((crop_preset_1x1_res_menu == 1 || crop_preset_1x1_res_menu == 3 || crop_preset_1x1_res_menu == 15) && crop_preset_fps_menu == 2) // CROP_2_8K, CROP_1440p, Tall and 30 FPS
         {
             MENU_SET_VALUE("25 FPS");
             MENU_SET_WARNING(MENU_WARN_ADVICE, "30 FPS doesn't work in current preset.");
@@ -5212,6 +5300,7 @@ static int slim_film_menu_readout(void)
                 case 9: return FILM_RO_MEDIUM;
                 case 10: return FILM_RO_LARGE;
                 case 11: return FILM_RO_WIDE;
+                case 12: return FILM_RO_TALL;
             }
     }
     return -1;
@@ -5264,6 +5353,7 @@ static int slim_film_active_readout(void)
             case 12: return FILM_RO_MEDIUM;
             case 13: return FILM_RO_LARGE;
             case 14: return FILM_RO_WIDE;
+            case 15: return FILM_RO_TALL;
         }
     }
     return -1;
@@ -5407,7 +5497,7 @@ static void slim_crop_apply_3x3_from_ar(void)
 /* Map 1x1 AR (+ Preset for 2.35:1) → res index, WxH, FPS mask. */
 static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
 {
-    slim_1x1_ar = COERCE(slim_1x1_ar, 0, 11);
+    slim_1x1_ar = COERCE(slim_1x1_ar, 0, 12);
 
     if (slim_1x1_ar == 0)
     {
@@ -5452,6 +5542,14 @@ static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
         /* FILM: 23.976 / 25 / 18 (Super 8 and 8mm).  VIDEO: 23.976 / 25 / 29.97 (TimerB 0x75D = 29.977,
          * untested on this readout; the original 1280p preset never offered 30). */
         *fps_mask = slim_video_standard() ? 0x7 : 0xB;
+        slim_unified_preset = 0;
+    }
+    else if (slim_1x1_ar == 12)
+    {
+        /* Tall → 2880x1308 (FilmGate V10: S16 2.35:1).  23.976 / 25, as 2.8K */
+        *res_idx = 15;
+        *w = 2880; *h = 1308;
+        *fps_mask = 0x3;
         slim_unified_preset = 0;
     }
     else if (slim_1x1_ar == 11)
@@ -5584,6 +5682,10 @@ static void slim_crop_sync_from_backend(void)
                 break;
             case 14: /* Wide (16mm 2.35:1) */
                 slim_1x1_ar = 11;
+                slim_unified_preset = 0;
+                break;
+            case 15: /* Tall (S16 2.35:1) */
+                slim_1x1_ar = 12;
                 slim_unified_preset = 0;
                 break;
             default:
@@ -5776,6 +5878,7 @@ static int slim_line_clocks(void)
             return 0x20F + 1;                                    /* 36 fps */
         case FILM_RO_3K:   return 0x35B + 1;
         case FILM_RO_28K:                                        /* 1:1 2.8K 2.35:1 */
+        case FILM_RO_TALL:                                       /* 1:1 Tall 2880x1308: 2.8K's line */
             return (fps == 1) ? 0x325 + 1 : 0x33D + 1;           /* 23.976 snapped from 0x325 */
         case FILM_RO_1440: return 0x2DB + 1;
         case FILM_RO_1280:
@@ -5925,6 +6028,7 @@ static void slim_film_apply(int fmt)
         case FILM_RO_MEDIUM:  slim_mode_ui = 0; slim_1x1_ar = 9; break;      /* Medium 1600x1072 (S8) */
         case FILM_RO_LARGE:   slim_mode_ui = 0; slim_1x1_ar = 10; break;     /* Large 2080x1392 (2/3" 16:9) */
         case FILM_RO_WIDE:    slim_mode_ui = 0; slim_1x1_ar = 11; break;     /* Wide 2480x1206 (16mm 2.35:1) */
+        case FILM_RO_TALL:    slim_mode_ui = 0; slim_1x1_ar = 12; break;     /* Tall 2880x1308 (S16 2.35:1) */
         default:           slim_mode_ui = 0; slim_1x1_ar = 4; break;         /* 1620p 4:3 */
     }
     slim_crop_apply_mode();
@@ -6487,12 +6591,12 @@ int crop_rec_touch_get_value(int control, int slot, char *value, int size,
  * does not offer the source ratio (for example 4:3 when leaving 1x1). */
 __attribute__((unused)) static int slim_crop_current_ratio_x1000(void)
 {
-    static const int ratios_1x1[] = { 2330, 2350, 1778, 1500, 1333, 1250, 1030, 1060, 1030, 1493, 1494, 2056 };
+    static const int ratios_1x1[] = { 2330, 2350, 1778, 1500, 1333, 1250, 1030, 1060, 1030, 1493, 1494, 2056, 2202 };
     static const int ratios_1x3[] = { 1778, 2000, 2200, 2350, 2390 };
     static const int ratios_3x3[] = { 1778, 2000, 2200, 2350, 1500 };
 
     if (slim_mode_ui == 0)
-        return ratios_1x1[COERCE(slim_1x1_ar, 0, 11)];
+        return ratios_1x1[COERCE(slim_1x1_ar, 0, 12)];
     if (slim_mode_ui == 2)
         return ratios_3x3[COERCE(crop_preset_ar_menu, 0, 4)];
     return ratios_1x3[COERCE(crop_preset_ar_menu, 0, 4)];
@@ -6661,8 +6765,8 @@ static struct menu_entry crop_rec_menu[] =
                 .name       = "Preset:",   // CROP_PRESET_1X1
                 .priv       = &crop_preset_1x1_res_menu,
                 .update     = crop_preset_1x1_res_update,
-                .max        = 14,
-                .choices    = CHOICES("2.5K", "2.8K", "3K", "1440p", "1280p", "Full-Res LV", "1620p 4:3", "1920x1080p", "Narrow", "Small", "Small 4:3", "Small 1/4\"", "Medium", "Large", "Wide"),
+                .max        = 15,
+                .choices    = CHOICES("2.5K", "2.8K", "3K", "1440p", "1280p", "Full-Res LV", "1620p 4:3", "1920x1080p", "Narrow", "Small", "Small 4:3", "Small 1/4\"", "Medium", "Large", "Wide", "Tall"),
                 .help       = "Choose 1:1 preset.",
                 .shidden    = 1,
             },
@@ -8198,8 +8302,194 @@ static void ratefix_poll(void)
     }
 }
 
+/* ---- V10 Chart Tour: steps through every film / video / Crop Mood frame in front of the master charts
+ * (Wide: the large frames, calibrated on Crop Mood 3x3 3:2; Close: S8, 8mm, 1/2", 1/3", 1/4", calibrated
+ * on 1/2" 4:3), so the LCD or the HDMI recorder can record each frame line, and (Tour Clips) a 2.5 s
+ * clip of each, to check the recorded window.  Each step: apply, 4 s to settle, 6 s with its code and
+ * name on the screen (the codes are the chart's), the clip.  ML/LOGS/TOUR.LOG lists the steps and
+ * clips in order.  The menu, recording by hand or leaving LV stops it; the format is restored. ---- */
+static const unsigned char tour_wide[]  = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21, 28, 29, 30, 31, 32 };
+static const unsigned char tour_close[] = { 14, 15, 16, 17, 22, 23, 24, 25, 26, 27 };
+static int tour_menu = 0;                   /* 0 off, 1 run Wide, 2 run Close: starts when the menu closes */
+static int tour_clips = 1;
+static volatile int tour_running = 0;
+
+static void tour_write(const char * txt)
+{
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/TOUR.LOG");
+    if (!f) return;
+    FIO_WriteFile(f, txt, strlen(txt));
+    FIO_CloseFile(f);
+}
+
+/* the menu stops it at once; Live View only after 8 s without it (a switch into or out of some
+ * readouts, 1x3 for one, restarts LV: the first tours stopped there, at steps 6 and 10) */
+static int tour_no_lv_since = 0;
+static int tour_stopped(void)
+{
+    if (gui_menu_shown()) return 1;
+    if (lv) { tour_no_lv_since = 0; return 0; }
+    if (!tour_no_lv_since) tour_no_lv_since = get_ms_clock();
+    return get_ms_clock() - tour_no_lv_since > 8000;
+}
+
+/* wait ms (longer while LV is off); 0 if the tour must stop */
+static int tour_wait(int ms)
+{
+    int t0 = get_ms_clock();
+    while (get_ms_clock() - t0 < ms || !lv)
+    {
+        if (tour_stopped()) return 0;
+        msleep(50);
+    }
+    return 1;
+}
+
+/* wait until cond() or ms; returns cond() */
+static int tour_until(int (*cond)(void), int ms)
+{
+    int t0 = get_ms_clock();
+    while (!cond() && get_ms_clock() - t0 < ms) msleep(50);
+    return cond();
+}
+static int tour_rec_idle(void) { return !mlv_raw_rec_busy() && !RECORDING; }
+static int tour_rec_raw(void)  { return RECORDING_RAW; }
+static int tour_rec_ended(void) { return RECORDING_RAW || !mlv_raw_rec_busy(); }
+static int tour_rec_begun(void) { return mlv_raw_rec_busy() || RECORDING; }
+
+/* a 2.5 s clip, started and stopped with the REC key (mlv_lite); 1 recorded, 0 not, -1 stop the clips.
+ * First tours (V10): 7 of 22 clips.  After a switch mlv_lite's buffers are often not ready yet: the REC
+ * key then prepares them (several seconds, "Starting...") or gives up ("LiveView stabilizing"); the
+ * tour waited only 3 s.  Now it waits for mlv_lite to start or give up, and tries up to 3 times. */
+static int tour_clip(void)
+{
+    for (int attempt = 0; attempt < 3; attempt++)
+    {
+        if (!tour_until(tour_rec_idle, 15000)) return -1;
+        if (attempt) msleep(2000);
+        module_send_keypress(MODULE_KEY_REC);
+        tour_until(tour_rec_begun, 3000);   /* mlv_lite starts its task */
+        tour_until(tour_rec_ended, 15000);  /* recording, or it gave up */
+        if (RECORDING_RAW)
+        {
+            msleep(2500);
+            module_send_keypress(MODULE_KEY_REC);
+            if (!tour_until(tour_rec_idle, 30000)) return -1;
+            msleep(1000);
+            return 1;
+        }
+        if (RECORDING_H264 && !mlv_raw_rec_busy())
+        {
+            /* Canon's H.264 started, not raw (raw video off): stop it, no more clips */
+            msleep(1000);
+            module_send_keypress(MODULE_KEY_REC);
+            tour_until(tour_rec_idle, 10000);
+            return -1;
+        }
+        if (mlv_raw_rec_busy()) return -1;  /* still starting after 15 s: leave it alone */
+    }
+    return 0;
+}
+
+static void tour_task(void * arg)
+{
+    int kind = (int) arg;
+    const unsigned char * list = kind == 2 ? tour_close : tour_wide;
+    int n = kind == 2 ? COUNT(tour_close) : COUNT(tour_wide);
+    const char * k = kind == 2 ? "C" : "W";     /* %s printed as WWWW... on the camera: %s */
+    int fmt0 = slim_film_fmt, frames0 = slim_film_frames;
+    int clips = tour_clips, done = 0;
+    char line[128];
+    int fps = fps_get_current_x1000();
+
+    snprintf(line, sizeof(line), "=== Chart Tour %s, %d.%03d fps, clips %s\n", kind == 2 ? "CLOSE" : "WIDE",
+             fps / 1000, fps % 1000, clips ? "on" : "off");
+    tour_write(line);
+    for (int i = 0; i < n; i++)
+    {
+        int idx = list[i], fmt = -1, frame = 0;
+        for (int f = 0; f < FILM_FORMAT_COUNT; f++)
+            if (idx >= film_formats[f].first && idx < film_formats[f].first + film_formats[f].count)
+                { fmt = f; frame = idx - film_formats[f].first; }
+        if (fmt < 0) continue;
+        /* a clip may still be finishing: give it time before taking it as a recording by hand */
+        int t0 = get_ms_clock();
+        while (RECORDING && get_ms_clock() - t0 < 10000) msleep(100);
+        if (!tour_wait(0) || RECORDING)
+        {
+            snprintf(line, sizeof(line), "stopped before %s%02d: %s\n", k, i + 1,
+                     gui_menu_shown() ? "menu open" : RECORDING ? "recording" : "no Live View");
+            tour_write(line);
+            break;
+        }
+
+        slim_film_frame_set(fmt, frame);
+        slim_film_apply(fmt);
+        if (!tour_wait(4000) || (NotifyBox(6000, "%s%02d / %d   %s", k, i + 1, n, film_frames[idx].name), !tour_wait(6000)))
+        {
+            snprintf(line, sizeof(line), "stopped at %s%02d %s: %s\n", k, i + 1, film_frames[idx].name,
+                     gui_menu_shown() ? "menu open" : "no Live View for 8 s");
+            tour_write(line);
+            break;
+        }
+        NotifyBoxHide();
+
+        int r = clips ? tour_clip() : 0;
+        snprintf(line, sizeof(line), "%s%02d %s: %s\n", k, i + 1, film_frames[idx].name,
+                 r > 0 ? "clip" : r < 0 ? "clip failed, no more clips" : clips ? "no clip (did not start in 3 tries)" : "-");
+        tour_write(line);
+        if (r < 0) clips = 0;
+        done = i + 1;
+    }
+    snprintf(line, sizeof(line), "=== %d of %d steps%s\n", done, n, done < n ? " (stopped)" : "");
+    tour_write(line);
+
+    slim_film_frames = frames0;
+    slim_film_apply(fmt0);
+    NotifyBox(4000, "Chart Tour: %d of %d steps, ML/LOGS/TOUR.LOG", done, n);
+    tour_running = 0;
+}
+
+static MENU_UPDATE_FUNC(tour_update)
+{
+    MENU_SET_ENABLED(1);
+}
+
+static struct menu_entry tour_menu_entries[] =
+{
+    {
+        .name      = "Chart Tour",
+        .priv      = &tour_menu,
+        .max       = 2,
+        .choices   = CHOICES("Off", "Run Wide", "Run Close"),
+        .update    = tour_update,
+        .icon_type = IT_DICE,
+        .help      = "V10: steps through every frame in front of the master chart, when the menu closes.",
+        .help2     = "Wide 22 steps (~5 min), Close 10 (~2.5 min). The menu stops it. ML/LOGS/TOUR.LOG",
+    },
+    {
+        .name      = "Tour Clips",
+        .priv      = &tour_clips,
+        .max       = 1,
+        .choices   = CHOICES("Off", "2.5 s each"),
+        .update    = tour_update,
+        .icon_type = IT_BOOL,
+        .help      = "Chart Tour: also record a 2.5 s clip of every frame (raw video must be on).",
+    },
+};
+
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    /* V10 Chart Tour: the slim menu does not call .select, so it starts on the value, when the menu closes */
+    if (tour_menu && !tour_running && lv && !gui_menu_shown() && !RECORDING)
+    {
+        int kind = tour_menu;
+        tour_menu = 0;
+        tour_running = 1;
+        if ((uint32_t) task_create("chart_tour", 0x1e, 0x2000, tour_task, (void*) kind) & 1)
+            tour_running = 0;
+    }
+
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
     slim_photo_track();
 
@@ -9321,6 +9611,7 @@ static LVINFO_UPDATE_FUNC(crop_info)
                     if (CROP_Medium)   snprintf(buffer, sizeof(buffer), "Medium");
                     if (CROP_Large)    snprintf(buffer, sizeof(buffer), "Large");
                     if (CROP_Wide)     snprintf(buffer, sizeof(buffer), "Wide");
+                    if (CROP_Tall)     snprintf(buffer, sizeof(buffer), "Tall");
                     if (CROP_Full_Res) snprintf(buffer, sizeof(buffer), "FLV");
                     break;
                 case CROP_PRESET_1X3:
@@ -9563,7 +9854,7 @@ static unsigned int raw_info_update_cbr(unsigned int unused)
 static const struct setting_range crop_settings[] = {
     SETTING(crop_preset_index,          1,       3,      1),  /* slim: 1..3 (3x3 / 1x1 / 1x3) */
     SETTING(crop_preset_ar_menu,        0,       4,      4),
-    SETTING(crop_preset_1x1_res_menu,   0,       14,     3),
+    SETTING(crop_preset_1x1_res_menu,   0,       15,     3),
     SETTING(crop_preset_1x3_res_menu,   0,       5,      1),  /* 4: FilmGate 1x3 Narrow, 5: 1x3 Short */
     SETTING(crop_preset_3x3_res_menu,   0,       2,      2),
     SETTING(crop_preset_fps_menu,       0,       5,      0),
@@ -9656,6 +9947,13 @@ static void crop_settings_load(void)
                     COERCE((slim_film_frames >> (2 * slim_film_fmt)) & 3, 0, film_formats[slim_film_fmt].count - 1)
                    ].readout == FILM_RO_WIDE)
         crop_preset_1x1_res_menu = 14;
+    /* V10: S16 2.35:1 moved from 2.8K to Tall (2880x1308).  A config saved on it goes to Tall. */
+    if (crop_preset_index == 1 && crop_preset_1x1_res_menu == 1 &&
+        slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
+        film_frames[film_formats[slim_film_fmt].first +
+                    COERCE((slim_film_frames >> (2 * slim_film_fmt)) & 3, 0, film_formats[slim_film_fmt].count - 1)
+                   ].readout == FILM_RO_TALL)
+        crop_preset_1x1_res_menu = 15;
     /* V10: 1/2" 16:9 moved from Narrow (1600x1280) to Medium (1600x1072).  A config saved on it
      * goes to Medium, so it stays 1/2" 16:9 instead of becoming 1/2" 4:3. */
     if (crop_preset_index == 1 && crop_preset_1x1_res_menu == 8 &&
@@ -9816,6 +10114,7 @@ static unsigned int crop_rec_init()
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        menu_add("Movie", tour_menu_entries, COUNT(tour_menu_entries));    /* V10 Chart Tour */
         lvinfo_add_items(info_items, COUNT(info_items));
         return 0;
     }

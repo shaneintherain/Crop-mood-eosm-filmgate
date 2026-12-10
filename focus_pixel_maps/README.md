@@ -15,6 +15,7 @@ a new readout size need these maps:
 | `80000331_1672x1101.fpm` | 1:1 Medium (1600x1072, V10 test builds) | Super 8; 1/2" 16:9 Crop (clips from earlier builds) |
 | `80000331_2152x1421.fpm` | 1:1 Large (2080x1392, V10) | 2/3" 16:9 Crop |
 | `80000331_2552x1235.fpm` | 1:1 Wide (2480x1206, V10) | 16mm 2.35:1 Crop |
+| `80000331_2952x1337.fpm` | 1:1 Tall (2880x1308, V10) | Super 16 2.35:1 Crop |
 
 All other formats use readout sizes that MLV App already has maps for
 (download them from MLV App's Focus Pixel Map menu).
@@ -47,6 +48,9 @@ above) laid out at that size.
 
 The Wide readout (V10) starts on 1440p's columns and 2.8K's first row; its map is
 the same pattern laid out at that size, as Large's.
+
+The Tall readout (V10) is 2.8K's (same first column and row) read 1308 rows deep;
+its map is the same pattern laid out at that size.
 
 The 1x3 Short readout (V10) is 1x3 Narrow starting 120 rows lower (two repeats of
 the pattern) and 1880 rows tall, so 1x3 Narrow's map cut to its size fits it.

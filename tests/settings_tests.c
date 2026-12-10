@@ -230,6 +230,11 @@ int main(void)
     crop_preset_index = 1; crop_preset_1x1_res_menu = 3; slim_film_fmt = 3; slim_film_frames = 1 << (2 * 3);
     crop_settings_load();
     CHECK(crop_preset_1x1_res_menu == 3, "16mm 16:9 stays on 1440p, got %d", crop_preset_1x1_res_menu);
+    /* S16 2.35:1 saved on 2.8K -> Tall (15) */
+    reset_defaults();
+    crop_preset_index = 1; crop_preset_1x1_res_menu = 1; slim_film_fmt = 2; slim_film_frames = 3 << (2 * 2);
+    crop_settings_load();
+    CHECK(crop_preset_1x1_res_menu == 15, "S16 2.35:1 on 2.8K -> Tall, got %d", crop_preset_1x1_res_menu);
     /* 1/2" 16:9 saved on Narrow -> Medium (12); 1/2" 4:3 stays on Narrow (8) */
     reset_defaults();
     crop_preset_index = 1; crop_preset_1x1_res_menu = 8; slim_film_fmt = 8; slim_film_frames = 0;
