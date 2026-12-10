@@ -411,6 +411,13 @@ static int tc_listen_wanted(void)
 static void tc_listen_check_rate(void)
 {
     static int key = 0, since = 0;
+    /* x10 zoom (SET): Canon runs the preview at 29.97 there, not the recording rate: no check, and
+     * the 3 s start again after it (the first timecode build warned in x10) */
+    if (lv_dispsize != 1)
+    {
+        key = 0;
+        return;
+    }
     ltc_t t = tc_dec;
     if (!tc_dec_ready || !ltc_recent(&t, 1000))
         return;
