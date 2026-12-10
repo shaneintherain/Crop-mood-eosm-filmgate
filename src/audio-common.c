@@ -329,30 +329,6 @@ static volatile int tc_paused = 0;              /* mlv_snd has (or is about to h
 static volatile int tc_dma_on = 0;              /* our capture is running */
 static int tc_fed = 0;                          /* buffers fed to the decoder */
 
-/* V10 test log, ML/LOGS/TCLISTEN.LOG: each start / stop / pause, and once a second for the first
- * 15 s after each start (buffers, levels, decoded frames, rates).  At most 300 lines per power-on. */
-static int tc_log_lines = 0;
-static int tc_log_next_ms = 0;
-static int tc_peak_l = 0, tc_peak_r = 0;
-static void tc_log(const char * fmt, ...)
-{
-    if (tc_log_lines >= 300) return;
-    tc_log_lines++;
-    char line[160];
-    int n = snprintf(line, sizeof(line), "%7d ", get_ms_clock());
-    va_list ap;
-    va_start(ap, fmt);
-    n += vsnprintf(line + n, sizeof(line) - n - 1, fmt, ap);
-    va_end(ap);
-    if (n > (int)sizeof(line) - 2) n = sizeof(line) - 2;
-    line[n++] = '\n'; line[n] = 0;
-    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/TCLISTEN.LOG");
-    if (!f) return;
-    FIO_WriteFile(f, line, n);
-    FIO_CloseFile(f);
-}
-
-
 /* ASIF callback (interrupt): buffer tc_cbr_count % 3 is full, the next one is filling: queue
  * the one after it (fed to the decoder by the task in the meantime: two buffer times) */
 static void tc_listen_cbr()
@@ -391,27 +367,20 @@ static void tc_listen_start(void)
     StartASIFDMAADC(tc_buf[0], TC_LISTEN_BYTES, tc_buf[1], TC_LISTEN_BYTES, tc_listen_cbr, 0);
     tc_listen_since = get_ms_clock();
     tc_listening = 1;
-    tc_log_next_ms = tc_listen_since + 1000;
-    tc_peak_l = tc_peak_r = 0;
-    tc_log("start: input %s, %d fps", audio_tc_input == 2 ? "R" : "L", fps_get_current_x1000());
 }
 
 static void tc_listen_stop(void)
 {
     if (!tc_dma_on) return;
-    int t0 = get_ms_clock();
     tc_listening = 0;
     tc_stop_req = 1;
     /* let the queued buffers run out (2 x 50 ms), as mlv_snd does before StopASIFDMAADC */
     for (int i = 0; i < 30 && tc_stop_req < 3; i++)
         msleep(10);
-    int runout = tc_stop_req;
     StopASIFDMAADC();
     audio_configure(1);
     tc_dma_on = 0;
     tc_dec_ready = 0;
-    tc_log("stop: %d buffers, ran out %s, %d ms%s", (int)tc_cbr_count, runout >= 3 ? "yes" : "NO",
-           get_ms_clock() - t0, tc_paused ? " (REC)" : "");
 }
 
 /* feed the buffers completed since the last call (task) */
@@ -423,12 +392,6 @@ static void tc_listen_feed(void)
     while (tc_fed != (int)done)
     {
         const int16_t * b = (const int16_t *) UNCACHEABLE(tc_buf[tc_fed % TC_LISTEN_BUFS]);
-        for (int i = 0; i < TC_LISTEN_BYTES / 2; i += 2)
-        {
-            int l = ABS(b[i]), r = ABS(b[i + 1]);
-            if (l > tc_peak_l) tc_peak_l = l;
-            if (r > tc_peak_r) tc_peak_r = r;
-        }
         audio_tc_feed(b, TC_LISTEN_BYTES, 2, TC_LISTEN_RATE);
         tc_fed++;
     }
@@ -471,7 +434,6 @@ static void tc_listen_check_rate(void)
     else    snprintf(a, sizeof(a), "%d", t.fps_seen);
     audio_tc_rate_text(b, sizeof(b), cam);
     NotifyBox(4000, "Timecode is %s fps, camera %s fps", a, b);
-    tc_log("rate: timecode %s (measured %d), camera %s (%d)", a, t.rate_x1000, b, fps_get_current_x1000());
 }
 
 static struct semaphore * tc_sem = NULL;     /* start / stop / pause one at a time */
@@ -505,15 +467,6 @@ static void tc_listen_task(void * unused)
             {
                 tc_listen_feed();
                 tc_listen_check_rate();
-                if (get_ms_clock() >= tc_log_next_ms && get_ms_clock() - tc_listen_since < 15500)
-                {
-                    ltc_t t = tc_dec;
-                    tc_log("  %d buffers, peak L %d R %d, frames %d, last %02d:%02d:%02d:%02d, fps %d (%d), camera %d",
-                           (int)tc_cbr_count, tc_peak_l, tc_peak_r, (int)t.frames_ok, t.h, t.m, t.s, t.f,
-                           t.fps_seen, t.rate_x1000, fps_get_current_x1000());
-                    tc_peak_l = tc_peak_r = 0;
-                    tc_log_next_ms += 1000;
-                }
                 /* nothing for 0.6 s: something else took the input; start again */
                 if (get_ms_clock() - tc_cbr_ms > 600)
                     tc_listen_stop();
@@ -536,11 +489,9 @@ void audio_tc_listen_pause(void)
     tc_paused = 1;
     if (!tc_sem) return;            /* the task has not started: nothing to stop */
     /* never hold up REC for long: after 1 s, stop the listener without the lock */
-    int t0 = get_ms_clock();
     int locked = (take_semaphore(tc_sem, 1000) == 0);
     tc_listen_stop();
     if (locked) give_semaphore(tc_sem);
-    tc_log("REC: listener paused in %d ms%s", get_ms_clock() - t0, locked ? "" : " (lock timed out)");
 }
 
 /* mlv_snd: its own capture has stopped */
