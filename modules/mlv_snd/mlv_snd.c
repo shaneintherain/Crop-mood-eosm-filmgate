@@ -66,8 +66,9 @@ extern WEAK_FUNC(ret_0) void audio_tc_feed(const int16_t *data, int bytes, int c
  * before our capture starts and may start again after ours has stopped */
 extern WEAK_FUNC(ret_0) void audio_tc_listen_pause(void);
 extern WEAK_FUNC(ret_0) void audio_tc_listen_resume(void);
-/* mlv_lite (V10): write only the used part of a slot */
-extern WEAK_FUNC(ret_0) uint32_t mlv_rec_trim_slot(int32_t slot, uint32_t size);
+/* mlv_lite (V10): write only the used part of a slot.  A plain extern, as the other mlv_rec_*
+ * functions from mlv_lite (a weak one might not be linked across modules) */
+extern uint32_t mlv_rec_trim_slot(int32_t slot, uint32_t size);
 
 extern void mlv_rec_get_slot_info(int32_t slot, uint32_t *size, void **address);
 extern int32_t mlv_rec_get_free_slot();
