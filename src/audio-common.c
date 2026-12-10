@@ -399,7 +399,7 @@ static void tc_listen_feed(void)
 
 static int tc_listen_wanted(void)
 {
-    return audio_tc_mode() && lv && !LV_PAUSED && is_movie_mode() && raw_lv_is_enabled()
+    return !ml_shutdown_requested && audio_tc_mode() && lv && !LV_PAUSED && is_movie_mode() && raw_lv_is_enabled()
         && NOT_RECORDING && !tc_paused && !beep_playing;
 }
 
@@ -485,6 +485,12 @@ static void tc_listen_task(void * unused)
         }
         give_semaphore(tc_sem);
     }
+
+    /* power-off (TASK_LOOP ends): never leave the capture running into Canon's shutdown */
+    take_semaphore(tc_sem, 1000);
+    tc_paused = 1;
+    tc_listen_stop();
+    give_semaphore(tc_sem);
 }
 
 TASK_CREATE("tc_listen_task", tc_listen_task, 0, 0x1a, 0x1000);
