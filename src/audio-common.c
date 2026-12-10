@@ -162,23 +162,37 @@ static volatile int tc_last_h, tc_last_m, tc_last_s, tc_last_f;
 /* standby listener state (the listener itself is further down) */
 static volatile int tc_listening = 0;       /* capturing in standby now */
 static volatile int tc_listen_since = 0;    /* ms: when it started */
-static int tc_fps_warned = 0;               /* the frame rate warning shown for this rate */
+static int tc_fps_warned = 0;               /* the mismatch last warned about (tc x 100000 + camera) */
+static volatile int tc_mismatch = 0;        /* a mismatch held for 3 s (yellow) */
 
-/* the camera's rate as a timecode rate (24, 25, 30), or 0 when there is none (18, 48, ...) */
-static int audio_tc_camera_rate(void)
+/* the camera's rate as a timecode rate x 100 (2398, 2400, 2500, 2997, 3000), or 0 when there is
+ * none (18, 48, ...) */
+static int audio_tc_camera_x100(void)
 {
     int f = fps_get_current_x1000();
-    if (f > 23900 && f < 24100) return 24;
-    if (f > 24900 && f < 25100) return 25;
-    if (f > 29900 && f < 30100) return 30;
+    if (f > 23900 && f < 23988) return 2398;
+    if (f >= 23988 && f < 24100) return 2400;
+    if (f > 24900 && f < 25100) return 2500;
+    if (f > 29900 && f < 29985) return 2997;
+    if (f >= 29985 && f < 30100) return 3000;
     return 0;
 }
 
-/* 1 when the timecode's own frame rate is known and is not the camera's */
-static int audio_tc_rate_mismatch(const ltc_t * t)
+/* 1 when the timecode's rate is known well enough to differ from the camera's: 25 against
+ * 23.976 at once; 23.976 against 24 (and 29.97 against 30) only once measured (ltc_rate_x100) */
+static int audio_tc_rate_differs(const ltc_t * t, int cam)
 {
-    int cam = audio_tc_camera_rate();
-    return cam && t->fps_seen && t->fps_seen != cam;
+    if (!cam || !t->fps_seen) return 0;
+    int tc = ltc_rate_x100(t);
+    if (tc) return tc != cam;
+    return t->fps_seen != (cam + 50) / 100;     /* 24 / 30 frame timecode not measured yet */
+}
+
+/* "23.98", "24", "29.97": a rate x 100 as on a slate */
+static void audio_tc_rate_text(char * buf, int size, int x100)
+{
+    if (x100 % 100) snprintf(buf, size, "%d.%02d", x100 / 100, x100 % 100);
+    else            snprintf(buf, size, "%d", x100 / 100);
 }
 
 /* called by mlv_snd for every audio buffer it records (a task, not an interrupt), and by the
@@ -240,7 +254,7 @@ static int audio_tc_text(char * buf, int size)
         {
             snprintf(buf, size, "%02d:%02d:%02d:%02d", t.h, t.m, t.s, t.f);
             if (level_color != COLOR_CREAM) return level_color;
-            return audio_tc_rate_mismatch(&t) ? COLOR_YELLOW : COLOR_CREAM;
+            return tc_mismatch ? COLOR_YELLOW : COLOR_CREAM;
         }
         snprintf(buf, size, (now - tc_listen_since) < AUDIO_TC_GRACE ? "TC" : "--:--:--:--");
         return (now - tc_listen_since) < AUDIO_TC_GRACE ? level_color : COLOR_RED;
@@ -264,7 +278,7 @@ static int audio_tc_text(char * buf, int size)
     {
         snprintf(buf, size, "%02d:%02d:%02d:%02d", t.h, t.m, t.s, t.f);
         if (level_color != COLOR_CREAM) return level_color;
-        return audio_tc_rate_mismatch(&t) ? COLOR_YELLOW : COLOR_CREAM;
+        return tc_mismatch ? COLOR_YELLOW : COLOR_CREAM;
     }
 
     snprintf(buf, size, "--:--:--:--");
@@ -316,7 +330,7 @@ static volatile int tc_dma_on = 0;              /* our capture is running */
 static int tc_fed = 0;                          /* buffers fed to the decoder */
 
 /* V10 test log, ML/LOGS/TCLISTEN.LOG: each start / stop / pause, and once a second for the first
- * 10 s after each start (buffers, levels, decoded frames).  At most 300 lines per power-on. */
+ * 15 s after each start (buffers, levels, decoded frames, rates).  At most 300 lines per power-on. */
 static int tc_log_lines = 0;
 static int tc_log_next_ms = 0;
 static int tc_peak_l = 0, tc_peak_r = 0;
@@ -372,6 +386,7 @@ static void tc_listen_start(void)
     tc_fed = 0;
     tc_cbr_ms = get_ms_clock();
     tc_dec_ready = 0;               /* the decoder starts fresh */
+    tc_mismatch = 0;
     tc_dma_on = 1;
     StartASIFDMAADC(tc_buf[0], TC_LISTEN_BYTES, tc_buf[1], TC_LISTEN_BYTES, tc_listen_cbr, 0);
     tc_listen_since = get_ms_clock();
@@ -426,21 +441,37 @@ static int tc_listen_wanted(void)
 }
 
 /* the frame rate warning, once per rate seen */
+/* the frame rate check: a mismatch must hold for 3 s, with the same camera and timecode rates
+ * all along (the camera's rate is briefly something else while Live View starts or a mode
+ * changes: the first test build warned then), before it turns the timecode yellow and is
+ * shown once */
 static void tc_listen_check_rate(void)
 {
+    static int key = 0, since = 0;
     ltc_t t = tc_dec;
     if (!tc_dec_ready || !ltc_recent(&t, 1000))
         return;
-    if (!audio_tc_rate_mismatch(&t))
+    int cam = audio_tc_camera_x100();
+    int tc = ltc_rate_x100(&t);
+    int now = get_ms_clock();
+    if (!audio_tc_rate_differs(&t, cam))
     {
-        if (t.fps_seen) tc_fps_warned = 0;  /* matches now: warn again if it changes */
+        key = 0;
+        if (tc && cam) { tc_mismatch = 0; tc_fps_warned = 0; }  /* matches: warn again if it changes */
         return;
     }
-    if (tc_fps_warned == t.fps_seen)
-        return;
-    tc_fps_warned = t.fps_seen;
-    int cam = fps_get_current_x1000();
-    NotifyBox(4000, "Timecode is %d fps, camera %d.%03d", t.fps_seen, cam / 1000, cam % 1000);
+    int k = (tc ? tc : t.fps_seen * 100) * 100000 + cam;
+    if (k != key) { key = k; since = now; return; }
+    if (now - since < 3000) return;
+    tc_mismatch = 1;
+    if (tc_fps_warned == k) return;
+    tc_fps_warned = k;
+    char a[8], b[8];
+    if (tc) audio_tc_rate_text(a, sizeof(a), tc);
+    else    snprintf(a, sizeof(a), "%d", t.fps_seen);
+    audio_tc_rate_text(b, sizeof(b), cam);
+    NotifyBox(4000, "Timecode is %s fps, camera %s fps", a, b);
+    tc_log("rate: timecode %s (measured %d), camera %s (%d)", a, t.rate_x1000, b, fps_get_current_x1000());
 }
 
 static struct semaphore * tc_sem = NULL;     /* start / stop / pause one at a time */
@@ -449,6 +480,10 @@ static int tc_paused_ms = 0;
 static void tc_listen_task(void * unused)
 {
     tc_sem = create_named_semaphore("tc_listen", 1);
+
+    /* not while the camera is still starting up (modules, Live View, the crop mode) */
+    while (get_ms_clock() < 10000)
+        msleep(500);
 
     TASK_LOOP
     {
@@ -470,12 +505,12 @@ static void tc_listen_task(void * unused)
             {
                 tc_listen_feed();
                 tc_listen_check_rate();
-                if (get_ms_clock() >= tc_log_next_ms && get_ms_clock() - tc_listen_since < 10500)
+                if (get_ms_clock() >= tc_log_next_ms && get_ms_clock() - tc_listen_since < 15500)
                 {
                     ltc_t t = tc_dec;
-                    tc_log("  %d buffers, peak L %d R %d, frames %d, last %02d:%02d:%02d:%02d, fps %d, bit %d/16",
+                    tc_log("  %d buffers, peak L %d R %d, frames %d, last %02d:%02d:%02d:%02d, fps %d (%d), camera %d",
                            (int)tc_cbr_count, tc_peak_l, tc_peak_r, (int)t.frames_ok, t.h, t.m, t.s, t.f,
-                           t.fps_seen, t.bitlen_x16);
+                           t.fps_seen, t.rate_x1000, fps_get_current_x1000());
                     tc_peak_l = tc_peak_r = 0;
                     tc_log_next_ms += 1000;
                 }

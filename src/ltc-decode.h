@@ -37,6 +37,13 @@ typedef struct
      * before the next second starts), once two whole seconds in a row agree; 0 = not known yet */
     int fps_seen;
     int cur_s, cur_maxf, cur_from0, cur_count, prev_whole;
+
+    /* the timecode's real rate, from the audio clock: frames x sample rate / samples over an
+     * unbroken run of frames (at least 120), fps x 1000; 0 = not known yet.  Tells 23.976 from
+     * 24 and 29.97 from 30 (0.1 % apart), which counting frames cannot. */
+    int rate_x1000;
+    uint32_t run_start;         /* 'total' when the current run began */
+    int run_frames;             /* frames since then */
 } ltc_t;
 
 static inline void ltc_init(ltc_t * t, int rate, int fps_x1000)
@@ -48,6 +55,44 @@ static inline void ltc_init(ltc_t * t, int rate, int fps_x1000)
     /* samples per bit = rate / (fps * 80), kept x16: rate * 16 * 1000 / (fps_x1000 * 80) */
     t->bitlen_x16 = rate * 200 / fps_x1000;
     t->cur_s = -1;
+}
+
+/* a valid frame (before last_ok is moved to it): extend or restart the unbroken run, and measure */
+static inline void ltc_measure_rate(ltc_t * t)
+{
+    int period = 80 * t->bitlen_x16 / 16;            /* samples per frame, as tracked */
+    uint32_t gap = t->total - t->last_ok;
+    if (!t->frames_ok || period < 1 || gap > (uint32_t)(period * 3 / 2) || gap < (uint32_t)(period / 2))
+    {
+        t->run_start = t->total;                      /* a frame went missing: start again here */
+        t->run_frames = 0;
+        return;
+    }
+    t->run_frames++;
+    if (t->run_frames >= 120)
+    {
+        uint32_t samples = t->total - t->run_start;
+        if (samples)
+            t->rate_x1000 = (int)((uint64_t)t->run_frames * t->rate * 1000 / samples);
+        if (t->run_frames >= 2400)                    /* ~100 s: start a new run (follows changes) */
+        {
+            t->run_start = t->total;
+            t->run_frames = 0;
+        }
+    }
+}
+
+/* the timecode's rate x 100 (2398, 2400, 2500, 2997, 3000), or 0 while it is not known: 24 and
+ * 30 frame timecode need the measured rate to tell 23.976 / 29.97 from 24 / 30 */
+static inline int ltc_rate_x100(const ltc_t * t)
+{
+    switch (t->fps_seen)
+    {
+        case 24: return !t->rate_x1000 ? 0 : t->rate_x1000 < 23988 ? 2398 : 2400;
+        case 25: return 2500;
+        case 30: return !t->rate_x1000 ? 0 : t->rate_x1000 < 29985 ? 2997 : 3000;
+    }
+    return 0;
 }
 
 /* a valid frame: count the frames of each second, for fps_seen */
@@ -93,6 +138,7 @@ static inline void ltc_frame_done(ltc_t * t)
     t->f = f; t->s = s; t->m = m; t->h = h;
     t->drop = b[10];
     ltc_count_rate(t, s, f);
+    ltc_measure_rate(t);
     t->frames_ok++;
     t->last_ok = t->total;
 }
