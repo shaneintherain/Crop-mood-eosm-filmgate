@@ -405,6 +405,7 @@ struct frame_slot
     int payload_size;   /* size effectively used by image data */
     int frame_number;   /* from 0 to n */
     int is_meta;        /* when used by some other module and does not contain VIDF, disables consistency checks used for video frame slots */
+    int write_size;     /* V10: a meta slot written only this far (mlv_rec_trim_slot); 0 = all of it */
     enum {
         SLOT_FREE,          /* available for image capture */
         SLOT_RESERVED,      /* it may become available when resizing the previous slots */
@@ -623,6 +624,22 @@ void mlv_rec_release_slot(int32_t slot, uint32_t write)
     {
         slots[slot].status = SLOT_FREE;
     }
+}
+
+/* V10: a slot from mlv_rec_get_free_slot() that is only partly used (mlv_snd's last audio slot of a
+ * take): write only its first 'size' bytes (a multiple of 512, for write speed), so the empty rest
+ * is not written to the card.  The bytes up to there must end with a block that covers them (a
+ * NULL block).  Call before mlv_rec_release_slot(slot, 1).  Returns 1 when done (0: written whole).
+ * The writer ends its group of slots
+ * after a trimmed one (the slots after it are not contiguous with what is written). */
+uint32_t mlv_rec_trim_slot(int32_t slot, uint32_t size)
+{
+    if(slot < 0 || slot >= total_slot_count || size == 0 || (size & 511) || size >= (uint32_t) slots[slot].size)
+    {
+        return 0;
+    }
+    slots[slot].write_size = size;
+    return 1;
 }
 
 /* set the timestamp relative to recording start */
@@ -2018,6 +2035,7 @@ void add_reserved_slots(void * ptr, int n)
     {
         slots[total_slot_count].ptr = ptr;
         slots[total_slot_count].size = 0;
+        slots[total_slot_count].write_size = 0;
         slots[total_slot_count].status = SLOT_RESERVED;
         total_slot_count++;
     }
@@ -2055,6 +2073,7 @@ int add_mem_suite(struct memSuite * mem_suite, int chunk_index, int max_frame_si
                 slots[total_slot_count].ptr = (void*) ptr;
                 slots[total_slot_count].status = SLOT_FREE;
                 slots[total_slot_count].size = max_frame_size;
+                slots[total_slot_count].write_size = 0;
 
                 /* fixme: duplicate code (shrink_slot, frame_size_uncompressed etc) */
                 slots[total_slot_count].payload_size = 
@@ -3219,6 +3238,7 @@ void free_slot(int slot_index)
 
     int i = slot_index;
 
+    slots[i].write_size = 0;
     slots[i].status = SLOT_RESERVED;
     valid_slot_count--;
 
@@ -4683,6 +4703,12 @@ void raw_video_rec_task(uint32_t thread)
             else
                 break;
             
+            /* a trimmed slot (V10) is written only partly: the group ends with it */
+            if (slots[slot_index].write_size)
+            {
+                group_size += slots[slot_index].write_size;
+                break;
+            }
             group_size += slots[slot_index].size;
         }
 
@@ -4744,7 +4770,7 @@ void raw_video_rec_task(uint32_t thread)
             }
 
             slots[slot_index].status = SLOT_WRITING;
-            group_size += slots[slot_index].size;
+            group_size += slots[slot_index].write_size ? slots[slot_index].write_size : slots[slot_index].size;
         }
 
         int t0 = get_ms_clock();
@@ -4969,7 +4995,9 @@ abort_and_check_early_stop:
             slots[slot_index].status = SLOT_WRITING;
             
             if (indicator_display == INDICATOR_RAW_BUFFER) show_buffer_status();
-            if (!write_frames(&f, slots[slot_index].ptr, slots[slot_index].size, slots[slot_index].is_meta ? 0 : 1, thread))
+            if (!write_frames(&f, slots[slot_index].ptr,
+                    slots[slot_index].write_size ? slots[slot_index].write_size : slots[slot_index].size,   /* V10: trimmed */
+                    slots[slot_index].is_meta ? 0 : 1, thread))
             {
                 NotifyBox(5000, (thread == 0) ? "Card Full" : "SD Card Full");
                 beep();
@@ -5024,6 +5052,7 @@ cleanup:
     
     if (thread == 0) /* Only do this part of cleanup on main thread */
     {
+        lossless_probe_write();     /* V10: the encoder set-up, once per power-on (ML/LOGS/JPCORE.BIN) */
 #ifdef CONFIG_EOSM
         hist_invalidate_r2ev_cache();
         preview_dirty = 0;

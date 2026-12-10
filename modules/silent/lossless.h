@@ -6,6 +6,9 @@
 /* to be called before anything else; 1 = success */
 int lossless_init();
 
+/* V10: write the encoder set-up copied at the first compression (ML/LOGS/JPCORE.BIN), once */
+void lossless_probe_write(void);
+
 /* returns output size if successful, negative on error */
 int lossless_compress_raw(struct raw_info * raw_info, struct memSuite * output_memsuite);
 

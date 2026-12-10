@@ -131,6 +131,75 @@ int lossless_init()
 
 static uint32_t start_time = 0;
 
+/* ---- V10 encoder probe (read only) ----
+ * The encoder's code table (the lossless JPEG Huffman table) is Canon's fixed one, made for 14-bit
+ * stills.  To find out where it comes from, the first compression after power-on copies what the
+ * encoder is set up with (TTL_Args and the register lists and tables it points to) into memory;
+ * mlv_lite writes it to ML/LOGS/JPCORE.BIN after the take (lossless_probe_write).  Nothing is
+ * changed: it only reads Canon's data.  Format: "JPCP", then entries of 4-byte tag, 4-byte address,
+ * 4-byte length, the bytes. */
+static uint8_t probe_buf[40 * 1024];
+static int probe_len = 0;
+static int probe_state = 0;         /* 0 = not taken, 1 = taken, 2 = written */
+
+static int probe_ptr_ok(const void * p)
+{
+    uint32_t a = (uint32_t) p & ~0x40000000;    /* uncached alias */
+    return a >= 0x1000 && (a < 0x20000000 || a >= 0xF8000000);
+}
+
+static void probe_add(const char * tag, const void * ptr, int len)
+{
+    if (probe_len + 12 + len > (int) sizeof(probe_buf)) len = sizeof(probe_buf) - probe_len - 12;
+    if (len < 0) return;
+    memcpy(probe_buf + probe_len, tag, 4);
+    memcpy(probe_buf + probe_len + 4, &ptr, 4);
+    memcpy(probe_buf + probe_len + 8, &len, 4);
+    if (len) memcpy(probe_buf + probe_len + 12, ptr, len);
+    probe_len += 12 + len;
+}
+
+/* a register list: (register, value) pairs up to 0xFFFFFFFF, at most 1024 pairs */
+static void probe_add_list(const char * tag, const uint32_t * list)
+{
+    if (!list || !probe_ptr_ok(list)) { probe_add(tag, list, 0); return; }
+    int n = 0;
+    while (n < 2048 && list[n] != 0xFFFFFFFF) n += 2;
+    probe_add(tag, list, (n + 1) * 4);
+}
+
+static void probe_take(void)
+{
+    probe_len = 0;
+    memcpy(probe_buf, "JPCP", 4);
+    probe_len = 4;
+    probe_add("ARGS", &TTL_Args, sizeof(TTL_Args));
+    probe_add_list("CMD1", TTL_Args.engio_cmd_1_prepare);
+    probe_add_list("CMD2", TTL_Args.engio_cmd_2_prepare);
+    probe_add_list("PREJ", TTL_Args.engio_cmd_pre_jpcore);
+    probe_add_list("PSTJ", TTL_Args.engio_cmd_post_jpcore);
+    probe_add_list("STOP", TTL_Args.engio_cmd_stop);
+    probe_add_list("CMD6", TTL_Args.engio_cmd_6_prepare);
+    probe_add_list("CMD7", TTL_Args.engio_cmd_7_prepare);
+    probe_add_list("CMD8", TTL_Args.engio_cmd_8_HIV_PPR);
+    if (probe_ptr_ok(TTL_Args.PPR_table)) probe_add("PPRT", TTL_Args.PPR_table, 1024);
+    if (probe_ptr_ok(TTL_Args.goes_to_obinteg_C0F0E000_size_0x188)) probe_add("OBIN", TTL_Args.goes_to_obinteg_C0F0E000_size_0x188, 0x188);
+    if (probe_ptr_ok(TTL_Args.goes_to_C0F21000_size_0x7E0)) probe_add("F21K", TTL_Args.goes_to_C0F21000_size_0x7E0, 0x7E0);
+    if (probe_ptr_ok(TTL_Args.LuckyEnable_goes_to_C0F20000_size_0x1000)) probe_add("LUCK", TTL_Args.LuckyEnable_goes_to_C0F20000_size_0x1000, 0x1000);
+    probe_state = 1;
+}
+
+/* mlv_lite, after a take (not while recording): write what probe_take() copied, once per power-on */
+void lossless_probe_write(void)
+{
+    if (probe_state != 1) return;
+    probe_state = 2;
+    FILE * f = FIO_CreateFile("ML/LOGS/JPCORE.BIN");
+    if (!f) return;
+    FIO_WriteFile(f, probe_buf, probe_len);
+    FIO_CloseFile(f);
+}
+
 /* returns output size if successful, negative on error */
 int lossless_compress_raw_rectangle(
     struct memSuite * dst_suite, void * src,
@@ -181,6 +250,10 @@ int lossless_compress_raw_rectangle(
     {
         MEM(WR1_Address) = 0;
     }
+
+    /* V10: copy the encoder's set-up once (read only, see probe_take) */
+    if (probe_state == 0)
+        probe_take();
 
     /* configure the processing modules */
     TTL_Prepare(TTL_ResLock, &TTL_Args);
