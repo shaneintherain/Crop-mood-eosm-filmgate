@@ -140,7 +140,7 @@ static uint32_t start_time = 0;
  * 4-byte length, the bytes. */
 static uint8_t probe_buf[40 * 1024];
 static int probe_len = 0;
-static int probe_state = 0;         /* 0 = not taken, 1 = taken, 2 = written */
+static int probe_state = 0;         /* 0 = not taken, 1 = taken, 3 = taken (with after), 2 = written */
 
 static int probe_ptr_ok(const void * p)
 {
@@ -186,13 +186,16 @@ static void probe_take(void)
     if (probe_ptr_ok(TTL_Args.goes_to_obinteg_C0F0E000_size_0x188)) probe_add("OBIN", TTL_Args.goes_to_obinteg_C0F0E000_size_0x188, 0x188);
     if (probe_ptr_ok(TTL_Args.goes_to_C0F21000_size_0x7E0)) probe_add("F21K", TTL_Args.goes_to_C0F21000_size_0x7E0, 0x7E0);
     if (probe_ptr_ok(TTL_Args.LuckyEnable_goes_to_C0F20000_size_0x1000)) probe_add("LUCK", TTL_Args.LuckyEnable_goes_to_C0F20000_size_0x1000, 0x1000);
+    /* EOS M 2.0.2: TwoInTwoOutJpegPath hands the encoder its code table from RAM 0x8E148
+     * (SetEncodeLosslessParam copies 0x30 bytes per component to the encoder): read it */
+    if (is_camera("EOSM", "2.0.2")) probe_add("HUFB", (void *) 0x4008E100, 0x100);
     probe_state = 1;
 }
 
 /* mlv_lite, after a take (not while recording): write what probe_take() copied, once per power-on */
 void lossless_probe_write(void)
 {
-    if (probe_state != 1) return;
+    if (probe_state != 1 && probe_state != 3) return;
     probe_state = 2;
     FILE * f = FIO_CreateFile("ML/LOGS/JPCORE.BIN");
     if (!f) return;
@@ -341,6 +344,13 @@ int lossless_compress_raw_rectangle(
     uint32_t output_size = 0;
     TTL_Stop(&TTL_Args);
     TTL_Finish(TTL_ResLock, &TTL_Args, &output_size);
+
+    /* V10 probe: the table again, after the encoder has run (once) */
+    if (probe_state == 1 && is_camera("EOSM", "2.0.2"))
+    {
+        probe_add("HUFA", (void *) 0x4008E100, 0x100);
+        probe_state = 3;
+    }
 
     if (verbose >= 1)
     {
