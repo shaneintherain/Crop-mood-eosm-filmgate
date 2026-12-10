@@ -66,6 +66,9 @@ extern WEAK_FUNC(ret_0) void audio_tc_feed(const int16_t *data, int bytes, int c
  * before our capture starts and may start again after ours has stopped */
 extern WEAK_FUNC(ret_0) void audio_tc_listen_pause(void);
 extern WEAK_FUNC(ret_0) void audio_tc_listen_resume(void);
+/* mlv_lite (V10): write only the used part of a slot.  A plain extern, as the other mlv_rec_*
+ * functions from mlv_lite (a weak one might not be linked across modules) */
+extern uint32_t mlv_rec_trim_slot(int32_t slot, uint32_t size);
 
 extern void mlv_rec_get_slot_info(int32_t slot, uint32_t *size, void **address);
 extern int32_t mlv_rec_get_free_slot();
@@ -197,9 +200,17 @@ static void mlv_snd_asif_in_cbr()
     }
 }
 
+/* clear = 0: the recorded blocks (done queue), written as AUDF.  clear = 1: the blocks that were not
+ * used (the empty queue, at the end of a take).  V10: the first unused block of a slot ends that
+ * slot: it becomes a NULL block reaching to the next 512 bytes and only that much of the slot is
+ * written (mlv_rec_trim_slot); a slot with nothing recorded in it is not written at all.  Before,
+ * every unused block was written as an empty NULL block: ~11 MB at the end of every clip. */
 static void mlv_snd_flush_entries(struct msg_queue *queue, uint32_t clear)
 {
     uint32_t msgs = 0;
+    int32_t cut_slot = -1;      /* the slot whose first unused block we have seen */
+    uint32_t cut_write = 1;     /* whether that slot is to be written */
+    uint32_t cut_done = 0;      /* whether it was trimmed (else: the old way, every block NULL) */
     
     msg_queue_count(queue, &msgs);
     
@@ -217,9 +228,41 @@ static void mlv_snd_flush_entries(struct msg_queue *queue, uint32_t clear)
         
         if(clear)
         {
-            trace_write(trace_ctx, "mlv_snd_flush_entries:   NULL slot %d entry", entry->mlv_slot_id);
-            mlv_set_type((mlv_hdr_t *)hdr, "NULL");
-            hdr->timestamp = 0;
+            if(entry->mlv_slot_id != cut_slot)
+            {
+                /* the first unused block of this slot: the audio in it ends here */
+                cut_slot = entry->mlv_slot_id;
+                cut_write = 1;
+                cut_done = 0;
+                uint32_t size = 0;
+                void *base = NULL;
+                mlv_rec_get_slot_info(cut_slot, &size, &base);
+                uint32_t used = (uint32_t)hdr - (uint32_t)base;
+                if(base && used == 0)
+                {
+                    cut_write = 0;      /* nothing recorded in this slot */
+                }
+                else if(base && used < size)
+                {
+                    uint32_t wsize = (used + sizeof(mlv_hdr_t) + 511) & ~511;
+                    if(wsize < size && mlv_rec_trim_slot(cut_slot, wsize))
+                    {
+                        mlv_set_type((mlv_hdr_t *)hdr, "NULL");
+                        hdr->blockSize = wsize - used;
+                        hdr->timestamp = 0;
+                        cut_done = 1;
+                    }
+                }
+                trace_write(trace_ctx, "mlv_snd_flush_entries:   slot %d: %d bytes used, %s", cut_slot, used,
+                            !cut_write ? "not written" : cut_done ? "trimmed" : "written whole");
+            }
+            if(!cut_done)
+            {
+                /* the old way: an empty NULL block where the audio would have been */
+                trace_write(trace_ctx, "mlv_snd_flush_entries:   NULL slot %d entry", entry->mlv_slot_id);
+                mlv_set_type((mlv_hdr_t *)hdr, "NULL");
+                hdr->timestamp = 0;
+            }
         }
         else
         {
@@ -234,8 +277,9 @@ static void mlv_snd_flush_entries(struct msg_queue *queue, uint32_t clear)
         
         if(entry->mlv_slot_end)
         {
-            trace_write(trace_ctx, "mlv_snd_flush_entries:   last entry of slot %d -> release for writing", entry->mlv_slot_id);
-            mlv_rec_release_slot(entry->mlv_slot_id, 1);
+            uint32_t write = clear ? cut_write : 1;
+            trace_write(trace_ctx, "mlv_snd_flush_entries:   last entry of slot %d -> release (%s)", entry->mlv_slot_id, write ? "write" : "no write");
+            mlv_rec_release_slot(entry->mlv_slot_id, write);
         }
         free(entry);
         

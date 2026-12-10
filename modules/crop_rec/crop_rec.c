@@ -9770,9 +9770,10 @@ int raw_lv_settings_still_valid()
     /* Analog-gain bit depths: fixed whites matching 10/12-bit clip points.
      * 14-bit: keep raw_info.white_level from LV calibration/autodetect —
      * forcing 16200 hid real clipping on zebras/histogram. */
-    if (OUTPUT_10BIT) raw_info.white_level = 2870;
-    if (OUTPUT_11BIT) raw_info.white_level = 3692;
-    if (OUTPUT_12BIT) raw_info.white_level = 5336;
+    /* V10: measured clip levels, per ISO (raw.c, raw_analog_white_level); were 2870 / 3692 / 5336 */
+    if (OUTPUT_10BIT) raw_info.white_level = raw_analog_white_level(10);
+    if (OUTPUT_11BIT) raw_info.white_level = raw_analog_white_level(11);
+    if (OUTPUT_12BIT) raw_info.white_level = raw_analog_white_level(12);
     return 1;
 }
 

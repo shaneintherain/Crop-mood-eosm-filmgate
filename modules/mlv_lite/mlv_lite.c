@@ -223,6 +223,9 @@ static CONFIG_INT("raw.killgd", kill_gd, 0);
 /* V10: red border round the screen while recording (easy to see on an external monitor);
  * Settings > REC Border */
 static CONFIG_INT("raw.rec.border", rec_border, 1);
+/* V10: Settings > Compression: Canon's code table, or the tuned ones for 12 / 11 / 10 bit
+ * (lossless.c, lossless_set_tuned_table).  Off by default. */
+static CONFIG_INT("raw.tuned.table", tuned_table, 0);
 /* V10: clip names.  0 = date/time (M01-1234.MLV); 1..8 = camera A..H, reel and clip
  * (A001C001.MLV): the reel counts up on each new (empty) card, the clip within the reel. */
 static CONFIG_INT("raw.clip.names", clip_names, 0);
@@ -405,6 +408,7 @@ struct frame_slot
     int payload_size;   /* size effectively used by image data */
     int frame_number;   /* from 0 to n */
     int is_meta;        /* when used by some other module and does not contain VIDF, disables consistency checks used for video frame slots */
+    int write_size;     /* V10: a meta slot written only this far (mlv_rec_trim_slot); 0 = all of it */
     enum {
         SLOT_FREE,          /* available for image capture */
         SLOT_RESERVED,      /* it may become available when resizing the previous slots */
@@ -623,6 +627,22 @@ void mlv_rec_release_slot(int32_t slot, uint32_t write)
     {
         slots[slot].status = SLOT_FREE;
     }
+}
+
+/* V10: a slot from mlv_rec_get_free_slot() that is only partly used (mlv_snd's last audio slot of a
+ * take): write only its first 'size' bytes (a multiple of 512, for write speed), so the empty rest
+ * is not written to the card.  The bytes up to there must end with a block that covers them (a
+ * NULL block).  Call before mlv_rec_release_slot(slot, 1).  Returns 1 when done (0: written whole).
+ * The writer ends its group of slots
+ * after a trimmed one (the slots after it are not contiguous with what is written). */
+uint32_t mlv_rec_trim_slot(int32_t slot, uint32_t size)
+{
+    if(slot < 0 || slot >= total_slot_count || size == 0 || (size & 511) || size >= (uint32_t) slots[slot].size)
+    {
+        return 0;
+    }
+    slots[slot].write_size = size;
+    return 1;
 }
 
 /* set the timestamp relative to recording start */
@@ -2018,6 +2038,7 @@ void add_reserved_slots(void * ptr, int n)
     {
         slots[total_slot_count].ptr = ptr;
         slots[total_slot_count].size = 0;
+        slots[total_slot_count].write_size = 0;
         slots[total_slot_count].status = SLOT_RESERVED;
         total_slot_count++;
     }
@@ -2055,6 +2076,7 @@ int add_mem_suite(struct memSuite * mem_suite, int chunk_index, int max_frame_si
                 slots[total_slot_count].ptr = (void*) ptr;
                 slots[total_slot_count].status = SLOT_FREE;
                 slots[total_slot_count].size = max_frame_size;
+                slots[total_slot_count].write_size = 0;
 
                 /* fixme: duplicate code (shrink_slot, frame_size_uncompressed etc) */
                 slots[total_slot_count].payload_size = 
@@ -3219,6 +3241,7 @@ void free_slot(int slot_index)
 
     int i = slot_index;
 
+    slots[i].write_size = 0;
     slots[i].status = SLOT_RESERVED;
     valid_slot_count--;
 
@@ -4162,9 +4185,10 @@ void init_mlv_chunk_headers(struct raw_info * raw_info)
     {
         /* Analog-gain bit depths: fixed whites (same clip points as LV zebras/hist).
          * 14-bit: keep calibrated/autodetected white from raw_info (do not force 16200). */
-        if (OUTPUT_10BIT) rawi_hdr.raw_info.white_level = 2870;
-        if (OUTPUT_11BIT) rawi_hdr.raw_info.white_level = 3692;
-        if (OUTPUT_12BIT) rawi_hdr.raw_info.white_level = 5336;
+        /* V10: measured clip levels, per ISO (raw.c, raw_analog_white_level); were 2870 / 3692 / 5336 */
+        if (OUTPUT_10BIT) rawi_hdr.raw_info.white_level = raw_analog_white_level(10);
+        if (OUTPUT_11BIT) rawi_hdr.raw_info.white_level = raw_analog_white_level(11);
+        if (OUTPUT_12BIT) rawi_hdr.raw_info.white_level = raw_analog_white_level(12);
     }
 
     mlv_fill_idnt(&idnt_hdr, mlv_start_timestamp);
@@ -4530,6 +4554,9 @@ void raw_video_rec_task(uint32_t thread)
             goto cleanup;
         }
 
+        /* V10: the tuned code tables, at 12 / 11 / 10 bit only (they are made for those) */
+        lossless_set_tuned_table(tuned_table && OUTPUT_COMPRESSION && !OUTPUT_14BIT);
+
         /* Need to start the recording of audio before the init of the mlv chunk */
         mlv_rec_call_cbr(MLV_REC_EVENT_STARTING, NULL);
 
@@ -4683,6 +4710,12 @@ void raw_video_rec_task(uint32_t thread)
             else
                 break;
             
+            /* a trimmed slot (V10) is written only partly: the group ends with it */
+            if (slots[slot_index].write_size)
+            {
+                group_size += slots[slot_index].write_size;
+                break;
+            }
             group_size += slots[slot_index].size;
         }
 
@@ -4744,7 +4777,7 @@ void raw_video_rec_task(uint32_t thread)
             }
 
             slots[slot_index].status = SLOT_WRITING;
-            group_size += slots[slot_index].size;
+            group_size += slots[slot_index].write_size ? slots[slot_index].write_size : slots[slot_index].size;
         }
 
         int t0 = get_ms_clock();
@@ -4969,7 +5002,9 @@ abort_and_check_early_stop:
             slots[slot_index].status = SLOT_WRITING;
             
             if (indicator_display == INDICATOR_RAW_BUFFER) show_buffer_status();
-            if (!write_frames(&f, slots[slot_index].ptr, slots[slot_index].size, slots[slot_index].is_meta ? 0 : 1, thread))
+            if (!write_frames(&f, slots[slot_index].ptr,
+                    slots[slot_index].write_size ? slots[slot_index].write_size : slots[slot_index].size,   /* V10: trimmed */
+                    slots[slot_index].is_meta ? 0 : 1, thread))
             {
                 NotifyBox(5000, (thread == 0) ? "Card Full" : "SD Card Full");
                 beep();
@@ -5202,6 +5237,20 @@ static struct menu_entry slim_rec_border_menu[] =
         .icon_type = IT_BOOL,
         .help      = "Red border round the screen while recording.",
         .help2     = "Easy to see on an external monitor.",
+    },
+};
+
+static struct menu_entry slim_tuned_table_menu[] =
+{
+    {
+        .name      = "Compression",
+        .priv      = &tuned_table,
+        .max       = 1,
+        .choices   = CHOICES("Canon", "Tuned"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .icon_type = IT_DICE,
+        .help      = "Lossless code tables. Tuned: smaller files at 12/11/10 bit, same pixels.",
+        .help2     = "Picks dark / ordinary / Canon's table frame by frame. 14 bit: Canon's.",
     },
 };
 
@@ -5822,6 +5871,7 @@ static const struct setting_range raw_settings[] = {
     SETTING(sync_beep,           0, 1, 1),
     SETTING(output_format,       0, 5, 3),
     SETTING(rec_border,          0, 1, 1),
+    SETTING(tuned_table,         0, 1, 0),
     SETTING(clip_names,          0, 8, 0),
     SETTING(reel_last,           0, 999, 0),
 };
@@ -5924,6 +5974,7 @@ static unsigned int raw_rec_init()
         menu_add("Settings", slim_small_hacks_menu, COUNT(slim_small_hacks_menu));
         menu_add("Overlay", slim_kill_gd_menu, COUNT(slim_kill_gd_menu));
         menu_add("Settings", slim_rec_border_menu, COUNT(slim_rec_border_menu));
+        menu_add("Settings", slim_tuned_table_menu, COUNT(slim_tuned_table_menu));
         menu_add("Settings", slim_clip_names_menu, COUNT(slim_clip_names_menu));
     }
 
@@ -5998,6 +6049,7 @@ MODULE_CONFIGS_START()
     MODULE_CONFIG(output_format)
     MODULE_CONFIG(h264_proxy_menu)
     MODULE_CONFIG(rec_border)
+    MODULE_CONFIG(tuned_table)
     MODULE_CONFIG(clip_names)
     MODULE_CONFIG(reel_last)
 MODULE_CONFIGS_END()

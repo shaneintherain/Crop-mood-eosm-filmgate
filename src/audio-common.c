@@ -446,55 +446,59 @@ static void tc_listen_check_rate(void)
 static struct semaphore * tc_sem = NULL;     /* start / stop / pause one at a time */
 static int tc_paused_ms = 0;
 
-static void tc_listen_task(void * unused)
-{
-    tc_sem = create_named_semaphore("tc_listen", 1);
+/* V10: the listener runs inside audio_common_task (no task of its own).  EOS M 2.0.2 has a fixed
+ * number of DryOS task slots (104) and nearly all are taken at idle: a permanent task of ours could
+ * leave raw_rec_task without one, and then REC does nothing (found by Crop Mor3, 5D3 / EOS M:
+ * github.com/ozcancelik/crop_mor3).  Called every MIN_MSLEEP; works every 40 ms while capturing,
+ * every 200 ms otherwise. */
+static int tc_next_ms = 0;
 
+static void tc_listen_step(void)
+{
+    if (!tc_sem) return;
+    int now = get_ms_clock();
     /* not in the first 2 s after power-on (was 10 s; the start-up problem it was meant for was the
      * capture running into the shutdown, fixed there) */
-    while (get_ms_clock() < 2000)
-        msleep(100);
+    if (now < 2000 || now < tc_next_ms) return;
+    tc_next_ms = now + (tc_dma_on ? 40 : 200);
 
-    TASK_LOOP
+    /* a pause that no take followed (recording did not start): give up after 5 s */
+    if (tc_paused && NOT_RECORDING && now - tc_paused_ms > 5000)
+        tc_paused = 0;
+
+    /* every path below must reach give_semaphore: REC waits for it (audio_tc_listen_pause) */
+    take_semaphore(tc_sem, 0);
+    if (tc_listen_wanted())
     {
-        msleep(tc_dma_on ? 40 : 200);
-
-        /* a pause that no take followed (recording did not start): give up after 5 s */
-        if (tc_paused && NOT_RECORDING && get_ms_clock() - tc_paused_ms > 5000)
-            tc_paused = 0;
-
-        /* every path below must reach give_semaphore: REC waits for it (audio_tc_listen_pause) */
-        take_semaphore(tc_sem, 0);
-        if (tc_listen_wanted())
+        if (!tc_dma_on)
         {
-            if (!tc_dma_on)
-            {
-                tc_listen_start();
-            }
-            else
-            {
-                tc_listen_feed();
-                tc_listen_check_rate();
-                /* nothing for 0.6 s: something else took the input; start again */
-                if (get_ms_clock() - tc_cbr_ms > 600)
-                    tc_listen_stop();
-            }
+            tc_listen_start();
         }
-        else if (tc_dma_on)
+        else
         {
-            tc_listen_stop();
+            tc_listen_feed();
+            tc_listen_check_rate();
+            /* nothing for 0.6 s: something else took the input; start again */
+            if (get_ms_clock() - tc_cbr_ms > 600)
+                tc_listen_stop();
         }
-        give_semaphore(tc_sem);
     }
+    else if (tc_dma_on)
+    {
+        tc_listen_stop();
+    }
+    give_semaphore(tc_sem);
+}
 
-    /* power-off (TASK_LOOP ends): never leave the capture running into Canon's shutdown */
+/* power-off (audio_common_task's TASK_LOOP ends): never leave the capture running into Canon's shutdown */
+static void tc_listen_shutdown(void)
+{
+    if (!tc_sem) return;
     take_semaphore(tc_sem, 1000);
     tc_paused = 1;
     tc_listen_stop();
     give_semaphore(tc_sem);
 }
-
-TASK_CREATE("tc_listen_task", tc_listen_task, 0, 0x1a, 0x1000);
 
 /* mlv_snd: before its own capture starts.  Returns once the listener has stopped (~0.1 s). */
 void audio_tc_listen_pause(void)
@@ -935,6 +939,8 @@ static void audio_common_task(void * unused)
 
     int meters_slept_times = 0;
 
+    tc_sem = create_named_semaphore("tc_listen", 1);    /* V10 standby timecode listener */
+
     TASK_LOOP
     {
         msleep(MIN_MSLEEP);
@@ -950,8 +956,10 @@ static void audio_common_task(void * unused)
             reconfig_audio = audio_meters_step(reconfig_audio);
             meters_slept_times = 0;
         }
+        tc_listen_step();
     }
 
+    tc_listen_shutdown();
 }
 
 TASK_CREATE( "audio_common_task", audio_common_task , 0, 0x18, 0x1000 );

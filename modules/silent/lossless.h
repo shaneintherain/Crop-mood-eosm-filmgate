@@ -6,6 +6,9 @@
 /* to be called before anything else; 1 = success */
 int lossless_init();
 
+/* V10: use the code tables made for 12 / 11 / 10 bit (EOS M 2.0.2) */
+void lossless_set_tuned_table(int on);
+
 /* returns output size if successful, negative on error */
 int lossless_compress_raw(struct raw_info * raw_info, struct memSuite * output_memsuite);
 
