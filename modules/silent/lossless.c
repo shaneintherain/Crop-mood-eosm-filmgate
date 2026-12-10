@@ -131,76 +131,54 @@ int lossless_init()
 
 static uint32_t start_time = 0;
 
-/* ---- V10 encoder probe (read only) ----
- * The encoder's code table (the lossless JPEG Huffman table) is Canon's fixed one, made for 14-bit
- * stills.  To find out where it comes from, the first compression after power-on copies what the
- * encoder is set up with (TTL_Args and the register lists and tables it points to) into memory;
- * mlv_lite writes it to ML/LOGS/JPCORE.BIN after the take (lossless_probe_write).  Nothing is
- * changed: it only reads Canon's data.  Format: "JPCP", then entries of 4-byte tag, 4-byte address,
- * 4-byte length, the bytes. */
-static uint8_t probe_buf[40 * 1024];
-static int probe_len = 0;
-static int probe_state = 0;         /* 0 = not taken, 1 = taken, 3 = taken (with after), 2 = written */
+/* ---- V10 (TEST): a code table for reduced bit depths ----
+ * Canon's encoder codes each pixel's difference from its neighbour with a fixed table made for
+ * 14-bit stills: the shortest codes go to differences of 32-63.  At 12 / 11 / 10 bit (crop_rec's
+ * lower analog gain) the differences are about 4x smaller and fall where that table's codes are
+ * long: a dark frame took 6.7 bits a pixel where its content needed ~3.5.  On EOS M 2.0.2,
+ * TwoInTwoOutJpegPath gives the encoder its table from RAM (two 48-byte tables, one per component
+ * of the two-component stream, from 0x8E0E8: 16 bytes BITS, 16 bytes HUFFVAL, 16 zero, as a JPEG
+ * DHT), and the encoder writes the table it used into each frame's header (so decoders follow it).
+ * With the test setting on (mlv_lite), this puts our table there before a frame is compressed and
+ * Canon's back after.  Ours: Huffman code lengths from V10 test clips (dark ISO 100 / 400, a night
+ * scene, highlights, that scene at 2x and 4x contrast); in those, 37 % / 22 % / 29 % smaller than
+ * Canon's at 12 bit, 8 % smaller at 2x contrast, 5 % larger at 4x.  Done only when Canon's table is
+ * found where expected. */
+static int tuned_table_on = 0;
+void lossless_set_tuned_table(int on) { tuned_table_on = on; }
 
-static int probe_ptr_ok(const void * p)
+static const uint8_t canon_table_bits[16] = { 0, 1, 4, 2, 3, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0 };
+static const uint8_t tuned_table[48] =
 {
-    uint32_t a = (uint32_t) p & ~0x40000000;    /* uncached alias */
-    return a >= 0x1000 && (a < 0x20000000 || a >= 0xF8000000);
+    /* BITS: codes of length 1..16 */
+    0x00, 0x02, 0x02, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00,
+    /* HUFFVAL: difference categories, shortest code first (2, 3: 2 bits; 1, 4: 3; 0, 5, 6: 4 ...) */
+    0x02, 0x03, 0x01, 0x04, 0x00, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0E, 0x0D, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+#define EOSM_TTL_TABLES 0x0008E0E8
+
+/* puts the tuned table in place; returns 1 if it did (and Canon's is in 'saved') */
+static int tuned_table_swap_in(uint8_t saved[96])
+{
+    if (!tuned_table_on || !is_camera("EOSM", "2.0.2"))
+        return 0;
+    uint8_t * t = (uint8_t *) EOSM_TTL_TABLES;
+    if (memcmp(t, canon_table_bits, 16) || memcmp(t + 48, canon_table_bits, 16))
+        return 0;                               /* not Canon's table there: leave it alone */
+    memcpy(saved, t, 96);
+    memcpy(t, tuned_table, 48);
+    memcpy(t + 48, tuned_table, 48);
+    memcpy((uint8_t *) UNCACHEABLE(t), tuned_table, 48);        /* and in RAM, for any DMA reader */
+    memcpy((uint8_t *) UNCACHEABLE(t) + 48, tuned_table, 48);
+    return 1;
 }
 
-static void probe_add(const char * tag, const void * ptr, int len)
+static void tuned_table_swap_out(const uint8_t saved[96])
 {
-    if (probe_len + 12 + len > (int) sizeof(probe_buf)) len = sizeof(probe_buf) - probe_len - 12;
-    if (len < 0) return;
-    memcpy(probe_buf + probe_len, tag, 4);
-    memcpy(probe_buf + probe_len + 4, &ptr, 4);
-    memcpy(probe_buf + probe_len + 8, &len, 4);
-    if (len) memcpy(probe_buf + probe_len + 12, ptr, len);
-    probe_len += 12 + len;
-}
-
-/* a register list: (register, value) pairs up to 0xFFFFFFFF, at most 1024 pairs */
-static void probe_add_list(const char * tag, const uint32_t * list)
-{
-    if (!list || !probe_ptr_ok(list)) { probe_add(tag, list, 0); return; }
-    int n = 0;
-    while (n < 2048 && list[n] != 0xFFFFFFFF) n += 2;
-    probe_add(tag, list, (n + 1) * 4);
-}
-
-static void probe_take(void)
-{
-    probe_len = 0;
-    memcpy(probe_buf, "JPCP", 4);
-    probe_len = 4;
-    probe_add("ARGS", &TTL_Args, sizeof(TTL_Args));
-    probe_add_list("CMD1", TTL_Args.engio_cmd_1_prepare);
-    probe_add_list("CMD2", TTL_Args.engio_cmd_2_prepare);
-    probe_add_list("PREJ", TTL_Args.engio_cmd_pre_jpcore);
-    probe_add_list("PSTJ", TTL_Args.engio_cmd_post_jpcore);
-    probe_add_list("STOP", TTL_Args.engio_cmd_stop);
-    probe_add_list("CMD6", TTL_Args.engio_cmd_6_prepare);
-    probe_add_list("CMD7", TTL_Args.engio_cmd_7_prepare);
-    probe_add_list("CMD8", TTL_Args.engio_cmd_8_HIV_PPR);
-    if (probe_ptr_ok(TTL_Args.PPR_table)) probe_add("PPRT", TTL_Args.PPR_table, 1024);
-    if (probe_ptr_ok(TTL_Args.goes_to_obinteg_C0F0E000_size_0x188)) probe_add("OBIN", TTL_Args.goes_to_obinteg_C0F0E000_size_0x188, 0x188);
-    if (probe_ptr_ok(TTL_Args.goes_to_C0F21000_size_0x7E0)) probe_add("F21K", TTL_Args.goes_to_C0F21000_size_0x7E0, 0x7E0);
-    if (probe_ptr_ok(TTL_Args.LuckyEnable_goes_to_C0F20000_size_0x1000)) probe_add("LUCK", TTL_Args.LuckyEnable_goes_to_C0F20000_size_0x1000, 0x1000);
-    /* EOS M 2.0.2: TwoInTwoOutJpegPath hands the encoder its code table from RAM 0x8E148
-     * (SetEncodeLosslessParam copies 0x30 bytes per component to the encoder): read it */
-    if (is_camera("EOSM", "2.0.2")) probe_add("HUFB", (void *) 0x4008E100, 0x100);
-    probe_state = 1;
-}
-
-/* mlv_lite, after a take (not while recording): write what probe_take() copied, once per power-on */
-void lossless_probe_write(void)
-{
-    if (probe_state != 1 && probe_state != 3) return;
-    probe_state = 2;
-    FILE * f = FIO_CreateFile("ML/LOGS/JPCORE.BIN");
-    if (!f) return;
-    FIO_WriteFile(f, probe_buf, probe_len);
-    FIO_CloseFile(f);
+    uint8_t * t = (uint8_t *) EOSM_TTL_TABLES;
+    memcpy(t, saved, 96);
+    memcpy((uint8_t *) UNCACHEABLE(t), saved, 96);
 }
 
 /* returns output size if successful, negative on error */
@@ -254,9 +232,9 @@ int lossless_compress_raw_rectangle(
         MEM(WR1_Address) = 0;
     }
 
-    /* V10: copy the encoder's set-up once (read only, see probe_take) */
-    if (probe_state == 0)
-        probe_take();
+    /* V10 (TEST): the tuned code table, when asked for (Canon's is put back below) */
+    uint8_t canon_tables[96];
+    int tuned = tuned_table_swap_in(canon_tables);
 
     /* configure the processing modules */
     TTL_Prepare(TTL_ResLock, &TTL_Args);
@@ -345,12 +323,8 @@ int lossless_compress_raw_rectangle(
     TTL_Stop(&TTL_Args);
     TTL_Finish(TTL_ResLock, &TTL_Args, &output_size);
 
-    /* V10 probe: the table again, after the encoder has run (once) */
-    if (probe_state == 1 && is_camera("EOSM", "2.0.2"))
-    {
-        probe_add("HUFA", (void *) 0x4008E100, 0x100);
-        probe_state = 3;
-    }
+    if (tuned)
+        tuned_table_swap_out(canon_tables);
 
     if (verbose >= 1)
     {

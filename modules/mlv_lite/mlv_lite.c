@@ -223,6 +223,9 @@ static CONFIG_INT("raw.killgd", kill_gd, 0);
 /* V10: red border round the screen while recording (easy to see on an external monitor);
  * Settings > REC Border */
 static CONFIG_INT("raw.rec.border", rec_border, 1);
+/* V10 (TEST): Settings > Compression: Canon's code table, or one made for 12 / 11 / 10 bit
+ * (lossless.c, lossless_set_tuned_table) */
+static CONFIG_INT("raw.tuned.table", tuned_table, 0);
 /* V10: clip names.  0 = date/time (M01-1234.MLV); 1..8 = camera A..H, reel and clip
  * (A001C001.MLV): the reel counts up on each new (empty) card, the clip within the reel. */
 static CONFIG_INT("raw.clip.names", clip_names, 0);
@@ -4550,6 +4553,9 @@ void raw_video_rec_task(uint32_t thread)
             goto cleanup;
         }
 
+        /* V10 (TEST): the tuned code table, at 12 / 11 / 10 bit only (it is made for those) */
+        lossless_set_tuned_table(tuned_table && OUTPUT_COMPRESSION && !OUTPUT_14BIT);
+
         /* Need to start the recording of audio before the init of the mlv chunk */
         mlv_rec_call_cbr(MLV_REC_EVENT_STARTING, NULL);
 
@@ -5052,7 +5058,6 @@ cleanup:
     
     if (thread == 0) /* Only do this part of cleanup on main thread */
     {
-        lossless_probe_write();     /* V10: the encoder set-up, once per power-on (ML/LOGS/JPCORE.BIN) */
 #ifdef CONFIG_EOSM
         hist_invalidate_r2ev_cache();
         preview_dirty = 0;
@@ -5231,6 +5236,20 @@ static struct menu_entry slim_rec_border_menu[] =
         .icon_type = IT_BOOL,
         .help      = "Red border round the screen while recording.",
         .help2     = "Easy to see on an external monitor.",
+    },
+};
+
+static struct menu_entry slim_tuned_table_menu[] =
+{
+    {
+        .name      = "Compression",
+        .priv      = &tuned_table,
+        .max       = 1,
+        .choices   = CHOICES("Canon", "Tuned (TEST)"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .icon_type = IT_DICE,
+        .help      = "Lossless code table. Tuned: made for 12/11/10 bit, smaller files (TEST).",
+        .help2     = "14 bit always uses Canon's. Test clips only until it is confirmed.",
     },
 };
 
@@ -5851,6 +5870,7 @@ static const struct setting_range raw_settings[] = {
     SETTING(sync_beep,           0, 1, 1),
     SETTING(output_format,       0, 5, 3),
     SETTING(rec_border,          0, 1, 1),
+    SETTING(tuned_table,         0, 1, 0),
     SETTING(clip_names,          0, 8, 0),
     SETTING(reel_last,           0, 999, 0),
 };
@@ -5953,6 +5973,7 @@ static unsigned int raw_rec_init()
         menu_add("Settings", slim_small_hacks_menu, COUNT(slim_small_hacks_menu));
         menu_add("Overlay", slim_kill_gd_menu, COUNT(slim_kill_gd_menu));
         menu_add("Settings", slim_rec_border_menu, COUNT(slim_rec_border_menu));
+        menu_add("Settings", slim_tuned_table_menu, COUNT(slim_tuned_table_menu));
         menu_add("Settings", slim_clip_names_menu, COUNT(slim_clip_names_menu));
     }
 
@@ -6027,6 +6048,7 @@ MODULE_CONFIGS_START()
     MODULE_CONFIG(output_format)
     MODULE_CONFIG(h264_proxy_menu)
     MODULE_CONFIG(rec_border)
+    MODULE_CONFIG(tuned_table)
     MODULE_CONFIG(clip_names)
     MODULE_CONFIG(reel_last)
 MODULE_CONFIGS_END()
