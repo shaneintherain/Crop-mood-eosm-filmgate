@@ -78,6 +78,9 @@ struct raw_pixblock
 /* returns 1=success, 0=failed */
 int raw_update_params();
 
+/* V10: white level for crop_rec's 12 / 11 / 10-bit (analog gain) on EOS M, from the current ISO */
+int raw_analog_white_level(int bits);
+
 /* get a red/green/blue pixel near the specified coords (approximate) */
 int raw_red_pixel(int x, int y);
 int raw_green_pixel(int x, int y);

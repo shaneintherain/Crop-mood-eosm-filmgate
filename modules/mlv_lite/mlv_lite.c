@@ -4185,10 +4185,10 @@ void init_mlv_chunk_headers(struct raw_info * raw_info)
     {
         /* Analog-gain bit depths: fixed whites (same clip points as LV zebras/hist).
          * 14-bit: keep calibrated/autodetected white from raw_info (do not force 16200). */
-        /* V10: measured on this EOS M: the sensor clips at ~5780-5880 (12), ~3915-3955 (11), ~2970-2990 (10) at ISO 200 / 400, with real gradation all the way up; the old 5336 / 3692 / 2870 cut ~0.17 stop. Set just under the clip so clipped areas stay white. */
-        if (OUTPUT_10BIT) rawi_hdr.raw_info.white_level = 2965;
-        if (OUTPUT_11BIT) rawi_hdr.raw_info.white_level = 3905;
-        if (OUTPUT_12BIT) rawi_hdr.raw_info.white_level = 5770;
+        /* V10: measured clip levels, per ISO (raw.c, raw_analog_white_level); were 2870 / 3692 / 5336 */
+        if (OUTPUT_10BIT) rawi_hdr.raw_info.white_level = raw_analog_white_level(10);
+        if (OUTPUT_11BIT) rawi_hdr.raw_info.white_level = raw_analog_white_level(11);
+        if (OUTPUT_12BIT) rawi_hdr.raw_info.white_level = raw_analog_white_level(12);
     }
 
     mlv_fill_idnt(&idnt_hdr, mlv_start_timestamp);
