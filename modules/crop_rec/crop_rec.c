@@ -9770,9 +9770,10 @@ int raw_lv_settings_still_valid()
     /* Analog-gain bit depths: fixed whites matching 10/12-bit clip points.
      * 14-bit: keep raw_info.white_level from LV calibration/autodetect —
      * forcing 16200 hid real clipping on zebras/histogram. */
-    if (OUTPUT_10BIT) raw_info.white_level = 2870;
-    if (OUTPUT_11BIT) raw_info.white_level = 3692;
-    if (OUTPUT_12BIT) raw_info.white_level = 5336;
+    /* V10: measured on this EOS M: the sensor clips at ~5780-5880 (12), ~3915-3955 (11), ~2970-2990 (10) at ISO 200 / 400, with real gradation all the way up; the old 5336 / 3692 / 2870 cut ~0.17 stop. Set just under the clip so clipped areas stay white. */
+    if (OUTPUT_10BIT) raw_info.white_level = 2965;
+    if (OUTPUT_11BIT) raw_info.white_level = 3905;
+    if (OUTPUT_12BIT) raw_info.white_level = 5770;
     return 1;
 }
 

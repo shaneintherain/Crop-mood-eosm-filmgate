@@ -234,9 +234,10 @@ static int get_default_white_level()
     if (BitDepth_Analog != 14) // check if we are using lower bit-depths
     {
         int default_white = WHITE_LEVEL;
-        if (BitDepth_Analog == 10) return (default_white = 2870); /* 10-bit lossless, analog gain */
-        if (BitDepth_Analog == 11) return (default_white = 3692); /* 11-bit lossless, analog gain */
-        if (BitDepth_Analog == 12) return (default_white = 5336); /* 12-bit lossless, analog gain */
+        /* V10: measured clip levels (see mlv_lite's RAWI white level), were 2870 / 3692 / 5336 */
+        if (BitDepth_Analog == 10) return (default_white = 2965); /* 10-bit lossless, analog gain */
+        if (BitDepth_Analog == 11) return (default_white = 3905); /* 11-bit lossless, analog gain */
+        if (BitDepth_Analog == 12) return (default_white = 5770); /* 12-bit lossless, analog gain */
     }
     #endif   
     

@@ -131,7 +131,7 @@ int lossless_init()
 
 static uint32_t start_time = 0;
 
-/* ---- V10 (TEST): code tables for reduced bit depths ----
+/* ---- V10: code tables for reduced bit depths ----
  * Canon's encoder codes each pixel's difference from its neighbour with a fixed table made for
  * 14-bit stills: the shortest codes go to differences of 32-63.  At 12 / 11 / 10 bit (crop_rec's
  * lower analog gain) the differences are about 4x smaller and mostly fall where that table's codes
@@ -143,12 +143,16 @@ static uint32_t start_time = 0;
  * Which table suits depends on the picture: the less detail (or noise), the smaller the
  * differences.  So there are three, and each frame uses the one the last frame's size points to
  * (bits a pixel with the table it had; switch points from the V10 test clips, with some overlap
- * so it does not flip back and forth):
+ * so it does not flip back and forth; B -> C at 8.1 bits a pixel since the daylight test, where Canon's
+ * was already 0.6 % better at 8.17):
  *   A  dark / low detail       (dark ISO 100 / 400 ~44 % smaller than Canon, night scene 20 %, highlights 30 %)
  *   B  ordinary scenes         (lit indoor scene 9 % smaller; at 2x its contrast 1 %)
  *   C  Canon's, for very detailed or noisy pictures (where it is best)
  * Each frame is coded with one table and carries it, so a switch never breaks a frame; a frame
- * after a sudden change of scene may be up to ~20 % larger than it could be, once. */
+ * after a sudden change of scene may be up to ~20 % larger than it could be, once.
+ * V10 daylight test (one scene, 12 / 11 / 10 bit, ISO 100 / 200 / 400, all frames decoded): against
+ * Canon's table at the same bit depth -5 / 0 / 0 % (12), -12 / -3 / 0 % (11), -19 / -10 / -2 % (10);
+ * a table made for each frame would gain only 1.5-3 % more. */
 static int tuned_table_on = 0;
 static int tuned_choice = 1;            /* 0 = A, 1 = B, 2 = C (Canon's) */
 void lossless_set_tuned_table(int on) { tuned_table_on = on; tuned_choice = 1; }
@@ -176,8 +180,8 @@ static void tuned_table_next(uint32_t output_size, int pixels)
     int bpp = (int) ((uint64_t) output_size * 800 / pixels);
     if      (tuned_choice == 0 && bpp > 650) tuned_choice = 1;
     else if (tuned_choice == 1 && bpp < 620) tuned_choice = 0;
-    else if (tuned_choice == 1 && bpp > 840) tuned_choice = 2;
-    else if (tuned_choice == 2 && bpp < 820) tuned_choice = 1;
+    else if (tuned_choice == 1 && bpp > 810) tuned_choice = 2;
+    else if (tuned_choice == 2 && bpp < 790) tuned_choice = 1;
 }
 
 /* puts the chosen table in place; returns 1 if it did (and Canon's is in 'saved') */
@@ -255,7 +259,7 @@ int lossless_compress_raw_rectangle(
         MEM(WR1_Address) = 0;
     }
 
-    /* V10 (TEST): the tuned code table, when asked for (Canon's is put back below) */
+    /* V10: the tuned code table, when asked for (Canon's is put back below) */
     uint8_t canon_tables[96];
     int tuned = tuned_table_swap_in(canon_tables);
 

@@ -223,8 +223,8 @@ static CONFIG_INT("raw.killgd", kill_gd, 0);
 /* V10: red border round the screen while recording (easy to see on an external monitor);
  * Settings > REC Border */
 static CONFIG_INT("raw.rec.border", rec_border, 1);
-/* V10 (TEST): Settings > Compression: Canon's code table, or one made for 12 / 11 / 10 bit
- * (lossless.c, lossless_set_tuned_table) */
+/* V10: Settings > Compression: Canon's code table, or the tuned ones for 12 / 11 / 10 bit
+ * (lossless.c, lossless_set_tuned_table).  Off by default. */
 static CONFIG_INT("raw.tuned.table", tuned_table, 0);
 /* V10: clip names.  0 = date/time (M01-1234.MLV); 1..8 = camera A..H, reel and clip
  * (A001C001.MLV): the reel counts up on each new (empty) card, the clip within the reel. */
@@ -4185,9 +4185,10 @@ void init_mlv_chunk_headers(struct raw_info * raw_info)
     {
         /* Analog-gain bit depths: fixed whites (same clip points as LV zebras/hist).
          * 14-bit: keep calibrated/autodetected white from raw_info (do not force 16200). */
-        if (OUTPUT_10BIT) rawi_hdr.raw_info.white_level = 2870;
-        if (OUTPUT_11BIT) rawi_hdr.raw_info.white_level = 3692;
-        if (OUTPUT_12BIT) rawi_hdr.raw_info.white_level = 5336;
+        /* V10: measured on this EOS M: the sensor clips at ~5780-5880 (12), ~3915-3955 (11), ~2970-2990 (10) at ISO 200 / 400, with real gradation all the way up; the old 5336 / 3692 / 2870 cut ~0.17 stop. Set just under the clip so clipped areas stay white. */
+        if (OUTPUT_10BIT) rawi_hdr.raw_info.white_level = 2965;
+        if (OUTPUT_11BIT) rawi_hdr.raw_info.white_level = 3905;
+        if (OUTPUT_12BIT) rawi_hdr.raw_info.white_level = 5770;
     }
 
     mlv_fill_idnt(&idnt_hdr, mlv_start_timestamp);
@@ -4553,7 +4554,7 @@ void raw_video_rec_task(uint32_t thread)
             goto cleanup;
         }
 
-        /* V10 (TEST): the tuned code table, at 12 / 11 / 10 bit only (it is made for those) */
+        /* V10: the tuned code tables, at 12 / 11 / 10 bit only (they are made for those) */
         lossless_set_tuned_table(tuned_table && OUTPUT_COMPRESSION && !OUTPUT_14BIT);
 
         /* Need to start the recording of audio before the init of the mlv chunk */
@@ -5245,11 +5246,11 @@ static struct menu_entry slim_tuned_table_menu[] =
         .name      = "Compression",
         .priv      = &tuned_table,
         .max       = 1,
-        .choices   = CHOICES("Canon", "Tuned (TEST)"),
+        .choices   = CHOICES("Canon", "Tuned"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Lossless code tables. Tuned: 3 tables for 12/11/10 bit, picked frame by frame (TEST).",
-        .help2     = "14 bit always uses Canon's. Test clips only until it is confirmed.",
+        .help      = "Lossless code tables. Tuned: smaller files at 12/11/10 bit, same pixels.",
+        .help2     = "Picks dark / ordinary / Canon's table frame by frame. 14 bit: Canon's.",
     },
 };
 
