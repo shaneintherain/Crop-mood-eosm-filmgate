@@ -21,8 +21,9 @@ int main(void)
         { "2.5K 30",          0x2CB, 0x5D3, 0x455, 2997, 0, 0 },
         { "2.8K 24",          0x325, 0x676, 0x4D3, 2398, 0, 0 },
         { "2.8K 25",          0x325, 0x633, 0x4D3, 2500, 0, 0 },
-        { "Tall 24",          0x325, 0x676, 0x539, 2397, 0, 0 },   /* V10 S16 2.35:1: 2.8K's timers, 1308 rows: tight (8.0 ms), B +1 only: 23.975 */
-        { "Tall 25",          0x325, 0x633, 0x539, 2500, 0, 0 },
+        { "Tall 24",          0x325, 0x676, 0x513, 2398, 0, 0 },   /* V10 S16 2.35:1: 2.8K's timers, 1270 rows: exact, as 2.8K */
+        { "Tall 25",          0x325, 0x633, 0x513, 2500, 0, 0 },
+        { "Tall 1308 24",     0x325, 0x676, 0x539, 2397, 0, 0 },   /* the first Tall (1308 rows): tight, B +1 only: 23.975 */
         { "3K 24",            0x35B, 0x60F, 0x521, 2398, 0, 0 },
         { "1440p 24",         0x2DB, 0x71E, 0x5BD, 2398, 732, 0 },   /* nothing within 3 %: B only */
         { "1440p 25",         0x2DB, 0x6D3, 0x5BD, 2499, 732, 0 },   /* tight (failed with a longer line): B +1 */
@@ -41,8 +42,8 @@ int main(void)
         { "1x3 2.35 Highest", 0x207, 0xA07, 0x8C3, 2397, 0, 1 },   /* tight: 2567 lines, as V8 */
         { "1x3 2.39 Highest", 0x207, 0xA05, 0x89F, 2397, 0, 1 },
         { "1x3 2.35 Medium",  0x1FF, 0xA2D, 0x773, 2398, 0, 1 },
-        { "1x3 Narrow 24",    0x1FF, 0xA2E, 0x8C3, 2397, 512, 1 },   /* FilmGate 1x3 Narrow */
-        { "1x3 Narrow 25",    0x1FF, 0x9C3, 0x8C3, 2500, 512, 1 },
+        { "1x3 Narrow 24",    0x1FF, 0xA2E, 0x847, 2397, 512, 1 },   /* FilmGate 1x3 Narrow (V10: 2090 rows) */
+        { "1x3 Narrow 25",    0x1FF, 0x9C3, 0x847, 2500, 512, 1 },
         { "3x3 24",           0x20F, 0x9DE, 0x4A5, 2398, 0, 0 },
         { "3x3 25",           0x27F, 0x7CF, 0x4A5, 2500, 640, 0 },
         { "3x3 30",           0x20F, 0x7E4, 0x4A5, 2997, 0, 0 },
