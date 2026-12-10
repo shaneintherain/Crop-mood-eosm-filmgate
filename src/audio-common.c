@@ -399,7 +399,7 @@ static void tc_listen_feed(void)
 
 static int tc_listen_wanted(void)
 {
-    return audio_tc_mode() && lv && !LV_PAUSED && is_movie_mode() && raw_lv_is_enabled()
+    return !ml_shutdown_requested && audio_tc_mode() && lv && !LV_PAUSED && is_movie_mode() && raw_lv_is_enabled()
         && NOT_RECORDING && !tc_paused && !beep_playing;
 }
 
@@ -411,6 +411,13 @@ static int tc_listen_wanted(void)
 static void tc_listen_check_rate(void)
 {
     static int key = 0, since = 0;
+    /* x10 zoom (SET): Canon runs the preview at 29.97 there, not the recording rate: no check, and
+     * the 3 s start again after it (the first timecode build warned in x10) */
+    if (lv_dispsize != 1)
+    {
+        key = 0;
+        return;
+    }
     ltc_t t = tc_dec;
     if (!tc_dec_ready || !ltc_recent(&t, 1000))
         return;
@@ -443,9 +450,10 @@ static void tc_listen_task(void * unused)
 {
     tc_sem = create_named_semaphore("tc_listen", 1);
 
-    /* not while the camera is still starting up (modules, Live View, the crop mode) */
-    while (get_ms_clock() < 10000)
-        msleep(500);
+    /* not in the first 2 s after power-on (was 10 s; the start-up problem it was meant for was the
+     * capture running into the shutdown, fixed there) */
+    while (get_ms_clock() < 2000)
+        msleep(100);
 
     TASK_LOOP
     {
@@ -478,6 +486,12 @@ static void tc_listen_task(void * unused)
         }
         give_semaphore(tc_sem);
     }
+
+    /* power-off (TASK_LOOP ends): never leave the capture running into Canon's shutdown */
+    take_semaphore(tc_sem, 1000);
+    tc_paused = 1;
+    tc_listen_stop();
+    give_semaphore(tc_sem);
 }
 
 TASK_CREATE("tc_listen_task", tc_listen_task, 0, 0x1a, 0x1000);

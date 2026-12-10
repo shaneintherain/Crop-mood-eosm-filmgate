@@ -386,6 +386,12 @@ static void ml_shutdown()
     movie_crop_hack_disable();
 #endif
     ml_shutdown_requested = 1;
+
+    /* V10: stop the standby timecode listener's audio capture first (audio-common.c).  With it
+     * still running, the camera did not finish ML's shutdown (the module lock file stayed: the
+     * next start skipped loading the modules: no crop mode, Canon's INFO / MENU). */
+    extern void audio_tc_listen_pause(void);
+    audio_tc_listen_pause();
     
     info_led_on();
     _card_led_on();
