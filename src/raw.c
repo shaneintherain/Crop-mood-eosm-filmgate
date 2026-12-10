@@ -239,7 +239,7 @@ int raw_analog_white_level(int bits)
     int hi = (lens_info.raw_iso == ISO_200 || lens_info.raw_iso == ISO_400);
     switch (bits)
     {
-        case 12: return hi ? 5750 : 5560;
+        case 12: return hi ? 5735 : 5560;   /* ISO 200 clips ~30 lower than 400: 5746+ */
         case 11: return hi ? 3895 : 3740;
         case 10: return hi ? 2965 : 2900;
     }
