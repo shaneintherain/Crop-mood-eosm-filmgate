@@ -351,13 +351,13 @@ enum slim_focus_assist_mode
     FOCUS_ASSIST_SHARPER_IMAGE,
     FOCUS_ASSIST_EDGE_DETECT,
     FOCUS_ASSIST_BOXES,         /* V10 White Boxes: white boxes on the in-focus parts of the frame */
-    FOCUS_ASSIST_BOXES_II,      /* V10 Blue Boxes (test 14; until then Boxes II, smaller boxes on a
+    FOCUS_ASSIST_BOXES_II,      /* V10 Green Boxes (test 15; test 14 Blue; until then Boxes II, smaller boxes on a
                                  * grid twice as fine: removed).  Was: in-focus cells split into four smaller boxes,
                                  * keeping only the sharpest two thirds of them */
 };
 #define FOCUS_ASSIST_LAST FOCUS_ASSIST_BOXES_II
 static int focus_boxes = 0;
-static int fb_color = COLOR_WHITE;  /* White Boxes or Blue Boxes */
+static int fb_color = COLOR_WHITE;  /* White Boxes or Green Boxes */
 
 static int focus_boxes_mode_of(int mode)
 {
@@ -366,7 +366,7 @@ static int focus_boxes_mode_of(int mode)
 
 static int fb_color_of(int mode)
 {
-    return mode == FOCUS_ASSIST_BOXES_II ? COLOR_BLUE : COLOR_WHITE;
+    return mode == FOCUS_ASSIST_BOXES_II ? COLOR_GREEN1 : COLOR_WHITE;
 }
 
 /* Keep the menu's plain-language order independent from the original DIGIC
@@ -394,7 +394,7 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     if (!value) return;
 
     /* the menu order (the saved numbers stay as they were, so no setting changes meaning):
-     * OFF, White Boxes, Blue Boxes, Sharper Image, Edge Detect (the two LCD-only filters last) */
+     * OFF, White Boxes, Green Boxes, Sharper Image, Edge Detect (the two LCD-only filters last) */
     static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_BOXES, FOCUS_ASSIST_BOXES_II,
                                  FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_EDGE_DETECT };
     int n = COUNT(order), pos = 0;
@@ -2605,6 +2605,18 @@ static int fb_c_min = 14;       /* the current family's edge */
 #define FB_ON_MS    100     /* a cell must be in focus this long before its box appears */
 #define FB_OFF_MS   300     /* and out of focus this long before it goes */
 
+/* V10 test 15: while the camera moves (pan, tilt, handheld) the picture slides across the cells,
+ * and the averaging and waiting above (made for a still camera) left boxes where the detail had
+ * been and blinked new ones in late.  A small thumbnail of the picture is compared with the one of
+ * the pass before: while it changes (and FB_MOVE_HOLD_MS after), each cell takes its new score at
+ * once, a box appears at once and goes after FB_MOVE_OFF_MS. */
+#define FB_TH_C     24      /* thumbnail: 24 x 14 points, each the mean of 6 pixels across */
+#define FB_TH_R     14
+#define FB_MOVE     3       /* mean change of the thumbnail (0..255) that is movement, two passes in a row */
+#define FB_MOVE_BIG 6       /* or this, once */
+#define FB_MOVE_HOLD_MS 300
+#define FB_MOVE_OFF_MS  100
+
 /* one edge test: p0..p3 are four pixels a step apart */
 static inline void fb_edge(int p0, int p1, int p2, int p3, uint32_t * sum_big, uint32_t * sum_all, int * n)
 {
@@ -2746,6 +2758,35 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         if (w < 40 || h < 30) { focus_boxes_clear(1); return; }
     }
 
+    /* V10 test 15: is the camera moving? */
+    static int moving_until = 0, last_move = 0, th_ok = 0;
+    {
+        static uint8_t th[FB_TH_R * FB_TH_C];
+        int sum = 0;
+        for (int i = 0; i < FB_TH_R; i++)
+        {
+            int ly = BM2LV_Y(y1 + h * (2 * i + 1) / (2 * FB_TH_R));
+            if (field) ly /= 2;
+            ly = COERCE(ly, 0, lh - 1);
+            for (int j = 0; j < FB_TH_C; j++)
+            {
+                int lx = COERCE(BM2LV_X(x1 + w * (2 * j + 1) / (2 * FB_TH_C)), 0, lw - 7);
+                uint8_t * p = lvb + ly * pitch + lx * 2 + 1;
+                int v = (p[0] + p[2] + p[4] + p[6] + p[8] + p[10]) / 6;
+                int k = i * FB_TH_C + j;
+                sum += ABS(v - (int) th[k]);
+                th[k] = v;
+            }
+        }
+        int change = sum / (FB_TH_R * FB_TH_C);
+        if (!th_ok || !fb_valid) change = 0;
+        th_ok = 1;
+        if (change >= FB_MOVE_BIG || (change >= FB_MOVE && last_move >= FB_MOVE))
+            moving_until = t0 + FB_MOVE_HOLD_MS;
+        last_move = change;
+    }
+    int moving = (t0 < moving_until);
+
     /* score of any screen rectangle (screen coordinates), and its edge count */
     #define FB_MEASURE(bx, by, bw, bh, bands, score, n) do {                          \
         int _lx0 = BM2LV_X(bx), _lx1 = BM2LV_X((bx) + (bw) - 1);                       \
@@ -2813,7 +2854,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                     for (int cc = MAX(c - 1, 0); cc <= MIN(c + 1, cols - 1); cc++)
                         if ((rr != r || cc != c) && jmp[rr][cc] == jmp[r][c]) same++;
             agreed[r][c] = (jmp[r][c] && same >= 2);
-            if (!fb_valid || agreed[r][c])
+            if (!fb_valid || agreed[r][c] || moving)
                 sm[r][c] = v8;
             else
                 sm[r][c] = (int) sm[r][c] + d8 / 4;
@@ -2864,7 +2905,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             int shown = prev_lvl[r][c] != 0, in = lvl[r][c] != 0;
             if (in == shown) { since[r][c] = t0; continue; }
             if (!fb_valid || agreed[r][c]) continue;                    /* take it now */
-            if (t0 - since[r][c] < (in ? FB_ON_MS : FB_OFF_MS))
+            if (moving && in) continue;                                 /* moving: appear at once */
+            if (t0 - since[r][c] < (in ? FB_ON_MS : moving ? FB_MOVE_OFF_MS : FB_OFF_MS))
                 lvl[r][c] = shown ? prev_lvl[r][c] : 0;                 /* not yet */
         }
 
@@ -4081,10 +4123,10 @@ struct menu_entry zebra_menus[] = {
         .min            = 0,
         .max            = FOCUS_ASSIST_LAST,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "White Boxes", "Blue Boxes"),
+        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "White Boxes", "Green Boxes"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "White / Blue Boxes: boxes on the parts in focus, bigger when sharper.",
+        .help2 = "White / Green Boxes: boxes on the parts in focus, bigger when sharper.",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
@@ -5434,7 +5476,7 @@ static void focus_assist_shortcut(int mode)
     if (!focus_boxes) redraw();
 }
 
-/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 White Boxes, 4 Blue Boxes, 5 Spot Meter
+/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 White Boxes, 4 Green Boxes, 5 Spot Meter
  * (on / off) */
 void monitoring_info_cycle(int tool)
 {
