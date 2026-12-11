@@ -315,7 +315,10 @@ static void shutter_lock_step()
             is_menu_entry_selected("Settings", "Shutter Fine-Tune") ||
             is_menu_entry_selected("Settings", "Unlocked Exposure");
 #ifdef CONFIG_EOSM
-        if (exposure_menu)
+        /* V10: a shutter set with the main dial is kept (Canon changes it; ML only sees that the dial
+         * was turned, see gui_dial_turned_recently).  Before, the lock put the old shutter back. */
+        extern int gui_dial_turned_recently(int ms);
+        if (exposure_menu || (!gui_menu_shown() && gui_dial_turned_recently(1500)))
             shutter_lock_value = shutter;
         else
 #else

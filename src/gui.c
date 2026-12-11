@@ -63,6 +63,28 @@
 
 struct semaphore * gui_sem;
 
+#ifdef GMT_GUICMD_PRESS_BUTTON_SOMETHING
+/* V10 (EOS M): a turn of the main dial reaches ML only as a bare GMT_GUICMD_PRESS_BUTTON_SOMETHING
+ * (0x54), with no button code after it (key log: 6 clicks = 6 x 0x54, nothing else); Canon then
+ * changes the shutter itself.  Every real button is 0x54 followed at once by its own code.  The time of
+ * the last bare 0x54 lets the EOS M shutter lock (movtweaks.c) keep a shutter set with the dial instead
+ * of putting the old one back.  (The Right button is a bare 0x54 too; it does not change the shutter.) */
+static volatile int gui_bare_button_ms = 0;
+int gui_dial_turned_recently(int ms)
+{
+    int t = gui_bare_button_ms;
+    return t && get_ms_clock() - t < ms;
+}
+static void gui_note_button(struct event * event)
+{
+    if (event->type != 0 || event->param < 0 || event->param == GMT_OLC_INFO_CHANGED)
+        return;
+    gui_bare_button_ms = (event->param == GMT_GUICMD_PRESS_BUTTON_SOMETHING) ? get_ms_clock() : 0;
+}
+#else
+int gui_dial_turned_recently(int ms) { return 0; }
+#endif
+
 // return 0 if you want to block this event
 static int handle_buttons(struct event * event)
 {
@@ -128,6 +150,9 @@ void ml_gui_main_task()
 
             if (event->type == 0)
             {
+#ifdef GMT_GUICMD_PRESS_BUTTON_SOMETHING
+                gui_note_button(event);
+#endif
                 if (handle_buttons(event) == 0) { // ML button/event handler
                     continue;
                 }
