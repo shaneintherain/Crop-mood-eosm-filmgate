@@ -99,7 +99,7 @@ static int crop_preset_1x1_res = 0;
 #define CROP_Medium    (crop_preset_1x1_res == 12)  /* FilmGate V10 1600x1072: S8, 1/2" 16:9 */
 #define CROP_Large     (crop_preset_1x1_res == 13)  /* FilmGate V10 2080x1392: 2/3" 16:9 */
 #define CROP_Wide      (crop_preset_1x1_res == 14)  /* FilmGate V10 2480x1206: 16mm 2.35:1 */
-#define CROP_Tall      (crop_preset_1x1_res == 15)  /* FilmGate V10 2880x1308: S16 2.35:1 */
+#define CROP_Tall      (crop_preset_1x1_res == 15)  /* FilmGate V10 2880x1270: S16 2.35:1 */
 
 
 
@@ -118,7 +118,7 @@ static int crop_preset_1x3_res = 0;
 #define Anam_Higher    (crop_preset_1x3_res == 1)
 #define Anam_Medium    (crop_preset_1x3_res == 2)
 #define Anam_FLV    (crop_preset_1x3_res == 3)
-#define Anam_Narrow (crop_preset_1x3_res == 4)   /* FilmGate 1x3 Narrow 1072x2214: 1" Actual */
+#define Anam_Narrow (crop_preset_1x3_res == 4)   /* FilmGate 1x3 Narrow 1072x2090: 1" Actual */
 #define Anam_Short  (crop_preset_1x3_res == 5)   /* FilmGate V10 1x3 Short 1072x1880: 16mm Actual, S16, 1" 16:9 */
 
 static CONFIG_INT("crop.preset_3x3", crop_preset_3x3_res_menu, 2); /* default: mv1080 3:2 = S35 */
@@ -1092,7 +1092,7 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                     cmos_new[7] = 0xAA9;
                 }
 
-                /* Tall 2880x1308 (V10, S16 2.35:1): 2.8K's columns and first row, 102 more rows below */
+                /* Tall 2880x1270 (V10, S16 2.35:1): 2.8K's columns and first row, 64 more rows below */
                 if (CROP_Tall)
                 {
                     cmos_new[5] = 0x280;
@@ -1199,14 +1199,16 @@ static void FAST cmos_hook(uint32_t* regs, uint32_t* stack, uint32_t pc)
                     cmos_new[5] = 0x20 + CMOS_5_Debug;
                     cmos_new[7] = 0xC00 + CMOS_7_Debug;
                 }
-                /* FilmGate 1x3 Narrow: the rows of 1x3 2.35:1 Highest (same cmos_new[7]); the first column
-                 * 8 steps of ~124 sensor columns in (0x20 = the 1x3 binning bit, + 8 x 0x40), so the
-                 * readout is the middle 3216 sensor columns (1072 binned).  Same step size as the
-                 * Medium / Higher 1x3 presets (0xA0, 0xE0, 0x1A0), which are centred the same way */
+                /* FilmGate 1x3 Narrow: the first column 8 steps of ~124 sensor columns in (0x20 = the 1x3
+                 * binning bit, + 8 x 0x40), so the readout is the middle 3216 sensor columns (1072 binned).
+                 * Same step size as the Medium / Higher 1x3 presets (0xA0, 0xE0, 0x1A0), which are centred
+                 * the same way.  V10: the first row one step (120) lower than 1x3 2.35:1 Highest's (0xB05),
+                 * as 1x3 Short, so the 1" frame starts at the readout's top and the picture has room to
+                 * move up on the screen (it was as high as it goes, the frame still low) */
                 if (Anam_Narrow)
                 {
                     cmos_new[5] = 0x220;
-                    cmos_new[7] = 0xB05;
+                    cmos_new[7] = 0xB06;
                 }
                 /* FilmGate V10 1x3 Short (16mm Actual, S16, 1" 16:9): Narrow's columns, the first row one step (120)
                  * lower (the low bits, as 0xAC9 -> 0xACA in 1:1) */
@@ -2030,19 +2032,21 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         Preview_Control_Basic = 0;
     }
 
-    /* FilmGate V10 Tall 2880x1308 (S16 2.35:1): 2.8K's columns, line and frame timers, 3K's rows and
-     * its whole vertical preview set-up (Preview_V 1308, Preview_V_Recover 308, YUV_HD_S_V 0x1D4).
+    /* FilmGate V10 Tall 2880x1270 (S16 2.35:1): 2.8K's columns, line and frame timers, 3K's whole
+     * vertical preview set-up (Preview_V 1308, Preview_V_Recover 308, YUV_HD_S_V 0x1D4).
      * 2.8K's preview stops ~50 rows short of its 1206-row readout, which the 1204-row frame fills (a
-     * black strip at the frame's bottom); here the frame is in the middle of 1308 rows, so the rows the
-     * preview may not reach are below it.  Changing 2.8K's own preview scale (taller or smaller) went
-     * black: the HD path wants Preview_V / YUV_HD_S_V as 2.8K's and 3K's (~2.79), which this keeps.
-     * The frame's rows are read at 2.8K's line: the same rolling shutter.  23.976 / 25 as 2.8K. */
+     * black strip at the frame's bottom); here the readout is 64 rows taller, so the rows the preview
+     * may not reach are below the frame.  Changing 2.8K's own preview scale (taller or smaller) went
+     * black: the HD path wants Preview_V / YUV_HD_S_V as 2.8K's and 3K's (~2.79), which this keeps
+     * (Preview_V past the last row, as 2.8K's 1226 for 1206 rows).  1270 rows: the most that leaves
+     * std_fps_snap the 8 ms of blanking for exact 23.976 (A 830 x B 1608, as 2.8K; 1308 rows gave
+     * 23.975).  The line is then 830 clocks, not 806: ~3 % more rolling shutter, as 2.8K at 24. */
     if (CROP_Tall)
     {
         if (is_EOSM)
         {
             RAW_H         = 0x2F2 + reg_width;                /* as 2.8K: 2880 / 4 + 34 */
-            RAW_V         = 0x539 + reg_height;               /* 1308 + 29, as 3K */
+            RAW_V         = 0x513 + reg_height;               /* 1270 + 29: exact 23.976 (1308 was 23.975) */
             TimerA        = 0x325;                            /* as 2.8K */
             TimerB        = Framerate_24 ? 0x676 : 0x633;     /* as 2.8K (30 -> 25) */
         }
@@ -2116,6 +2120,8 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
          * 2156 px to the full line, so the picture is 84 % as wide as the screen and not stretched */
         if (crop_rec_preview_fit())
             YUV_HD_S_H = 0x1050286 + reg_YUV_HD_S_H;
+        /* (V10 tried 8 % smaller on HDMI 1080i full, YUV_HD_S_H 0x2C0 with 470 lines: no picture
+         * there, even after a restart.  Back to this) */
         
         //doktorkrek suggestion (same as dannephoto — leave 0xC0F11A8C alone)
         /* These two values are for the camera LCD only (720 px line pitch: 0x5A0).  Over HDMI they
@@ -2456,7 +2462,10 @@ static inline uint32_t reg_override_1X3(uint32_t reg, uint32_t old_val)
 {
     if (Anam_Narrow)
     {
-        /* FilmGate 1x3 Narrow: 1072 columns x the 2214 rows of 1x3 2.35:1 Highest.
+        /* FilmGate 1x3 Narrow: 1072 columns x 2090 rows (V10; was the 2214 of 1x3 2.35:1 Highest), starting
+         * 120 rows lower (cmos_new[7] 0xB06, as 1x3 Short): the 2046-row 1" frame is rows 0-2046 (the
+         * sensor centre wants it 4 rows higher, which the readout does not have), 44 spare rows below it.
+         * The picture is 451 lines, centred with ~14 lines over and under, so it can move both ways. 
          * The line stays at 0x1FF (512 clocks), as every other narrower 1x3 preset.  Measured on the
          * camera: 356-362 clocks gave pink recordings, 408 and 456 a black picture and black
          * recordings; 512 works (1072 and 1280 columns).  So in 1x3 the sensor needs about 0x1FF
@@ -2466,16 +2475,16 @@ static inline uint32_t reg_override_1X3(uint32_t reg, uint32_t old_val)
         if (is_EOSM)
         {
             RAW_H         = 0x12E + reg_width;
-            RAW_V         = 0x8C3 + reg_height;
+            RAW_V         = 0x847 + reg_height;             /* 2090 + 29 */
             TimerA        = 0x1FF;
             TimerB        = Framerate_25 ? 0x9C3 : 0xA2E;   /* 512 x 2500 = 25.000; 512 x 2607 = 23.974 */
         }
 
         Preview_H     = 1068;
-        Preview_V     = 2214;
+        Preview_V     = 2090;
         Preview_R     = 0x1D000D;
         YUV_HD_S_H    = 0x105010F;
-        YUV_HD_S_V    = 0x1050341;
+        YUV_HD_S_V    = 0x1050312;                          /* 2090 / 2.658, as 2214 / 0x341 and 1x3 Short's 1880 / 0x2C3 */
         /* Fit (LCD): 3216 sensor columns x 2214 rows (1.45:1) as tall as the screen allows (478 lines,
          * SetAspectRatioCorrectionValues) is 694 px wide: 271 * 720 / 694 = 281 in.  Centred by
          * GetShiftValue.  (Out / in: 0x105 / 0x10F fills the 720 px line.) */
@@ -3633,7 +3642,7 @@ int crop_rec_preview_fit()
            (is_LCD_Output() || is_1080i_Full_Output());
 }
 
-/* The narrow readouts (Narrow 1600x1280: 1/2"; V10 Small / Medium: 8mm, 1/3", 1/4", S8; 1x3 Narrow 1072x2214: S16,
+/* The narrow readouts (Narrow 1600x1280: 1/2"; V10 Small / Medium: 8mm, 1/3", 1/4", S8; 1x3 Narrow 1072x2090: S16,
  * 16mm Actual, 1") were stretched sideways to the full screen width.  "Fit" shows them in their true
  * proportions instead, centred, with black at the sides: Narrow 600 px wide (1280p's scale), 1x3
  * Narrow 694 x 478.  Camera LCD and HDMI 1080i full screen (TEST); the other HDMI layouts keep the
@@ -3735,7 +3744,7 @@ static int GetShiftValue_base()
          * where 1x3 Narrow's is (buffer line 270): 31 lines down */
         if (crop_preset_1x3_res == 5)
             return 31 * 3840 + 2 * 168;
-        return 2 * 3840 + 2 * 168;
+        return 17 * 3840 + 2 * 168;         /* 1x3 Narrow (V10, 2090 rows): 506 lines, centred (17 over, 17 under) */
     }
     if (crop_rec_narrow_fit())
     {
@@ -3779,8 +3788,8 @@ static int GetShiftValue_base()
             return 27 * 1440 + 2 * 12;      /* 1x3 Short (16mm Actual, S16, 1" 16:9): 694 x 405, 27 lines down, so the
                                              * 375-line frame (readout rows 120-1856) is centred where
                                              * 1x3 Narrow's is (line 240) */
-        return 1 * 1440 + 2 * 12;           /* 1x3 Narrow: 694 x 478, 13 px each side (12: the nearest
-                                             * multiple of 4 px), 1 line down */
+        return 14 * 1440 + 2 * 12;          /* 1x3 Narrow: 694 x 451 (V10, 2090 rows; was 478 for 2214), 13 px
+                                             * each side (12: the nearest multiple of 4 px), 14 lines down */
     }
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X1)
@@ -4024,6 +4033,11 @@ void SetAspectRatioCorrectionValues()
                     {
                         YUV_LV_Buf = 0x1DE05A0; YUV_LV_S_V = 0x1050176;
                     }
+                    /* 1x3 Narrow (V10, 2090 rows): the same scale, 451 lines (179010 / 451 = 397) */
+                    if (crop_rec_narrow_fit() && crop_preset_1x3_res == 4)
+                    {
+                        YUV_LV_Buf = 0x1C305A0; YUV_LV_S_V = 0x105018D;
+                    }
                     /* 1x3 Short (16mm Actual, S16, 1" 16:9): 1880 rows at the same scale, 405 lines (1x3 16:9's values) */
                     if (crop_rec_narrow_fit() && crop_preset_1x3_res == 5)
                     {
@@ -4064,6 +4078,11 @@ void SetAspectRatioCorrectionValues()
                 if (crop_rec_narrow_fit())
                 {
                     YUV_LV_Buf = 0x2180CA8; YUV_LV_S_V = 0x105014E;
+                }
+                /* 1x3 Narrow (V10, 2090 rows): the same scale, 506 lines (179024 / 506 = 354) */
+                if (crop_rec_narrow_fit() && crop_preset_1x3_res == 4)
+                {
+                    YUV_LV_Buf = 0x1FA0CA8; YUV_LV_S_V = 0x1050162;
                 }
                 /* 1x3 Short (16mm Actual, S16, 1" 16:9): the same scale, 455 lines (1x3 16:9's values) */
                 if (crop_rec_narrow_fit() && crop_preset_1x3_res == 5)
@@ -4744,7 +4763,7 @@ static MENU_UPDATE_FUNC(crop_preset_1x1_res_update)
     }
     if (crop_preset_1x1_res_menu == 15)
     {
-        MENU_SET_HELP("2880x1308 @ 23.976 and 25 FPS (FilmGate S16 2.35:1)");
+        MENU_SET_HELP("2880x1270 @ 23.976 and 25 FPS (FilmGate S16 2.35:1)");
     }
 }
 
@@ -4914,7 +4933,7 @@ static MENU_UPDATE_FUNC(crop_preset_ar_update)
         if (crop_preset_1x1_res_menu == 12) MENU_SET_VALUE("1.49:1"); // Medium 1600x1072
         if (crop_preset_1x1_res_menu == 13) MENU_SET_VALUE("1.49:1"); // Large 2080x1392
         if (crop_preset_1x1_res_menu == 14) MENU_SET_VALUE("2.06:1"); // Wide 2480x1206
-        if (crop_preset_1x1_res_menu == 15) MENU_SET_VALUE("2.20:1"); // Tall 2880x1308
+        if (crop_preset_1x1_res_menu == 15) MENU_SET_VALUE("2.27:1"); // Tall 2880x1270
         MENU_SET_WARNING(MENU_WARN_ADVICE, "This option doesn't work in 1:1 crop.");
     }
 }
@@ -5546,9 +5565,9 @@ static void slim_1x1_resolve(int *res_idx, int *w, int *h, int *fps_mask)
     }
     else if (slim_1x1_ar == 12)
     {
-        /* Tall → 2880x1308 (FilmGate V10: S16 2.35:1).  23.976 / 25, as 2.8K */
+        /* Tall → 2880x1270 (FilmGate V10: S16 2.35:1).  23.976 / 25, as 2.8K */
         *res_idx = 15;
-        *w = 2880; *h = 1308;
+        *w = 2880; *h = 1270;
         *fps_mask = 0x3;
         slim_unified_preset = 0;
     }
@@ -5788,7 +5807,7 @@ static void slim_crop_expected_res(int *w, int *h)
 
     if (CROP_PRESET_MENU == CROP_PRESET_1X3 && crop_preset_1x3_res_menu == 4)
     {
-        *w = 1072; *h = 2214;   /* FilmGate 1x3 Narrow */
+        *w = 1072; *h = 2090;   /* FilmGate 1x3 Narrow */
         return;
     }
     if (CROP_PRESET_MENU == CROP_PRESET_1X3 && crop_preset_1x3_res_menu == 5)
@@ -5878,7 +5897,7 @@ static int slim_line_clocks(void)
             return 0x20F + 1;                                    /* 36 fps */
         case FILM_RO_3K:   return 0x35B + 1;
         case FILM_RO_28K:                                        /* 1:1 2.8K 2.35:1 */
-        case FILM_RO_TALL:                                       /* 1:1 Tall 2880x1308: 2.8K's line */
+        case FILM_RO_TALL:                                       /* 1:1 Tall 2880x1270: 2.8K's line */
             return (fps == 1) ? 0x325 + 1 : 0x33D + 1;           /* 23.976 snapped from 0x325 */
         case FILM_RO_1440: return 0x2DB + 1;
         case FILM_RO_1280:
@@ -6028,7 +6047,7 @@ static void slim_film_apply(int fmt)
         case FILM_RO_MEDIUM:  slim_mode_ui = 0; slim_1x1_ar = 9; break;      /* Medium 1600x1072 (S8) */
         case FILM_RO_LARGE:   slim_mode_ui = 0; slim_1x1_ar = 10; break;     /* Large 2080x1392 (2/3" 16:9) */
         case FILM_RO_WIDE:    slim_mode_ui = 0; slim_1x1_ar = 11; break;     /* Wide 2480x1206 (16mm 2.35:1) */
-        case FILM_RO_TALL:    slim_mode_ui = 0; slim_1x1_ar = 12; break;     /* Tall 2880x1308 (S16 2.35:1) */
+        case FILM_RO_TALL:    slim_mode_ui = 0; slim_1x1_ar = 12; break;     /* Tall 2880x1270 (S16 2.35:1) */
         default:           slim_mode_ui = 0; slim_1x1_ar = 4; break;         /* 1620p 4:3 */
     }
     slim_crop_apply_mode();
@@ -9948,7 +9967,7 @@ static void crop_settings_load(void)
                     COERCE((slim_film_frames >> (2 * slim_film_fmt)) & 3, 0, film_formats[slim_film_fmt].count - 1)
                    ].readout == FILM_RO_WIDE)
         crop_preset_1x1_res_menu = 14;
-    /* V10: S16 2.35:1 moved from 2.8K to Tall (2880x1308).  A config saved on it goes to Tall. */
+    /* V10: S16 2.35:1 moved from 2.8K to Tall (2880x1270).  A config saved on it goes to Tall. */
     if (crop_preset_index == 1 && crop_preset_1x1_res_menu == 1 &&
         slim_film_fmt >= 0 && slim_film_fmt < FILM_FORMAT_COUNT && !film_is_cm(slim_film_fmt) &&
         film_frames[film_formats[slim_film_fmt].first +

@@ -1077,6 +1077,11 @@ static void status_area_restore(int x, int y, int w, int h)
         bmp_draw_rect(COLOR_WHITE, fx - 2, fy - 2, fw + 4, fh + 4);
 }
 
+/* the REC border (drawn later in this file) */
+#define REC_BORDER_W 4
+static int rec_border_drawn;
+static void rec_border_repaint(void);
+
 static int film_bars_missing(int full)
 {
     int x, y, w, h;
@@ -1091,6 +1096,16 @@ static int film_bars_missing(int full)
     int yp = full ? (hdmi ? BMP_H_PLUS : 480) : os.y_max;
     xp = MIN(xp, BMP_W_PLUS - 1);
     yp = MIN(yp, BMP_H_PLUS - 1);
+
+    /* The red REC border is on the screen's outer 4 px, over the bars: keep the probes off it.
+     * S16 2.35:1 on the LCD leaves an 8 px bar on the right, whose middle (x 716) is under the
+     * border: red is "not black", so the bars were drawn again (over the border and the recording
+     * icon) every 500 ms: both flashed twice a second while recording */
+    if (rec_border_drawn)
+    {
+        xa += REC_BORDER_W; ya += REC_BORDER_W;
+        xp -= REC_BORDER_W; yp -= REC_BORDER_W;
+    }
 
     if (!full)
     {
@@ -2588,8 +2603,8 @@ static LVINFO_UPDATE_FUNC(recording_status)
 }
 
 /* Red border round the whole screen while recording (Settings: REC Border).  Repainted every
- * 250 ms (other drawing may cover it); when recording stops, what belongs under it is put back. */
-#define REC_BORDER_W 4
+ * 250 ms (other drawing may cover it); when recording stops, what belongs under it is put back.
+ * (REC_BORDER_W is defined above film_bars_missing) */
 static void rec_border_rects(int r[4][4])
 {
     int hdmi = ext_monitor_hdmi;
@@ -2961,6 +2976,8 @@ static void draw_film_bars(void)
         bmp_draw_rect(COLOR_WHITE, x1 - 1, y1 - 1, x2 - x1 + 2, y2 - y1 + 2);
         if (FILM_LINE_W >= 2)
             bmp_draw_rect(COLOR_WHITE, x1 - 2, y1 - 2, x2 - x1 + 4, y2 - y1 + 4);
+        /* the bars cover the REC border: put it straight back (no gap until its next 250 ms repaint) */
+        rec_border_repaint();
     }
 }
 

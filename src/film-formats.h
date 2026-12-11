@@ -78,7 +78,9 @@ struct film_screen_nudge
 static const struct film_screen_nudge film_screen_nudges[FILM_RO_COUNT] __attribute__((unused)) =
 {
     [FILM_RO_1X3S]  = { -8,  -6, -8,  -6 },    /* S16, 16mm Actual, 1" 16:9 */
-    [FILM_RO_1X3N]  = { -4, -13,  0, -17 },    /* 1" Actual (HDMI: as far up as there is room) */
+    [FILM_RO_1X3N]  = { -4,   5,  0,   3 },    /* 1" Actual: V10 2090-row readout (the frame 54 rows higher in it,
+                                                * the picture centred).  LCD centred at 5 (photo, within 1 line);
+                                                * HDMI -4 sat 7 of its lines high (Atomos), so 3 */
     [FILM_RO_1440]  = {  0, -15,  8, -16 },    /* 16mm 16:9, 1.85 */
     [FILM_RO_WIDE]  = {  0, -23, 12, -26 },    /* 16mm 2.35 */
     [FILM_RO_LARGE] = {  0, -17, 16, -17 },    /* 2/3" 16:9 */
@@ -128,6 +130,9 @@ static const struct film_frame_fix film_frame_fixes[FILM_RO_COUNT] __attribute__
     [FILM_RO_1440] = {  5,  8,  3,  5,  -9 },
     [FILM_RO_WIDE] = { 10, 40, 13, 44,  -4 },   /* 16mm 2.35:1: bottom 45 / 40 rows short */
     [FILM_RO_LARGE]= {  0, -6,  4, 11, -12 },   /* 2/3" 16:9: HDMI 21-24 px right */
+    [FILM_RO_TALL] = {-17,-17,-17,-17,   0 },   /* S16 2.35:1 at 1270 rows: the preview is placed from the readout's
+                                                 * first row as at 1308, so the frame stays where it was on the screen;
+                                                 * this takes back the 20 rows (dy) the line would move down (worked out) */
     [FILM_RO_1X3]  = {  3, 10,  6,  8,   0 },   /* Crop Mood 1x3 */
     /* Close chart tour (Dec 2026): on HDMI 1080i the frame lines sat 10-14 sensor px right of the recording,
      * the LCD within ~6 px; 2/3" 4:3 (master chart v2) 19 px right on HDMI */
@@ -170,7 +175,9 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * 5208 columns -> 720 px, 2214 rows -> ~306 lines (centred) */
     { 2160, 1620,  9,  32, 1, 608, -48,  42, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 4:3 1620p: preview at the 1440p scale, 84 % of the width
                                                  * (crop_rec_preview_fit, LCD and 1080i); was 70 rows low, 40 px
-                                                 * right; start up 120 (50 too far), 42 rows is all the room */
+                                                 * right; start up 120 (50 too far), 42 rows is all the room.
+                                                 * (V10: a picture 8 % smaller on HDMI, to make room to move it
+                                                 * up, gave no picture there) */
     { 2880, 1206,  1,   4, 1, 720, -24,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 2.8K (Crop Mood "Higher"): 720 / 2880.  It records 1206 rows
                                                  * (not 1226).  Measured 37 px right, 19 rows high; the 2832 wide
                                                  * frame leaves room to move 24 px left (all the room) */
@@ -179,14 +186,22 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * ~40 px left (LCD), so 1600 wide (centre 32 px right) and dx 8.
                                                  * Preview (LCD): 600 px wide at 1280p's scale, centred (crop_rec_narrow_fit);
                                                  * over HDMI 1080i full the same (TEST); other HDMI layouts stretched (other_fit_w 720) */
-    { 1072, 2214, 239, 1107, 3, 694, 8, 32, 720, 9, 65, 0, 0, 0, 0, 0 },  /* 1x3 Narrow (FilmGate): the 1x3 2.35:1 rows, only the middle 3216
+    { 1072, 2090, 451, 2090, 3, 694, 8, -22, 720, 11, 75, 0, 0, 0, 0, 0 },  /* 1x3 Narrow (FilmGate): only the middle 3216
                                                  * sensor columns (first column 8 steps of 124 in, cmos_new[5] 0x220).
                                                  * For the 1x3 frames that are not full width (S16, 16mm, 1").  The
                                                  * line stays at 512 clocks (shorter ones gave pink / black frames on
                                                  * the camera), so the rolling shutter is as before (-1.5 %); it is
                                                  * here for the preview, which can show just these columns.  Preview
                                                  * (LCD): 694 x 478 (2214 rows -> 478 lines), centred (crop_rec_narrow_fit);
-                                                 * HDMI 1080i full the same (TEST); other HDMI layouts the stretched 2.35:1 one (other_*) */
+                                                 * HDMI 1080i full the same (TEST); other HDMI layouts the stretched 2.35:1 one (other_*).
+                                                 * V10: 2090 rows from one row step (120) lower (cmos_new[7] 0xB06, as
+                                                 * 1x3 Short).  The 1" frame wanted dy 32 on the old rows (the chart),
+                                                 * which is row 1019 of these: the 2046-row frame centred there would
+                                                 * start at row -4, so it starts at row 0 (dy -22, 4 rows low).  The
+                                                 * frame sat low in the old picture, which was as high as the screen
+                                                 * allows; now the picture (LCD 451 lines, HDMI 506 of its 540) is centred
+                                                 * with room both ways.  Other HDMI layouts: 2090 rows -> ~306 lines.
+                                                 * Worked out, not measured */
     { 1104, 1072, 37,  76, 1, 535,  16, -154, 720, 17, 38, 20, 39, 564, 321, 315 },
                                                 /* 1:1 Small (FilmGate V10, 8mm): the Narrow columns 2 steps
                                                  * narrower on each side (cmos_new[5] 0x44C, 248 px in: same centre,
@@ -269,10 +284,11 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
                                                  * 1012-row frame rows 117-1129).  Preview: 2.8K's set-up, the full
                                                  * width (0.290 px a column) and 350 lines (0.290 a row), the readout
                                                  * centred on line 240 (LCD and HDMI).  Worked out, not measured */
-    { 2880, 1308, 15,  64, 1, 720, -24,    0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 2880, 1270, 15,  64, 1, 720, -24,   20, 0, 0, 0, 0, 0, 0, 0, 0 },
                                                 /* 1:1 Tall (FilmGate V10, S16 2.35:1): 2.8K's columns and first row
-                                                 * (dx -24 as 2.8K's), 1308 rows (3K's) so the 1204-row frame is in
-                                                 * the middle (rows 52-1256; its centre ~7 rows above the sensor's,
+                                                 * (dx -24 as 2.8K's), 1270 rows (exact 23.976; was 1308, 3K's, which
+                                                 * gave 23.975): dy 20 keeps the 1204-row frame on the rows it had
+                                                 * (rows 52-1256 from the same first row; its centre ~7 rows above the sensor's,
                                                  * 2.8K's frame was 58).  Preview: 3K's 307 lines (15 / 64 a row,
                                                  * 3K's measured) at 2.8K's 720 px: ~6 % squashed vertically.
                                                  * First test: the whole frame shows (no strip), frame lines on the
@@ -308,12 +324,12 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     { "Super 16 Actual",     968, 1720, "12.52x7.41mm gate (1x3: 2904x1720 desqueezed)", "1x3 Short 1072x1880", "Actual",      FILM_RO_1X3S },
     { "Super 16 16:9 Crop",  968, 1632, "Super 16 gate width, cropped to 16:9 (1x3)",    "1x3 Short 1072x1880", "16:9 Crop",   FILM_RO_1X3S },
     { "Super 16 1.85:1 Crop",968, 1568, "Super 16 gate width, cropped to 1.85:1 (1x3)",  "1x3 Short 1072x1880", "1.85:1 Crop", FILM_RO_1X3S },
-    /* V10: on its own Tall readout (2.8K's columns, 1308 rows: the frame in the middle, clear of the
+    /* V10: on its own Tall readout (2.8K's columns, 1270 rows: the frame clear of the
      * rows 2.8K's preview did not reach; no more black strip, V10 test).  Before: */
     /* 2.35:1 from the 2.8K readout: 2832x1204 (the readout gives 1206 rows; uncompressed needs a multiple
      * of 4).  12.18 mm wide, 97 % of the 12.52 mm gate and 2.5 % narrower than Actual, so the window can
      * move 24 px left to the sensor centre.  24 / 25 fps, 806 clocks per line (3K: 860) */
-    { "Super 16 2.35:1 Crop",2832,1204, "Super 16 gate width (97 %), cropped to 2.35:1","1:1 Tall 2880x1308", "2.35:1 Crop", FILM_RO_TALL },
+    { "Super 16 2.35:1 Crop",2832,1204, "Super 16 gate width (97 %), cropped to 2.35:1","1:1 Tall 2880x1270", "2.35:1 Crop", FILM_RO_TALL },
     /* 16mm: Actual in 1x3 (792 x 3 = 2376, gate 2386), the crops at 1:1 */
     { "16mm Actual",         792, 1736, "10.26x7.49mm gate (1x3: 2376x1736 desqueezed)", "1x3 Short 1072x1880", "Actual",      FILM_RO_1X3S },
     { "16mm 16:9 Crop",     2384, 1340, "16mm gate width, cropped to 16:9",  "1:1 16:9 2560x1440", "16:9 Crop", FILM_RO_1440 },
@@ -330,7 +346,7 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
     /* ---- VIDEO standard: video sensor sizes at 1:1 pixel scale (4.30 um per pixel) ---- */
     /* 1" type (13.2 x 8.8 mm, 3:2), in 1x3 (1:1 cannot read that many rows of that width at 24 fps):
      * full width, 1024 x 3 = 3072 (0.01 mm over 13.2 mm) */
-    { "1\" Actual",         1024, 2046, "1\" sensor (13.2 x 8.8 mm), 3:2 (1x3: 3072x2046)",            "1x3 Narrow 1072x2214", "Actual",    FILM_RO_1X3N },
+    { "1\" Actual",         1024, 2046, "1\" sensor (13.2 x 8.8 mm), 3:2 (1x3: 3072x2046)",            "1x3 Narrow 1072x2090", "Actual",    FILM_RO_1X3N },
     { "1\" 16:9 Crop",      1024, 1728, "1\" sensor width (13.2 mm), cropped to 16:9 (1x3: 3072x1728)", "1x3 Short 1072x1880", "16:9 Crop", FILM_RO_1X3S },
     /* 2/3" (8.8 x 6.6 mm) */
     { "2/3\" 16:9 Crop",    2032, 1144, "2/3\" sensor width (8.8 mm), cropped to 16:9",   "1:1 Large 2080x1392", "16:9 Crop",  FILM_RO_LARGE },
