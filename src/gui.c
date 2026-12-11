@@ -77,7 +77,7 @@ static int keylog_flushed = 0;
 static void keylog_add(struct event * e, int res)
 {
     if (keylog_count >= KEYLOG_N) return;
-    if (e->type == 0 && (e->param == GMT_OLC_INFO_CHANGED || e->param < 0)) return;
+    if (e->type != 0 || e->param == GMT_OLC_INFO_CHANGED || e->param < 0) return;   /* buttons only (v2) */
     if (!lv || gui_menu_shown()) return;     /* Live View presses only */
     int i = keylog_count;
     keylog[i].t = get_ms_clock(); keylog[i].type = e->type; keylog[i].param = e->param; keylog[i].arg = e->arg;
