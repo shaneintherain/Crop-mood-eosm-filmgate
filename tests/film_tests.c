@@ -48,7 +48,7 @@ int main(void)
         CHECK(fr->w % 8 == 0, "frame %d (%s): width %d is not a multiple of 8", i, fr->name, fr->w);
         if (fr->w == 1736)
             CHECK(i >= film_formats[FILM_CM_FIRST].first, "frame %d (%s): only CROP MOOD frames may be 1736 wide", i, fr->name);
-        else if (film_readouts[fr->readout].bin_x != 3)
+        else if (film_readouts[fr->readout].bin_x != 3 && fr->readout != FILM_RO_3X3)   /* 3x3: A35 crops 1704, as 1736 */
             CHECK(fr->w % 16 == 0, "frame %d (%s): width %d is not a multiple of 16", i, fr->name, fr->w);
         CHECK(fr->h % 2 == 0, "frame %d (%s): height %d is odd", i, fr->name, fr->h);
         CHECK(fr->name[0] && fr->gate[0] && fr->mode[0] && fr->frame[0], "frame %d has an empty text", i);
