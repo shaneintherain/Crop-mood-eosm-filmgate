@@ -22,6 +22,12 @@ static int (*dual_iso_get_recovery_iso)() = MODULE_FUNCTION(dual_iso_get_recover
 /* Film Edge look: capital letters, warm cream instead of white/blue/green. */
 #define REC_DOT_SPACE 56   /* top-bar room reserved at the far right for the record dot */
 
+/* V10 recording health, set by mlv_lite while it records: how full the frame buffer in memory is
+ * (0-100, -1 = not recording) and the alarm level (0 fine, 1 amber: under ~30 s left, 2 red: under
+ * ~10 s).  Drawn as a slim gauge left of the record dot. */
+int rec_buffer_use_pct = -1;
+int rec_buffer_alert = 0;
+
 static void lvinfo_upper(char * dst, const char * src, int size)
 {
     int i;
@@ -891,6 +897,21 @@ void lvinfo_display(int top, int bottom)
                     bmp_fill(COLOR_WHITE, vcol0, top, vcol1 - vcol0 + 1, by + bh - top);
                 }
                 }
+            }
+            /* V10: recording health gauge, left of the dot: how full the frame buffer is.  Empty
+             * while the card keeps up; white while it is under half, amber from half or when under
+             * ~30 s are left, red from 80 % or under ~10 s.  Track as the audio meters' (UI_PILL). */
+            if (RECORDING && rec_buffer_use_pct >= 0)
+            {
+                const int gw = 4, gh = 24;
+                int gx = dot_x - 12 - 8 - gw;
+                int gy = dot_y - gh / 2;
+                int pct = COERCE(rec_buffer_use_pct, 0, 100);
+                int fill = (gh * pct + 99) / 100;
+                int gc = (rec_buffer_alert >= 2 || pct >= 80) ? COLOR_RED :
+                         (rec_buffer_alert == 1 || pct >= 50) ? COLOR_ORANGE : COLOR_WHITE;
+                bmp_fill(UI_PILL, gx, gy, gw, gh - fill);
+                if (fill) bmp_fill(gc, gx, gy + gh - fill, gw, fill);
             }
             /* True disc / ring, built row by row so it is as round as the pixels allow */
             const int r = 12;

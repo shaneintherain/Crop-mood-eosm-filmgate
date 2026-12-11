@@ -2508,6 +2508,22 @@ static int update_status(char * buffer, int buffer_size)
     /* estimate time left (only meaningful below 10000 frames, see below) */
     int time_left = (predicted_frames_left > 10000) ? 9999 : predicted_frames_left * 1000 / fps;
 
+    /* V10: recording health for the gauge by the record dot (lvinfo.c): buffer use and alarm */
+    {
+        extern int rec_buffer_use_pct, rec_buffer_alert;
+        if (RAW_IS_RECORDING && !buffer_full && valid_slot_count > 0)
+        {
+            int used = valid_slot_count - count_free_slots();
+            rec_buffer_use_pct = COERCE(used * 100 / valid_slot_count, 0, 100);
+            rec_buffer_alert = (predicted_frames_left > 10000) ? 0 : (time_left < 10) ? 2 : (time_left < 30) ? 1 : 0;
+        }
+        else
+        {
+            rec_buffer_use_pct = -1;
+            rec_buffer_alert = 0;
+        }
+    }
+
     /* string length */
     int len = 0;
 
@@ -2780,6 +2796,24 @@ void show_recording_status()
                             else { STR_APPEND(msg,", %dms idle", idle_time[thread]); }
                         }
                         bmp_printf (SHADOW_FONT(FONT(FONT_SMALL, COLOR_WHITE, COLOR_BLACK)), rl_x+rl_icon_width+5, rl_y+5+font_med.height+font_small.height*thread, "%s  ", msg);
+                    }
+                }
+
+                /* V10: the recording health gauge (as by the record dot in the top bar), here
+                 * as a slim bar under the lines: how full the frame buffer is */
+                {
+                    extern int rec_buffer_use_pct, rec_buffer_alert;
+                    if (rec_buffer_use_pct >= 0)
+                    {
+                        const int gw = 120, gh = 3;
+                        int gx = rl_x + rl_icon_width + 5;
+                        int gy = rl_y + 5 + font_med.height + font_small.height * num_threads + 1;
+                        int pct = COERCE(rec_buffer_use_pct, 0, 100);
+                        int fill = (gw * pct + 99) / 100;
+                        int gc = (rec_buffer_alert >= 2 || pct >= 80) ? COLOR_RED :
+                                 (rec_buffer_alert == 1 || pct >= 50) ? COLOR_ORANGE : COLOR_WHITE;
+                        bmp_fill(UI_PILL, gx + fill, gy, gw - fill, gh);
+                        if (fill) bmp_fill(gc, gx, gy, fill, gh);
                     }
                 }
             }
@@ -4418,6 +4452,12 @@ void init_vsync_vars()
     fullsize_buffer_pos = 0;
     edmac_active = 0;
     skipped_frames = 0;
+    {
+        /* V10: no gauge from the previous take until this one has a reading */
+        extern int rec_buffer_use_pct, rec_buffer_alert;
+        rec_buffer_use_pct = -1;
+        rec_buffer_alert = 0;
+    }
 }
 
 static REQUIRES(RawRecTask) EXCLUDES(settings_sem)
