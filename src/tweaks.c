@@ -180,7 +180,7 @@ static MENU_UPDATE_FUNC(expsim_display)
             }
             else
             {
-                MENU_SET_WARNING(MENU_WARN_ADVICE, "Expo Override is active, LiveView exposure may be incorrect.");
+                MENU_SET_WARNING(MENU_WARN_ADVICE, "Unlocked Exposure is on, LiveView exposure may be incorrect.");
             }
         }
         else if (shooting_mode == SHOOTMODE_M && !lens_info.lens_exists)  /* Canon's LiveView underexposure bug with manual lenses */

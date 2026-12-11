@@ -3324,9 +3324,9 @@ static MENU_UPDATE_FUNC(zoom_overlay_display)
     );
 
     if (EXT_MONITOR_RCA)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom does not work with SD monitors");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier does not work with SD monitors");
     else if (hdmi_code >= 5)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom does not work in HDMI 1080i.");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier does not work in HDMI 1080i.");
     #if defined(CONFIG_DISPLAY_FILTERS) && defined(CONFIG_CAN_REDIRECT_DISPLAY_BUFFER) && !defined(CONFIG_CAN_REDIRECT_DISPLAY_BUFFER_EASILY)
     extern int display_broken_for_mz(); /* tweaks.c */
     if (display_broken_for_mz())
@@ -3334,12 +3334,12 @@ static MENU_UPDATE_FUNC(zoom_overlay_display)
     #endif
 #if !defined(CONFIG_EOSM)
     else if (is_movie_mode() && video_mode_fps > 30)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom does not work well in current video mode");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier does not work well in current video mode");
     #endif
     else if (is_movie_mode() && video_mode_crop && zoom_overlay_size == 3)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Full-screen Magic Zoom does not work in crop mode");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Full-screen Focus Magnifier does not work in crop mode");
     else if (zoom_overlay_enabled && zoom_overlay_trigger_mode && !get_zoom_overlay_trigger_mode() && get_global_draw()) // MZ enabled, but for some reason it doesn't work in current mode
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom is not available in this mode");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier is not available in this mode");
 }
 #endif
 
@@ -4029,7 +4029,7 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_GLOBAL_DRAW
 #ifndef CONFIG_SLIM_MENUS
     {
-        .name = "Global Draw",
+        .name = "Overlays",
         .priv       = &global_draw,
         #ifdef FEATURE_OVERLAYS_IN_PLAYBACK_MODE
         .max = 3,
@@ -4069,7 +4069,7 @@ struct menu_entry zebra_menus[] = {
     },
 #else
     {
-        .name = "Focus Peak",
+        .name = "Focus Peaking",
         .priv           = &focus_peaking,
         .update         = focus_peaking_display,
         .max = 1,
@@ -4226,7 +4226,7 @@ struct menu_entry zebra_menus[] = {
     },
 #else
     {
-        .name = "Spotmeter",
+        .name = "Spot Meter",
         .priv           = &spotmeter_draw,
         .max = 1,
         .update        = spotmeter_menu_display,
@@ -4234,7 +4234,7 @@ struct menu_entry zebra_menus[] = {
         .depends_on = DEP_GLOBAL_DRAW | DEP_EXPSIM,
         .children =  (struct menu_entry[]) {
             {
-                .name = "Spotmeter Unit",
+                .name = "Spot Meter Unit",
                 .priv = &spotmeter_formula, 
                 #ifdef FEATURE_RAW_SPOTMETER
                 .max = 4,
@@ -4257,7 +4257,7 @@ struct menu_entry zebra_menus[] = {
                 .max = 1,
                 .choices = (const char *[]) {"Center", "Focus box"},
                 .icon_type = IT_DICE,
-                .help = "Spotmeter position: center or linked to focus box.",
+                .help = "Spot Meter position: center or linked to focus box.",
             },
             MENU_EOL
         }
@@ -4459,7 +4459,7 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_MAGIC_ZOOM
 #ifndef CONFIG_SLIM_MENUS
     {
-        .name = "Magic Zoom",
+        .name = "Focus Magnifier",
         .priv = &zoom_overlay_enabled,
         .update = zoom_overlay_display,
         .min = 0,
@@ -4475,7 +4475,7 @@ struct menu_entry zebra_menus[] = {
                 .max = 4,
                 #ifdef CONFIG_ZOOM_BTN_NOT_WORKING_WHILE_RECORDING
                 .choices = (const char *[]) {"HalfShutter", "Focus Ring", "FocusR+HalfS", "Always On"},
-                .help = "Trigger Magic Zoom by focus ring or half-shutter.",
+                .help = "Trigger the Focus Magnifier by focus ring or half-shutter.",
 #else
                 .choices = (const char *[]) {"Zoom.REC", "Focus+ZREC", "ZoomIn (+)", "Always On"},
                 .help = "Zoom when recording / trigger from focus ring / Zoom button",
@@ -4538,7 +4538,7 @@ struct menu_entry zebra_menus[] = {
         #endif
 #ifdef CONFIG_SLIM_MENUS
     {
-        .name = "Ghost image",
+        .name = "Image Overlay",
         .priv = &transparent_overlay,
         .max = 1,
         .icon_type = IT_BOOL,
@@ -4550,7 +4550,7 @@ struct menu_entry zebra_menus[] = {
     },
 #else
     {
-        .name = "Ghost image",
+        .name = "Image Overlay",
         .priv = &transparent_overlay, 
         .update = transparent_overlay_display, 
         .max = 1,

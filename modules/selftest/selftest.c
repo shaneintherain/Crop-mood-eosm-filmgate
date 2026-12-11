@@ -1880,7 +1880,7 @@ static void stress_test_random_task(void* unused)
         {
             case 0:
             {
-                stress_test_toggle_menu_item("Overlay", "Global Draw");
+                stress_test_toggle_menu_item("Overlay", "Overlays");
                 return;
             }
             case 1:

@@ -50,7 +50,7 @@ static struct menu_entry movie_menu_raw_toggle[] =
     { .name = "Shutter lock",         .placeholder = 1 },
     { .name = "Shutter fine-tuning",  .placeholder = 1 },
     { .name = "Shutter range",        .placeholder = 1 },
-    { .name = "SD Overclock",         .placeholder = 1 },
+    { .name = "Card Overclock",         .placeholder = 1 },
     { .name = "HDR video",            .placeholder = 1 },
     { .name = "FPS override",         .placeholder = 1 },
     { .name = "FPS modifier",         .placeholder = 1 },

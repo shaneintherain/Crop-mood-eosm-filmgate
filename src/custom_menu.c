@@ -15,6 +15,7 @@ static struct menu_entry custom_menu_placeholders[] =
     { .name = "INFO Button",         .placeholder = 1 },
     { .name = "SET Button",          .placeholder = 1 },
     { .name = "Up/Down Button",      .placeholder = 1 },
+    { .name = "Left/Right Button",   .placeholder = 1 },
     { .name = "Half-Shutter Record", .placeholder = 1 },
     /* display */
     { .name = "Screen Layout",       .placeholder = 1 },
@@ -23,15 +24,15 @@ static struct menu_entry custom_menu_placeholders[] =
     { .name = "REC Border",          .placeholder = 1 },
     /* exposure, set once */
     { .name = "Shutter Range",       .placeholder = 1 },
-    { .name = "Shutter Tuning",      .placeholder = 1 },
-    { .name = "Expo Override",       .placeholder = 1 },
+    { .name = "Shutter Fine-Tune",      .placeholder = 1 },
+    { .name = "Unlocked Exposure",       .placeholder = 1 },
     /* other */
-    { .name = "Small Hacks",         .placeholder = 1 },
-    { .name = "More Hacks",          .placeholder = 1 },
+    { .name = "Speed Boost",         .placeholder = 1 },
+    { .name = "Max Boost",          .placeholder = 1 },
     /* files and card */
     { .name = "Clip Names",          .placeholder = 1 },
     { .name = "Card Benchmark",      .placeholder = 1 },
-    { .name = "SD Overclock",        .placeholder = 1 },
+    { .name = "Card Overclock",        .placeholder = 1 },
     { .name = "SD Access Mode",      .placeholder = 1 },
     /* last */
     { .name = "Canon Menu",          .placeholder = 1 },

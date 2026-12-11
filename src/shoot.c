@@ -4258,7 +4258,7 @@ static struct menu_entry expo_menus[] = {
         .edit_mode = EM_INLINE_ADJUST,
 #else
         .help  = "Dial L/R adjusts Kelvin. SET opens advanced White Balance options.",
-        .help2 = "Advanced: WBShift, RGB multipliers, Push-button WB...",
+        .help2 = "Advanced: WB Shift, RGB multipliers, Push-button WB...",
         .edit_mode = EM_SHOW_LIVEVIEW,
 #endif
         .submenu_width = 700,
@@ -4275,7 +4275,7 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             {
-                .name = "WBShift G/M",
+                .name = "WB Shift Green-Magenta",
                 .update = wbs_gm_display, 
                 .select = wbs_gm_toggle,
                 .min = -9,
@@ -4289,13 +4289,13 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             {
-                .name = "WBShift B/A",
+                .name = "WB Shift Blue-Amber",
                 .update = wbs_ba_display, 
                 .select = wbs_ba_toggle, 
                 .min = -9,
                 .max = 9,
                 .icon_type = IT_PERCENT_OFF,
-                .help = "Blue-Amber WBShift; 1 unit = 5 mireks on Kelvin axis.",
+                .help = "Blue-Amber WB Shift; 1 unit = 5 mireks on Kelvin axis.",
 #ifdef CONFIG_SLIM_MENUS
                 .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4382,7 +4382,7 @@ static struct menu_entry expo_menus[] = {
 
         .children =  (struct menu_entry[]) {
             {
-                .name = "Equivalent ISO",
+                .name = "Total ISO",
                 .help = "ISO equivalent (analog + digital components).",
                 .priv = &lens_info.iso_equiv_raw,
                 .unit = UNIT_ISO,
@@ -4391,7 +4391,7 @@ static struct menu_entry expo_menus[] = {
                 .update = iso_icon_update,
             },
             {
-                .name = "Canon analog ISO",
+                .name = "Sensor ISO",
                 .help = "Analog ISO component (ISO at which the sensor is driven).",
                 .priv = &lens_info.iso_analog_raw,
                 .unit = UNIT_ISO,
@@ -4401,7 +4401,7 @@ static struct menu_entry expo_menus[] = {
                 .update = iso_icon_update,
             },
             {
-                .name = "Canon digital ISO",
+                .name = "Canon Gain",
                 .help = "Canon's digital ISO component. Strongly recommended: 0.",
                 .priv = &lens_info.iso_digital_ev,
                 .unit = UNIT_1_8_EV,
@@ -4412,7 +4412,7 @@ static struct menu_entry expo_menus[] = {
             },
             #ifdef FEATURE_EXPO_ISO_DIGIC
             {
-                .name = "ML digital ISO",
+                .name = "Extra Gain",
                 .update = digic_iso_print_movie,
                 .select = digic_iso_toggle_movie,
                 .help = "ISO tweaks. Negative gain has better highlight roll-off.",
@@ -4564,7 +4564,7 @@ static struct menu_entry expo_menus[] = {
             },
     #ifdef FEATURE_REC_PICSTYLE
             {
-                .name = "REC-PicStyle",
+                .name = "Picture Style in REC",
                 .priv = &picstyle_rec,
                 .max  = NUM_PICSTYLES,
                 .icon_type = IT_DICE_OFF,
@@ -4588,7 +4588,7 @@ static struct menu_entry expo_menus[] = {
     MENU_PLACEHOLDER("Auto ETTR"),
     #ifdef FEATURE_EXPO_LOCK
     {
-        .name       = "Expo. Lock",
+        .name       = "Exposure Lock",
         .priv       = &expo_lock,
         .max        = 1,
         .update     = expo_lock_display,
@@ -4626,7 +4626,7 @@ static struct menu_entry expo_menus[] = {
     #endif
     #ifdef FEATURE_EXPO_PRESET
     {
-        .name = "Expo. Presets",
+        .name = "Exposure Presets",
         .priv = &expo_preset,
         .max = 2,
         .choices = CHOICES("OFF", "Press SET", "Press " INFO_BTN_NAME),
@@ -4653,7 +4653,7 @@ static struct menu_entry expo_menus2[] = {
 
     .children =  (struct menu_entry[]) {
         {
-            .name = "Equivalent ISO",
+            .name = "Total ISO",
             .help = "ISO equivalent (analog + digital components).",
             .priv = &lens_info.iso_equiv_raw,
             .unit = UNIT_ISO,
@@ -4662,7 +4662,7 @@ static struct menu_entry expo_menus2[] = {
             .update = iso_icon_update,
         },
         {
-            .name = "Canon analog ISO",
+            .name = "Sensor ISO",
             .help = "Analog ISO component (ISO at which the sensor is driven).",
             .priv = &lens_info.iso_analog_raw,
             .unit = UNIT_ISO,
@@ -4672,7 +4672,7 @@ static struct menu_entry expo_menus2[] = {
             .update = iso_icon_update,
         },
         {
-            .name = "Canon digital ISO",
+            .name = "Canon Gain",
             .help = "Canon's digital ISO component. Strongly recommended: 0.",
             .priv = &lens_info.iso_digital_ev,
             .unit = UNIT_1_8_EV,

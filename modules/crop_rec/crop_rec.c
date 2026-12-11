@@ -155,7 +155,9 @@ CONFIG_INT("crop.more_hacks",       more_hacks, 1);
  * the last seen date are saved with the other settings. */
 static CONFIG_INT("crop.shutter_init_build", shutter_init_build, 0);
 static CONFIG_INT("crop.shutter_init_day", shutter_init_day, 0);
-static CONFIG_INT("crop.arrows_L_R",       Arrows_L_R, 2); /* Aperture */
+/* V10: a new key: the EOS M slim build forced 0 (OFF) until now, and that 0 was saved under the old
+ * "crop.arrows_L_R"; a new name gives every camera the new default, Aperture */
+static CONFIG_INT("crop.arrows_lr",         Arrows_L_R, 2); /* Aperture */
 /* Settings version.  Keeps the old key name so existing config files keep their number
  * (the button conversions below must run only once).  See crop_settings_load(). */
 #define CROP_SETTINGS_VERSION 5
@@ -5100,13 +5102,13 @@ static MENU_UPDATE_FUNC(fix_dual_iso_flicker_update)
 
 static struct menu_entry slim_more_hacks_menu[] = {
     {
-        .name     = "More Hacks",
+        .name     = "Max Boost",
         .max      = 1,
-        .choices  = CHOICES("OFF", "Allow"),
+        .choices  = CHOICES("OFF", "Always"),
         .priv     = &more_hacks,
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help     = "Allow More hacks even when other settings would block them.",
+        .help     = "Allow Speed Boost Max even when other settings would block it.",
     },
 };
 
@@ -5214,6 +5216,16 @@ static struct menu_entry slim_info_button_menu[] = {
         .icon_type = IT_DICE,
         .help      = "What UP/DOWN adjust on the movie LiveView screen (not while recording).",
         .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down.",
+    },
+    {
+        .name      = "Left/Right Button",
+        .priv      = &Arrows_L_R,
+        .max       = 3,
+        .choices   = CHOICES("OFF", "Shutter", "Aperture", "ISO"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .icon_type = IT_DICE,
+        .help      = "What LEFT/RIGHT adjust on the movie LiveView screen (not while recording).",
+        .help2     = "Aperture (lenses with contacts): Right closes, Left opens. OFF: Canon's.",
     },
     {
         .name      = "Half-Shutter Record",
@@ -9130,7 +9142,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 else
                     menu_set_str_value_from_script("RAW video", "Small hacks", "More", 2);
                 slim_3x3_more_hacks_done = 1;
-                NotifyBox(2000, "Small Hacks set to More");
+                NotifyBox(2000, "Speed Boost set to Max");
             }
         }
 
@@ -9379,12 +9391,16 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
             if (lv_dispsize == 10 && !RECORDING && slim_x10_freeze(key))
                 return 0;
 
-            /* EOS M idle movie LV + ML overlays: Up/Down Settings remaps only. */
+            /* EOS M idle movie LV + ML overlays: the Up/Down and Left/Right Settings remaps. */
             if (is_EOSM && !RECORDING && lv_dispsize != 10 && lv_disp_mode == 0)
             {
                 if (key == MODULE_KEY_PRESS_UP && slim_handle_arrow_adjust(Arrows_U_D, 1))
                     return 0;
                 if (key == MODULE_KEY_PRESS_DOWN && slim_handle_arrow_adjust(Arrows_U_D, -1))
+                    return 0;
+                if (key == MODULE_KEY_PRESS_RIGHT && slim_handle_arrow_adjust(Arrows_L_R, 1))
+                    return 0;
+                if (key == MODULE_KEY_PRESS_LEFT && slim_handle_arrow_adjust(Arrows_L_R, -1))
                     return 0;
             }
 
@@ -9890,6 +9906,7 @@ static const struct setting_range crop_settings[] = {
     SETTING(INFO_button,                0,      11,      6),  /* default: Quick Menu */
     SETTING(Shutter_rec,                0,       1,      0),
     SETTING(Arrows_U_D,                 0,       3,      3),
+    SETTING(Arrows_L_R,                 0,       3,      2),
     SETTING(tapdisp,                    0,       5,      1),
 };
 
@@ -10127,7 +10144,7 @@ static unsigned int crop_rec_init()
         /* EOS M slim: fixed, not user choices */
         more_hacks = 1;
         Half_Shutter = 0;   /* half-shutter is only used by Half-Shutter Record */
-        Arrows_L_R = 0;     /* no Left/Right remap: leave L/R to Canon */
+        /* V10: Left/Right is a user choice again (Settings > Left/Right Button, default Aperture) */
 
         /* Flat Movie-page crop settings (no Crop Mode submenu / Customize Buttons). */
         menu_add("Movie", crop_rec_menu_eosm, COUNT(crop_rec_menu_eosm));

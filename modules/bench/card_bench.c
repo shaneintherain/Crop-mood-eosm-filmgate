@@ -69,7 +69,7 @@ static char* print_benchmark_header()
 
     static char mode[100];
     snprintf(mode, sizeof(mode),
-        "Mode: %s %s, Global Draw: %s",
+        "Mode: %s %s, Overlays: %s",
         get_video_mode_name(1), get_display_device_name(),
         get_global_draw() ? "ON" : "OFF"
     );

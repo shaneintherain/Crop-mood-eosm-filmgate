@@ -5214,13 +5214,13 @@ static MENU_UPDATE_FUNC(small_hacks_update)
     if (video_mode_crop && small_hacks >= 2)
     {
         /* Advice only — keep Small Hacks adjustable with L/R arrows. */
-        MENU_SET_WARNING(MENU_WARN_ADVICE, "More and All options don't work with Movie crop mode.");
+        MENU_SET_WARNING(MENU_WARN_ADVICE, "Max does not work with Movie crop mode.");
         MENU_SET_VALUE("ON");
     }
     
     if (use_h264_proxy() && small_hacks >= 2)
     {
-        MENU_SET_WARNING(MENU_WARN_ADVICE, "More and All options don't work with H.264 proxy.");
+        MENU_SET_WARNING(MENU_WARN_ADVICE, "Max does not work with H.264 proxy.");
         MENU_SET_VALUE("ON");
     }
 }
@@ -5229,17 +5229,15 @@ static MENU_UPDATE_FUNC(small_hacks_update)
 static struct menu_entry slim_small_hacks_menu[] =
 {
     {
-        .name     = "Small Hacks",
+        .name     = "Speed Boost",
         .priv     = &small_hacks,
         .max      = 2,
         .update   = small_hacks_update,
-        .choices  = CHOICES("OFF", "ON", "More"),
+        .choices  = CHOICES("OFF", "ON", "Max"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help     = "Disable some tasks to increase write speed.",
-        .help2    = "\n"
-                    "Slow down Canon GUI, disable auto exposure, white balance...\n"
-                    "+ Suspend white balance and exposure task. Locks WB/Exposure!\n",
+        .help     = "Turns off some Canon tasks to speed up card writing.",
+        .help2    = "ON: slower Canon screen, no auto exposure / WB.  Max: also locks WB and exposure.",
     },
 };
 
@@ -5264,11 +5262,11 @@ static struct menu_entry slim_tuned_table_menu[] =
         .name      = "Compression",
         .priv      = &tuned_table,
         .max       = 1,
-        .choices   = CHOICES("Canon", "Tuned"),
+        .choices   = CHOICES("Canon", "Adaptive"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Lossless code tables. Tuned: smaller files at 12/11/10 bit, same pixels.",
-        .help2     = "Picks dark / ordinary / Canon's table frame by frame. 14 bit: Canon's.",
+        .help      = "Adaptive: picks the best of three Huffman tables for each frame.",
+        .help2     = "Still lossless (same pixels); smaller files at 10 and 11-bit. 14 bit: Canon's.",
     },
 };
 
@@ -5290,13 +5288,13 @@ static struct menu_entry slim_clip_names_menu[] =
 static struct menu_entry slim_kill_gd_menu[] =
 {
     {
-        .name      = "Kill Global Draw",
+        .name      = "Hide Overlays in REC",
         .priv      = &kill_gd,
         .max       = 1,
         .choices   = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Disable global draw while recording.",
+        .help      = "Hide the overlays while recording.",
         .help2     = "May help with performance. Some previews depend on GD.",
     },
 };
@@ -5361,7 +5359,7 @@ static struct menu_entry raw_video_menu[] =
                 .help2 = "Auto: ML chooses what's best for each video mode\n"
                          "Plain old LiveView (color and real-time). Framing is not always correct.\n"
                          "Slow (not real-time) and low-resolution, but has correct framing.\n"
-                         "Freeze LiveView for more speed; uses 'Framing' preview if Global Draw ON.\n",
+                         "Freeze LiveView for more speed; uses 'Framing' preview if Overlays ON.\n",
                 .depends_on = DEP_GLOBAL_DRAW,
             },
             {
@@ -5373,11 +5371,11 @@ static struct menu_entry raw_video_menu[] =
                 .shidden = 1,
             },
             {
-                .name = "Kill Global Draw",
+                .name = "Hide Overlays in REC",
                 .priv = &kill_gd,
                 .max = 1,
                 .choices = CHOICES("OFF", "ON"),
-                .help = "Disable global draw while recording.",
+                .help = "Hide the overlays while recording.",
                 .help2 = "May help with performance. Some previews depend on GD.",
             },
             {

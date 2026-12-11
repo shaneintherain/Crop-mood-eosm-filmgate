@@ -1541,8 +1541,8 @@ menu_update_placeholder(struct menu * menu, struct menu_entry * new_entry)
              * They keep working with their saved values; they just aren't shown. */
             if (streq(new_entry->name, "HDMI Output") ||
                 streq(new_entry->name, "HDMI Resolution") ||
-                streq(new_entry->name, "Small Hacks") ||
-                streq(new_entry->name, "More Hacks") ||
+                streq(new_entry->name, "Speed Boost") ||
+                streq(new_entry->name, "Max Boost") ||
                 streq(new_entry->name, "Card Benchmark"))
                 entry->shidden = 1;
 #endif

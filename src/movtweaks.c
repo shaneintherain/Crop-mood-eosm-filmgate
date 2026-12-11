@@ -306,14 +306,14 @@ static void shutter_lock_step()
             is_menu_entry_selected("Expo", "Shutter") ||
             is_menu_entry_selected("Movie", "Shutter Range") ||
             is_menu_entry_selected("Expo", "Shutter Range") ||
-            is_menu_entry_selected("Movie", "Shutter Tuning") ||
-            is_menu_entry_selected("Expo", "Shutter Tuning") ||
+            is_menu_entry_selected("Movie", "Shutter Fine-Tune") ||
+            is_menu_entry_selected("Expo", "Shutter Fine-Tune") ||
             is_menu_entry_selected("Movie", "Shutter fine-tuning") ||
             is_menu_entry_selected("Expo", "Shutter fine-tuning") ||
             is_menu_entry_selected("Expo", "Expo override") ||
             is_menu_entry_selected("Settings", "Shutter Range") ||
-            is_menu_entry_selected("Settings", "Shutter Tuning") ||
-            is_menu_entry_selected("Settings", "Expo Override");
+            is_menu_entry_selected("Settings", "Shutter Fine-Tune") ||
+            is_menu_entry_selected("Settings", "Unlocked Exposure");
 #ifdef CONFIG_EOSM
         if (exposure_menu)
             shutter_lock_value = shutter;
@@ -1064,13 +1064,13 @@ static struct menu_entry movie_tweaks_menus[] =
 struct menu_entry expo_override_menus[] = {
     {
 #ifdef CONFIG_SLIM_MENUS
-        .name = "Expo Override",
+        .name = "Unlocked Exposure",
         .min = 0,
         .max = 1,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
 #else
-        .name = "Expo. Override",
+        .name = "Unlocked Exposure",
         .max = 1,
 #endif
         .priv = &bv_auto,
