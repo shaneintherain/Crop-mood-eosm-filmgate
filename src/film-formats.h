@@ -78,14 +78,13 @@ struct film_screen_nudge
 static const struct film_screen_nudge film_screen_nudges[FILM_RO_COUNT] __attribute__((unused)) =
 {
     [FILM_RO_1X3S]  = { -8,  -6, -8,  -6 },    /* S16, 16mm Actual, 1" 16:9 */
-    [FILM_RO_1X3N]  = { -4,   5,  0,  -4 },    /* 1" Actual: V10 2090-row readout (the frame 54 rows higher in it,
-                                                * the picture centred): measured before, 7 px (LCD) / 18 lines (HDMI)
-                                                * low at 0 with the frame 32 rows under the readout centre; worked out */
+    [FILM_RO_1X3N]  = { -4,   5,  0,   3 },    /* 1" Actual: V10 2090-row readout (the frame 54 rows higher in it,
+                                                * the picture centred).  LCD centred at 5 (photo, within 1 line);
+                                                * HDMI -4 sat 7 of its lines high (Atomos), so 3 */
     [FILM_RO_1440]  = {  0, -15,  8, -16 },    /* 16mm 16:9, 1.85 */
     [FILM_RO_WIDE]  = {  0, -23, 12, -26 },    /* 16mm 2.35 */
     [FILM_RO_LARGE] = {  0, -17, 16, -17 },    /* 2/3" 16:9 */
-    [FILM_RO_1620]  = { 12, -11, 44,   2 },    /* 2/3" 4:3 (HDMI y: V10, the picture 8 % smaller, the frame ~22
-                                                * of its lines higher; it was ~17-24 low with no room to go up) */
+    [FILM_RO_1620]  = { 12, -11, 44, -17 },    /* 2/3" 4:3 */
     [FILM_RO_TALL]  = {  4,   0, 12,   0 },    /* S16 2.35:1: first Tall build 4 px (LCD) / 13 px (HDMI) left, centred down */
 };
 
@@ -174,14 +173,11 @@ static const struct film_readout film_readouts[FILM_RO_COUNT] __attribute__((unu
     { 2520, 1080,  2,   7, 1, 720,  14, -38, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 2.5K  (720 / 2520); was 38 rows low, 14 px left */
     { 1736, 2214,  9,  65, 3, 720,   0,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1x3 2.35:1: squeezed 3x, the camera desqueezes the preview:
                                                  * 5208 columns -> 720 px, 2214 rows -> ~306 lines (centred) */
-    { 2160, 1620, 33, 128, 1, 558, -48,  42, 608, 9, 32, 9, 32, 608, 240, 221 },  /* 1:1 4:3 1620p: preview at the 1440p scale, 84 % of the width
+    { 2160, 1620,  9,  32, 1, 608, -48,  42, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 4:3 1620p: preview at the 1440p scale, 84 % of the width
                                                  * (crop_rec_preview_fit, LCD and 1080i); was 70 rows low, 40 px
                                                  * right; start up 120 (50 too far), 42 rows is all the room.
-                                                 * V10: on HDMI 1080i full 8 % smaller (558 px, 33 / 128; the LCD
-                                                 * and the other outputs keep 608 px, 9 / 32), its top on the
-                                                 * buffer's first line as before: the readout centre 235 of its
-                                                 * lines down, not 256, so the frame line 19 layer lines higher
-                                                 * than at 240 (hdmi_cy 221).  Worked out, untested */
+                                                 * (V10: a picture 8 % smaller on HDMI, to make room to move it
+                                                 * up, gave no picture there) */
     { 2880, 1206,  1,   4, 1, 720, -24,   0, 0, 0, 0, 0, 0, 0, 0, 0 },  /* 1:1 2.8K (Crop Mood "Higher"): 720 / 2880.  It records 1206 rows
                                                  * (not 1226).  Measured 37 px right, 19 rows high; the 2832 wide
                                                  * frame leaves room to move 24 px left (all the room) */

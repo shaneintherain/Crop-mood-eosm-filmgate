@@ -2120,13 +2120,8 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
          * 2156 px to the full line, so the picture is 84 % as wide as the screen and not stretched */
         if (crop_rec_preview_fit())
             YUV_HD_S_H = 0x1050286 + reg_YUV_HD_S_H;
-        /* V10, HDMI 1080i full: 8 % smaller again (0x2C0: 1252 of its px wide, 470 lines, see
-         * SetAspectRatioCorrectionValues), so the picture has room below to move the 2/3" 4:3 frame
-         * up on the screen: at 512 lines it filled the buffer from the top line and the frame was still
-         * low (the frame is the readout's bottom 1536 rows).  Also inside the ~1280 px that show clean.
-         * Worked out, untested */
-        if (crop_rec_preview_fit() && is_1080i_Full_Output())
-            YUV_HD_S_H = 0x10502C0 + reg_YUV_HD_S_H;
+        /* (V10 tried 8 % smaller on HDMI 1080i full, YUV_HD_S_H 0x2C0 with 470 lines: no picture
+         * there, even after a restart.  Back to this) */
         
         //doktorkrek suggestion (same as dannephoto — leave 0xC0F11A8C alone)
         /* These two values are for the camera LCD only (720 px line pitch: 0x5A0).  Over HDMI they
@@ -3814,9 +3809,7 @@ static int GetShiftValue_base()
                  * a sliver of artifacts (1 % of the frame) shows just inside the right frame line.
                  * 18 px further right (0x228) only moved it to the left edge, wider.  A clean edge
                  * needs the preview scaled about 3 % smaller on this output (not done). */
-                /* V10: 8 % smaller (1252 px, 470 lines): 312 px, so its centre stays where 258 put the
-                 * 1364 px one; 0 lines (the frame is moved down by film_screen_nudges, which has room now) */
-                if (is_1080i_Full_Output()) return crop_rec_preview_fit() ? 0x270 : 0x2772C;
+                if (is_1080i_Full_Output()) return crop_rec_preview_fit() ? 0x204 : 0x2772C;
                 if (is_480p_Output()) return 0xB9E0;     /* same picture as the 1440p one */
                 if (is_1080i_Info_Output()) return 0x33B58;
                 return 0;
@@ -3981,7 +3974,7 @@ void SetAspectRatioCorrectionValues()
                 case 2:                                                         // CROP_3K
                          YUV_LV_Buf = 0x1580CA8; YUV_LV_S_V = 0x1050209; break;
                 case 3:  YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A; break; // CROP_1440p
-                case 6:  if (crop_rec_preview_fit()) { YUV_LV_Buf = 0x1D60CA8; YUV_LV_S_V = 0x1050194; }   // V10: 470 lines (512 x 0x173 = 470 x 0x194), 8 % under the 16:9 scale, as YUV_HD_S_H
+                case 6:  if (crop_rec_preview_fit()) { YUV_LV_Buf = 0x2000CA8; YUV_LV_S_V = 0x1050173; }   // 512 lines: same scale as 16:9 (worked out, untested)
                          else                        { YUV_LV_Buf = 0x1C70CA8; YUV_LV_S_V = 0x105018A; }
                          break;                                                  // CROP_1620p
                 case 9:  if (crop_rec_narrow_fit()) { YUV_LV_Buf = 0x1DE0CA8; YUV_LV_S_V = 0x87009E; }    // Small (8mm), zoomed: 135 / 158 (0.487 a row),
