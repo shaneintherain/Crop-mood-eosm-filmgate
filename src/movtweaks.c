@@ -76,7 +76,7 @@ static void ChangeHDMIOutputSizeToFULLHD()
 //**********************************************************************
 //~ CONFIG_INT( "white.balance.workaround", white_balance_workaround, 1);
 
-static CONFIG_INT( "wb.kelvin", workaround_wb_kelvin, 6500);
+static CONFIG_INT( "wb.kelvin", workaround_wb_kelvin, 5600);  /* V10: daylight by default (was 6500) */
 static CONFIG_INT( "wbs.gm", workaround_wbs_gm, 100);
 static CONFIG_INT( "wbs.ba", workaround_wbs_ba, 100);
 static int kelvin_wb_dirty = 1;
@@ -268,6 +268,8 @@ void close_liveview()
 }
 
 static CONFIG_INT("shutter.lock", shutter_lock, 0);
+/* V10 (EOS M): Settings > Main Dial: 0 = changes the shutter, 1 = locked (a bumped dial is undone) */
+static CONFIG_INT("main.dial.lock", main_dial_lock, 0);
 static CONFIG_INT("shutter.lock.value", shutter_lock_value, 0);
 
 #ifdef FEATURE_SHUTTER_LOCK
@@ -306,16 +308,19 @@ static void shutter_lock_step()
             is_menu_entry_selected("Expo", "Shutter") ||
             is_menu_entry_selected("Movie", "Shutter Range") ||
             is_menu_entry_selected("Expo", "Shutter Range") ||
-            is_menu_entry_selected("Movie", "Shutter Tuning") ||
-            is_menu_entry_selected("Expo", "Shutter Tuning") ||
+            is_menu_entry_selected("Movie", "Shutter Fine-Tune") ||
+            is_menu_entry_selected("Expo", "Shutter Fine-Tune") ||
             is_menu_entry_selected("Movie", "Shutter fine-tuning") ||
             is_menu_entry_selected("Expo", "Shutter fine-tuning") ||
             is_menu_entry_selected("Expo", "Expo override") ||
             is_menu_entry_selected("Settings", "Shutter Range") ||
-            is_menu_entry_selected("Settings", "Shutter Tuning") ||
-            is_menu_entry_selected("Settings", "Expo Override");
+            is_menu_entry_selected("Settings", "Shutter Fine-Tune") ||
+            is_menu_entry_selected("Settings", "Unlocked Exposure");
 #ifdef CONFIG_EOSM
-        if (exposure_menu)
+        /* V10: a shutter set with the main dial is kept (Canon changes it; ML only sees that the dial
+         * was turned, see gui_dial_turned_recently).  Before, the lock put the old shutter back. */
+        extern int gui_dial_turned_recently(int ms);
+        if (exposure_menu || (!main_dial_lock && !gui_menu_shown() && gui_dial_turned_recently(1500)))
             shutter_lock_value = shutter;
         else
 #else
@@ -1038,7 +1043,7 @@ static struct menu_entry movie_tweaks_menus[] =
                     .max = 2,
                     .choices = CHOICES("OFF", "Start & CPUlens", "Always"),
                     .icon_type = IT_DICE_OFF,
-                    .help = "Always use LiveView (with manual lens or after lens swap).",
+                    .help = "Always use Live View (with manual lens or after lens swap).",
                     .depends_on = DEP_MOVIE_MODE,
                 },
                 #endif
@@ -1064,21 +1069,38 @@ static struct menu_entry movie_tweaks_menus[] =
 struct menu_entry expo_override_menus[] = {
     {
 #ifdef CONFIG_SLIM_MENUS
-        .name = "Expo Override",
+        .name = "Unlocked Exposure",
         .min = 0,
         .max = 1,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
 #else
-        .name = "Expo. Override",
+        .name = "Unlocked Exposure",
         .max = 1,
 #endif
         .priv = &bv_auto,
         .select     = bv_toggle,
         .update     = bv_display,
-        .help       = "Low-level manual exposure controls (bypasses Canon limits).",
-        .help2      = "Useful for long exposures, manual lenses, manual video ctl.",
+        .help       = "Manual exposure without Canon's limits.",
+        .help2      = "Useful for manual lenses and full manual video control.",
         .depends_on = DEP_LIVEVIEW,
+    },
+};
+#endif
+
+#if defined(CONFIG_SLIM_MENUS) && defined(CONFIG_EOSM)
+/* Canon handles the dial itself; ML can only keep or undo the shutter it set (see shutter_lock_step) */
+static struct menu_entry main_dial_menu[] =
+{
+    {
+        .name      = "Main Dial",
+        .priv      = &main_dial_lock,
+        .max       = 1,
+        .choices   = CHOICES("Shutter", "Locked"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .icon_type = IT_DICE,
+        .help      = "Shutter: the dial changes the shutter speed.",
+        .help2     = "Locked: if the dial is bumped, the shutter goes straight back.",
     },
 };
 #endif
@@ -1086,6 +1108,9 @@ struct menu_entry expo_override_menus[] = {
 void movie_tweak_menu_init()
 {
 #ifdef CONFIG_SLIM_MENUS
+#ifdef CONFIG_EOSM
+    menu_add("Settings", main_dial_menu, COUNT(main_dial_menu));
+#endif
     /* Shutter lock not on Expo; keep dial free for shutter every boot. */
     shutter_lock = 0;
 #else

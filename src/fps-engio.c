@@ -1266,7 +1266,7 @@ static struct menu_entry fps_menu[] = {
         .update = fps_print,
         .max = 1,
         .help = "Changes FPS. Also disables sound and alters shutter speeds.",
-        .help2 = "Tip: in photo mode, it makes LiveView usable in darkness.",
+        .help2 = "Tip: in photo mode, it makes Live View usable in darkness.",
         .depends_on = DEP_LIVEVIEW,
         .submenu_width = 650,
         .children =  (struct menu_entry[]) {
@@ -1381,7 +1381,7 @@ static struct menu_entry fps_menu[] = {
                 .name = "Sync w. Shutter",
                 .priv = &fps_sync_shutter,
                 .max = 1,
-                .help  = "Sync FPS with shutter speed, for long exposures in LiveView.",
+                .help  = "Sync FPS with shutter speed, for long exposures in Live View.",
                 .depends_on = DEP_PHOTO_MODE,
                 .advanced = 1,
             },

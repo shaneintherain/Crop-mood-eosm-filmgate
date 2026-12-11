@@ -180,12 +180,12 @@ static MENU_UPDATE_FUNC(expsim_display)
             }
             else
             {
-                MENU_SET_WARNING(MENU_WARN_ADVICE, "Expo Override is active, LiveView exposure may be incorrect.");
+                MENU_SET_WARNING(MENU_WARN_ADVICE, "Unlocked Exposure is ON; the Live View exposure may be off.");
             }
         }
         else if (shooting_mode == SHOOTMODE_M && !lens_info.lens_exists)  /* Canon's LiveView underexposure bug with manual lenses */
         {
-            MENU_SET_WARNING(MENU_WARN_ADVICE, "LiveView exposure may be incorrect. Enable expo override to fix it.");
+            MENU_SET_WARNING(MENU_WARN_ADVICE, "The Live View exposure may be off. Turn on Unlocked Exposure to fix it.");
         }
     }
 }
@@ -1767,7 +1767,7 @@ static struct menu_entry key_menus[] = {
         .name = "Focus box settings", 
         .select = menu_open_submenu,
         .submenu_width = 700,
-        .help = "Tweaks for LiveView focus box: move faster, snap to points.",
+        .help = "Tweaks for Live View focus box: move faster, snap to points.",
         .depends_on = DEP_LIVEVIEW,
         .children =  (struct menu_entry[]) {
             #ifdef FEATURE_LV_FOCUS_BOX_FAST
@@ -1777,7 +1777,7 @@ static struct menu_entry key_menus[] = {
                 .max = 1,
                 .icon_type = IT_BOOL,
                 .choices = (const char *[]) {"Normal (OFF)", "Fast"},
-                .help = "Move the focus box faster (in LiveView).",
+                .help = "Move the focus box faster (in Live View).",
             },
             #endif
             #ifdef FEATURE_LV_FOCUS_BOX_SNAP
@@ -2091,7 +2091,7 @@ struct menu_entry expo_tweak_menus[] = {
         .max = 2,
         .choices = (const char *[]) {"Photo, no ExpSim", "Photo, ExpSim", "Movie"},
         .icon_type = IT_DICE,
-        .help = "Exposure simulation (LiveView display type).",
+        .help = "Exposure simulation (Live View display type).",
 #else
         .name = "ExpSim",
         .max = 1,
@@ -2130,8 +2130,8 @@ static struct menu_entry bw_preview_menu[] = {
         .choices    = CHOICES("OFF", "ON"),
         .edit_mode  = EM_INLINE_ADJUST,
         .icon_type  = IT_DICE,
-        .help       = "Show the live view in black and white, on the LCD and over HDMI.",
-        .help2      = "Only the preview changes. Your recorded raw video keeps all its colour.",
+        .help       = "Show Live View in black and white, on the LCD and over HDMI.",
+        .help2      = "Only the preview changes. Your recorded raw video keeps all its color.",
     },
 };
 /* Added from zebra_init(), after the placeholder in zebra_menus[], so it sits in the Monitoring order set there */
@@ -3517,8 +3517,8 @@ static struct menu_entry slim_anamorphic_menu[] = {
         .max       = 5,
         .choices   = CHOICES("OFF", "1.33x", "1.66x", "1.5x", "1.8x", "2x"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help      = "Correct the LiveView preview for an anamorphic lens.",
-        .help2     = "Left/Right or the arrows cycle all choices. SET turns it OFF or restores the last factor.",
+        .help      = "Correct the Live View preview for an anamorphic lens.",
+        .help2     = "Left/Right cycles the choices. SET turns it OFF or back to the last factor.",
         /* Keep the row visible in Slim Settings at all times. */
         .depends_on = 0,
     },
@@ -4180,7 +4180,7 @@ static struct menu_entry custom_display_menus[] = {
             "Bottom 16:9"
         ),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Position of top/bottom bars, useful for external displays.",
+        .help = "Where the top and bottom bars sit; useful for external displays.",
         .depends_on = DEP_LIVEVIEW,
     },
     #endif
@@ -4209,7 +4209,7 @@ static struct menu_entry display_menus[] = {
                 .name = "LV brightness", 
                 .priv = &preview_brightness, 
                 .max = 2,
-                .help = "For LiveView preview only. Does not affect recording.",
+                .help = "For Live View preview only. Does not affect recording.",
                 .update = preview_brightness_display,
                 .edit_mode = EM_SHOW_LIVEVIEW,
                 .choices = (const char *[]) {"Normal", "High", "Very high"},
@@ -4222,7 +4222,7 @@ static struct menu_entry display_menus[] = {
                 .min = -3,
                 .max = 3,
                 .update = preview_contrast_display,
-                .help = "For LiveView preview only. Does not affect recording.",
+                .help = "For Live View preview only. Does not affect recording.",
                 .edit_mode = EM_SHOW_LIVEVIEW,
                 .choices = (const char *[]) {"Zero", "Very low", "Low", "Normal", "High", "Very high", "Auto"},
                 .depends_on = DEP_LIVEVIEW,
@@ -4236,7 +4236,7 @@ static struct menu_entry display_menus[] = {
                 .min = -2,
                 .max = 3,
                 .update = preview_saturation_display,
-                .help = "For LiveView preview only. Does not affect recording.",
+                .help = "For Live View preview only. Does not affect recording.",
                 .help2 = " \n"
                          " \n"
                          " \n"
@@ -4254,7 +4254,7 @@ static struct menu_entry display_menus[] = {
                         .name = "Boost when adjusting WB",
                         .priv = &preview_saturation_boost_wb, 
                         .max = 1,
-                        .help = "Increase LiveView saturation when adjusting white balance.",
+                        .help = "Increase Live View saturation when adjusting white balance.",
                     },
                     MENU_EOL
                 }*/
@@ -4269,7 +4269,7 @@ static struct menu_entry display_menus[] = {
                 .max = 6,
                 .choices = CHOICES("OFF", "1 EV", "2 EV", "3 EV", "4 EV", "5 EV", "6 EV"),
                 .icon_type = IT_PERCENT_OFF,
-                .help   = "Makes LiveView usable in complete darkness (photo mode).",
+                .help   = "Makes Live View usable in complete darkness (photo mode).",
                 .help2  = "Tip: if it gets really dark, also enable FPS override.",
                 .edit_mode = EM_SHOW_LIVEVIEW,
                 .depends_on = DEP_LIVEVIEW | DEP_PHOTO_MODE,
@@ -4282,7 +4282,7 @@ static struct menu_entry display_menus[] = {
         .max            = 4,
         .choices = (const char *[]) {"OFF", "HalfShutter", "WhenIdle", "Always", "Recording"},
         .icon_type = IT_DICE_OFF,
-        .help = "Clear bitmap overlays from LiveView display.",
+        .help = "Clear bitmap overlays from Live View display.",
         .depends_on = DEP_LIVEVIEW,
         /*
         .children =  (struct menu_entry[]) {
@@ -4336,7 +4336,7 @@ static struct menu_entry display_menus[] = {
         .update = anamorphic_preview_display, 
         .max = 7,
         .choices = (const char *[]) {"OFF", "5:4 (1.25)", "4:3 (1.33)", "7:5 (1.4)", "3:2 (1.5)", "5:3 (1.66)", "9:5 (1.8)", "2:1"},
-        .help = "Stretches LiveView image vertically, for anamorphic lenses.",
+        .help = "Stretches Live View image vertically, for anamorphic lenses.",
         .depends_on = DEP_LIVEVIEW | DEP_GLOBAL_DRAW,
 /*
         .children =  (struct menu_entry[]) {
@@ -4386,7 +4386,7 @@ static struct menu_entry display_menus[] = {
                         "Bottom,under 3:2",
                         "Bottom,under16:9"
                     ),
-                    .help = "Position of top/bottom bars, useful for external displays.",
+                    .help = "Where the top and bottom bars sit; useful for external displays.",
                     .depends_on = DEP_LIVEVIEW,
                 },
             #endif
@@ -4426,7 +4426,7 @@ static struct menu_entry display_menus[] = {
                     .select = display_orientation_toggle,
                     .max = 2,
                     .choices = (const char *[]) {"Normal", "Reverse", "Mirror"},
-                    .help = "Display + LiveView orientation: Normal / Reverse / Mirror."
+                    .help = "Display + Live View orientation: Normal / Reverse / Mirror."
                 },
             #endif
             #ifdef FEATURE_AUTO_MIRRORING_HACK
@@ -4451,7 +4451,7 @@ static struct menu_entry display_menus[] = {
                 .depends_on = DEP_LIVEVIEW,
                 .icon_type = IT_PERCENT_OFF,
                 .help  = "Crazy color effects that may help with white balance.",
-                .help2 = "For LiveView preview only. Does not affect recording.\n"
+                .help2 = "For Live View preview only. Does not affect recording.\n"
                          "Swap U-V: reverses red and blue components\n"
                          "Extreme Chroma: highly saturated image showing WB direction\n",
             },
@@ -4465,7 +4465,7 @@ static struct menu_entry display_menus[] = {
                 .name = "Display Shake",
                 .priv     = &display_shake,
                 .max = 1,
-                .help = "Emphasizes camera shake on LiveView display.",
+                .help = "Emphasizes camera shake on Live View display.",
                 .depends_on = DEP_LIVEVIEW,
             },
             #endif
@@ -4558,14 +4558,14 @@ static struct menu_entry play_menus[] = {
 
                 #if defined(FEATURE_LV_BUTTON_PROTECT) && defined(FEATURE_LV_BUTTON_RATE)
                 .max = 2,
-                .help = "You may use the LiveView button to protect or rate images.",
+                .help = "You may use the Live View button to protect or rate images.",
                 #ifdef FEATURE_LV_BUTTON_RATE_UPDOWN
                 .help2 = "Also up/down keys/joystick work as +/- rating if zoomed out.",
                 #endif
                 .icon_type = IT_DICE_OFF,
                 #elif defined(FEATURE_LV_BUTTON_PROTECT)
                 .max = 1,
-                .help = "You may use the LiveView button to protect images quickly.",
+                .help = "You may use the Live View button to protect images quickly.",
                 .icon_type = IT_BOOL,
 #else
                 #error Hudson, we have a problem!

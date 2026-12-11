@@ -587,7 +587,7 @@ static MENU_UPDATE_FUNC(motion_detect_display)
         MENU_SET_WARNING(MENU_WARN_ADVICE, "Press shutter halfway and be careful (tricky feature).");
 
     if (motion_detect_trigger < 2 && !lv)
-        MENU_SET_WARNING(MENU_WARN_ADVICE, "With current settings, motion detect only works in LiveView.");
+        MENU_SET_WARNING(MENU_WARN_ADVICE, "With current settings, motion detect only works in Live View.");
 }
 #endif
 
@@ -3392,26 +3392,14 @@ static MENU_UPDATE_FUNC(expo_lock_display)
     {
         MENU_SET_VALUE(
             "%s%s%s",
-            expo_lock_tv ? "Tv," : "",
-            expo_lock_av ? "Av," : "",
+            expo_lock_tv ? "Shutter," : "",
+            expo_lock_av ? "Aperture," : "",
             expo_lock_iso ? "ISO," : ""
         );
         info->value[strlen(info->value)-1] = 0; // trim last comma
     }
 
-    if (lens_info.lens_exists && lens_info.raw_aperture && lens_info.raw_shutter && lens_info.raw_iso && !menu_active_but_hidden())
-    {
-        int Av = APEX_AV(lens_info.raw_aperture);
-        int Tv = APEX_TV(lens_info.raw_shutter);
-        int Sv = APEX_SV(lens_info.iso_equiv_raw);
-        int Bv = Av + Tv - Sv;
-        Bv = Bv * 10/8;
-
-        MENU_SET_RINFO(
-            "Bv%s%d.%d",
-            FMT_FIXEDPOINT1(Bv)
-        );
-    }
+    /* (V10: the APEX "Bv" reading on the right was dropped: jargon) */
 
     if (is_hdr_bracketing_enabled())
         MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "This feature does not work with HDR bracketing.");
@@ -4033,7 +4021,7 @@ MENU_PLACEHOLDER("Post Deflicker"),
     {
         .name = "Flash Tweaks",
         .select     = menu_open_submenu,
-        .help = "Flash exposure compensation, 3rd party flash in LiveView...",
+        .help = "Flash exposure compensation, 3rd party flash in Live View...",
         .depends_on = DEP_PHOTO_MODE,
         .children =  (struct menu_entry[]) {
             {
@@ -4063,7 +4051,7 @@ MENU_PLACEHOLDER("Post Deflicker"),
                 .priv = &lv_3rd_party_flash,
                 .max = 1,
                 .depends_on = DEP_LIVEVIEW | DEP_PHOTO_MODE,
-                .help  = "A trick to allow 3rd party flashes to fire in LiveView.",
+                .help  = "A trick to allow 3rd party flashes to fire in Live View.",
                 .help2 = "!!! DISABLE THIS OPTION WHEN YOU ARE NOT USING IT !!!  ",
             },
             #endif
@@ -4174,7 +4162,7 @@ struct menu_entry tweak_menus_shoot[] = {
                 .max = 1,
                 .choices = CHOICES("ON", "Disable"),
                 .select = zoom_x5_x10_toggle,
-                .help = "Disable x5 zoom in LiveView.",
+                .help = "Disable x5 zoom in Live View.",
                 .icon_type = IT_DISABLE_SOME_FEATURE,
             },
             {
@@ -4183,7 +4171,7 @@ struct menu_entry tweak_menus_shoot[] = {
                 .max = 1,
                 .select = zoom_x5_x10_toggle,
                 .choices = CHOICES("ON", "Disable"),
-                .help = "Disable x10 zoom in LiveView.",
+                .help = "Disable x10 zoom in Live View.",
                 .icon_type = IT_DISABLE_SOME_FEATURE,
             },
             #ifdef FEATURE_LV_ZOOM_AUTO_EXPOSURE
@@ -4203,7 +4191,7 @@ struct menu_entry tweak_menus_shoot[] = {
                 .name = "Increase SharpContrast",
                 .priv = &zoom_sharpen,
                 .max = 1,
-                .help = "Increase sharpness and contrast when you zoom in LiveView."
+                .help = "Increase sharpness and contrast when you zoom in Live View."
             },
             #endif
             {
@@ -4254,11 +4242,11 @@ static struct menu_entry expo_menus[] = {
         .update    = kelvin_wbs_display,
         .select     = kelvin_toggle,
 #ifdef CONFIG_SLIM_MENUS
-        .help  = "Dial L/R adjusts Kelvin white balance.",
+        .help  = "Left/Right adjusts the white balance in Kelvin.",
         .edit_mode = EM_INLINE_ADJUST,
 #else
-        .help  = "Dial L/R adjusts Kelvin. SET opens advanced White Balance options.",
-        .help2 = "Advanced: WBShift, RGB multipliers, Push-button WB...",
+        .help  = "Left/Right adjusts Kelvin. SET opens more white balance options.",
+        .help2 = "Advanced: WB Shift, RGB multipliers, Push-button WB...",
         .edit_mode = EM_SHOW_LIVEVIEW,
 #endif
         .submenu_width = 700,
@@ -4267,7 +4255,7 @@ static struct menu_entry expo_menus[] = {
                 .name = "White Balance",
                 .update    = kelvin_display,
                 .select     = kelvin_toggle,
-                .help = "Dial L/R adjusts Kelvin white balance.",
+                .help = "Left/Right adjusts the white balance in Kelvin.",
 #ifdef CONFIG_SLIM_MENUS
                 .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4275,13 +4263,13 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             {
-                .name = "WBShift G/M",
+                .name = "WB Shift Green-Magenta",
                 .update = wbs_gm_display, 
                 .select = wbs_gm_toggle,
                 .min = -9,
                 .max = 9,
                 .icon_type = IT_PERCENT_OFF,
-                .help = "Green-Magenta white balance shift, for fluorescent lights.",
+                .help = "Green-magenta white balance shift, for fluorescent lights.",
 #ifdef CONFIG_SLIM_MENUS
                 .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4289,13 +4277,13 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             {
-                .name = "WBShift B/A",
+                .name = "WB Shift Blue-Amber",
                 .update = wbs_ba_display, 
                 .select = wbs_ba_toggle, 
                 .min = -9,
                 .max = 9,
                 .icon_type = IT_PERCENT_OFF,
-                .help = "Blue-Amber WBShift; 1 unit = 5 mireks on Kelvin axis.",
+                .help = "Blue-amber white balance shift; 1 step = 5 mireds.",
 #ifdef CONFIG_SLIM_MENUS
                 .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4303,12 +4291,12 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             {
-                .name = "R multiplier",
+                .name = "Red Multiplier",
                 .priv = (void *)(1),
                 .update = wb_custom_gain_display,
                 .select = wb_custom_gain_toggle,
                 .icon_type = IT_PERCENT,
-                .help = "RED channel multiplier, for custom white balance.",
+                .help = "Red channel multiplier, for custom white balance.",
 #ifdef CONFIG_SLIM_MENUS
                 .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4316,12 +4304,12 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             {
-                .name = "G multiplier",
+                .name = "Green Multiplier",
                 .priv = (void *)(2),
                 .update = wb_custom_gain_display,
                 .select = wb_custom_gain_toggle,
                 .icon_type = IT_PERCENT,
-                .help = "GREEN channel multiplier, for custom white balance.",
+                .help = "Green channel multiplier, for custom white balance.",
 #ifdef CONFIG_SLIM_MENUS
                 .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4329,12 +4317,12 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             {
-                .name = "B multiplier",
+                .name = "Blue Multiplier",
                 .priv = (void *)(3),
                 .update = wb_custom_gain_display,
                 .select = wb_custom_gain_toggle,
                 .icon_type = IT_PERCENT,
-                .help = "BLUE channel multiplier, for custom white balance.",
+                .help = "Blue channel multiplier, for custom white balance.",
 #ifdef CONFIG_SLIM_MENUS
                 .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4342,19 +4330,19 @@ static struct menu_entry expo_menus[] = {
 #endif
             },
             /*{
-                .name = "Auto adjust Kelvin",
+                .name = "Auto-Adjust Kelvin",
                 .select = kelvin_auto,
-                .help = "LiveView: adjust Kelvin value once for the current scene."
+                .help = "Sets Kelvin once for the current scene."
             },
             {
-                .name = "Auto adjust Green-Magenta",
+                .name = "Auto-Adjust Green-Magenta",
                 .select = wbs_gm_auto,
-                .help = "LiveView: adjust Green-Magenta once for the current scene."
+                .help = "Sets green-magenta once for the current scene."
             },*/
             {
-                .name = "Auto adjust Kelvin + G/M",
+                .name = "Auto-Adjust Kelvin + Green-Magenta",
                 .select = kelvin_n_gm_auto,
-                .help = "LiveView: adjust Kelvin and G-M once (Push-button WB).",
+                .help = "Sets Kelvin and green-magenta once (push-button white balance).",
                 .depends_on = DEP_LIVEVIEW,
             },
             MENU_EOL
@@ -4367,7 +4355,7 @@ static struct menu_entry expo_menus[] = {
         .name = "ISO",
         .update    = iso_display,
         .select     = iso_toggle,
-        .help  = "Adjust and fine-tune ISO. Also displays APEX Sv value.",
+        .help  = "Adjust and fine-tune ISO.",
 #ifndef CONFIG_SLIM_MENUS
         .help2 = "Advanced: digital ISO tweaks, HTP, ISO 50, ISO 800.000...",
 #endif
@@ -4382,7 +4370,7 @@ static struct menu_entry expo_menus[] = {
 
         .children =  (struct menu_entry[]) {
             {
-                .name = "Equivalent ISO",
+                .name = "Total ISO",
                 .help = "ISO equivalent (analog + digital components).",
                 .priv = &lens_info.iso_equiv_raw,
                 .unit = UNIT_ISO,
@@ -4391,7 +4379,7 @@ static struct menu_entry expo_menus[] = {
                 .update = iso_icon_update,
             },
             {
-                .name = "Canon analog ISO",
+                .name = "Sensor ISO",
                 .help = "Analog ISO component (ISO at which the sensor is driven).",
                 .priv = &lens_info.iso_analog_raw,
                 .unit = UNIT_ISO,
@@ -4401,7 +4389,7 @@ static struct menu_entry expo_menus[] = {
                 .update = iso_icon_update,
             },
             {
-                .name = "Canon digital ISO",
+                .name = "Canon Gain",
                 .help = "Canon's digital ISO component. Strongly recommended: 0.",
                 .priv = &lens_info.iso_digital_ev,
                 .unit = UNIT_1_8_EV,
@@ -4412,7 +4400,7 @@ static struct menu_entry expo_menus[] = {
             },
             #ifdef FEATURE_EXPO_ISO_DIGIC
             {
-                .name = "ML digital ISO",
+                .name = "Extra Gain",
                 .update = digic_iso_print_movie,
                 .select = digic_iso_toggle_movie,
                 .help = "ISO tweaks. Negative gain has better highlight roll-off.",
@@ -4472,7 +4460,7 @@ static struct menu_entry expo_menus[] = {
         .update     = shutter_display,
         .select     = shutter_toggle,
         .icon_type  = IT_PERCENT,
-        .help = "Fine-tune shutter value. Displays APEX Tv or degrees equiv.",
+        .help = "Adjust the shutter speed; also shows the shutter angle.",
 #ifdef CONFIG_SLIM_MENUS
         .edit_mode = EM_INLINE_ADJUST,
 #else
@@ -4486,7 +4474,7 @@ static struct menu_entry expo_menus[] = {
         .update     = aperture_display,
         .select     = aperture_toggle,
         .icon_type  = IT_PERCENT,
-        .help = "Adjust aperture. Also displays APEX aperture (Av) in stops.",
+        .help = "Adjust the aperture (lenses with contacts).",
 #ifdef CONFIG_SLIM_MENUS
         .depends_on = 0,
         .edit_mode = EM_INLINE_ADJUST,
@@ -4564,7 +4552,7 @@ static struct menu_entry expo_menus[] = {
             },
     #ifdef FEATURE_REC_PICSTYLE
             {
-                .name = "REC-PicStyle",
+                .name = "Picture Style in REC",
                 .priv = &picstyle_rec,
                 .max  = NUM_PICSTYLES,
                 .icon_type = IT_DICE_OFF,
@@ -4588,37 +4576,37 @@ static struct menu_entry expo_menus[] = {
     MENU_PLACEHOLDER("Auto ETTR"),
     #ifdef FEATURE_EXPO_LOCK
     {
-        .name       = "Expo. Lock",
+        .name       = "Exposure Lock",
         .priv       = &expo_lock,
         .max        = 1,
         .update     = expo_lock_display,
-        .help       = "In M mode, adjust Tv/Av/ISO without changing exposure.",
-        .help2      = "It may change the way you use M mode. Maybe I'm just crazy.",
+        .help       = "Change shutter, aperture or ISO and the others follow, so exposure stays the same.",
+        .help2      = "Choose below which settings follow each one.",
         .depends_on = DEP_M_MODE | DEP_MANUAL_ISO,
         .children =  (struct menu_entry[]) {
             {
-                .name = "Tv  -> ",
+                .name = "Shutter ->",
                 .priv    = &expo_lock_tv,
                 .max = 2,
                 .icon_type = IT_DICE_OFF,
-                .choices = CHOICES("OFF", "Av,ISO", "ISO,Av"),
-                .help = "When you change Tv, ML adjusts Av and ISO to keep exposure.",
+                .choices = CHOICES("OFF", "Aperture, ISO", "ISO, Aperture"),
+                .help = "Which settings follow the shutter, in order.",
             },
             {
-                .name = "Av  -> ",
+                .name = "Aperture ->",
                 .priv    = &expo_lock_av,
                 .max = 2,
                 .icon_type = IT_DICE_OFF,
-                .choices = CHOICES("OFF", "Tv,ISO", "ISO,Tv"),
-                .help = "When you change Av, ML adjusts Tv and ISO to keep exposure.",
+                .choices = CHOICES("OFF", "Shutter, ISO", "ISO, Shutter"),
+                .help = "Which settings follow the aperture, in order.",
             },
             {
-                .name = "ISO -> ",
+                .name = "ISO ->",
                 .priv    = &expo_lock_iso,
                 .max = 2,
                 .icon_type = IT_DICE_OFF,
-                .choices = CHOICES("OFF", "Tv,Av", "Av,Tv"),
-                .help = "When you change ISO, ML adjusts Tv and Av to keep exposure.",
+                .choices = CHOICES("OFF", "Shutter, Aperture", "Aperture, Shutter"),
+                .help = "Which settings follow ISO, in order.",
             },
             MENU_EOL
         },
@@ -4626,11 +4614,11 @@ static struct menu_entry expo_menus[] = {
     #endif
     #ifdef FEATURE_EXPO_PRESET
     {
-        .name = "Expo. Presets",
+        .name = "Exposure Presets",
         .priv = &expo_preset,
         .max = 2,
         .choices = CHOICES("OFF", "Press SET", "Press " INFO_BTN_NAME),
-        .help = "Quickly toggle between two expo presets (ISO,Tv,Av,Kelvin).",
+        .help = "Switch between two saved exposures (ISO, shutter, aperture, Kelvin).",
         .works_best_in = DEP_M_MODE,
     },
     #endif
@@ -4645,7 +4633,7 @@ static struct menu_entry expo_menus2[] = {
     .name = "ISO Expo",
     .update    = iso_display,
     .select     = iso_toggle,
-    .help  = "Adjust and fine-tune ISO. Also displays APEX Sv value.",
+    .help  = "Adjust and fine-tune ISO.",
     .help2 = "Advanced: digital ISO tweaks, HTP, ISO 50, ISO 800.000...",
     .edit_mode = EM_SHOW_LIVEVIEW,
     
@@ -4653,7 +4641,7 @@ static struct menu_entry expo_menus2[] = {
 
     .children =  (struct menu_entry[]) {
         {
-            .name = "Equivalent ISO",
+            .name = "Total ISO",
             .help = "ISO equivalent (analog + digital components).",
             .priv = &lens_info.iso_equiv_raw,
             .unit = UNIT_ISO,
@@ -4662,7 +4650,7 @@ static struct menu_entry expo_menus2[] = {
             .update = iso_icon_update,
         },
         {
-            .name = "Canon analog ISO",
+            .name = "Sensor ISO",
             .help = "Analog ISO component (ISO at which the sensor is driven).",
             .priv = &lens_info.iso_analog_raw,
             .unit = UNIT_ISO,
@@ -4672,7 +4660,7 @@ static struct menu_entry expo_menus2[] = {
             .update = iso_icon_update,
         },
         {
-            .name = "Canon digital ISO",
+            .name = "Canon Gain",
             .help = "Canon's digital ISO component. Strongly recommended: 0.",
             .priv = &lens_info.iso_digital_ev,
             .unit = UNIT_1_8_EV,
@@ -4691,7 +4679,7 @@ static struct menu_entry expo_menus2[] = {
     .update     = shutter_display,
     .select     = shutter_toggle,
     .icon_type  = IT_PERCENT,
-    .help = "Fine-tune shutter value. Displays APEX Tv or degrees equiv.",
+    .help = "Adjust the shutter speed; also shows the shutter angle.",
     .edit_mode = EM_SHOW_LIVEVIEW,
 },
 #endif
@@ -4701,7 +4689,7 @@ static struct menu_entry expo_menus2[] = {
     .update     = aperture_display,
     .select     = aperture_toggle,
     .icon_type  = IT_PERCENT,
-    .help = "Adjust aperture. Also displays APEX aperture (Av) in stops.",
+    .help = "Adjust the aperture (lenses with contacts).",
     .depends_on = DEP_CHIPPED_LENS,
     .edit_mode = EM_SHOW_LIVEVIEW,
 },

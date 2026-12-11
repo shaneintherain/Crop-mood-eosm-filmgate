@@ -194,7 +194,11 @@ static CONFIG_INT("disp.mode.b", disp_mode_b, 1);
 static CONFIG_INT("disp.mode.c", disp_mode_c, 1);
 static CONFIG_INT("disp.mode.x", disp_mode_x, 1);
 
+#ifdef CONFIG_SLIM_MENUS
+static int transparent_overlay = 0;     /* V10: Image Overlay is hidden in Slim: always OFF (a saved ON is ignored) */
+#else
 static CONFIG_INT( "transparent.overlay", transparent_overlay, 0);
+#endif
 static CONFIG_INT( "transparent.overlay.x", transparent_overlay_offx, 0);
 static CONFIG_INT( "transparent.overlay.y", transparent_overlay_offy, 0);
 static CONFIG_INT( "transparent.overlay.autoupd", transparent_overlay_auto_update, 0);
@@ -1382,7 +1386,7 @@ static MENU_UPDATE_FUNC(raw_zebra_update)
     menu_checkdep_raw(entry, info);
 
     if (raw_zebra_enable)
-        MENU_SET_WARNING(MENU_WARN_INFO, "Will use RAW RGB zebras %safter taking a pic.", raw_zebra_enable == 1 ? "in LiveView and " : "");
+        MENU_SET_WARNING(MENU_WARN_INFO, "Will use RAW RGB zebras %safter taking a pic.", raw_zebra_enable == 1 ? "in Live View and " : "");
 }
 #endif
 
@@ -3324,22 +3328,22 @@ static MENU_UPDATE_FUNC(zoom_overlay_display)
     );
 
     if (EXT_MONITOR_RCA)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom does not work with SD monitors");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier does not work with SD monitors");
     else if (hdmi_code >= 5)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom does not work in HDMI 1080i.");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier does not work in HDMI 1080i.");
     #if defined(CONFIG_DISPLAY_FILTERS) && defined(CONFIG_CAN_REDIRECT_DISPLAY_BUFFER) && !defined(CONFIG_CAN_REDIRECT_DISPLAY_BUFFER_EASILY)
     extern int display_broken_for_mz(); /* tweaks.c */
     if (display_broken_for_mz())
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "After using display filters, go outside LiveView and back.");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "After using display filters, go outside Live View and back.");
     #endif
 #if !defined(CONFIG_EOSM)
     else if (is_movie_mode() && video_mode_fps > 30)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom does not work well in current video mode");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier does not work well in current video mode");
     #endif
     else if (is_movie_mode() && video_mode_crop && zoom_overlay_size == 3)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Full-screen Magic Zoom does not work in crop mode");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Full-screen Focus Magnifier does not work in crop mode");
     else if (zoom_overlay_enabled && zoom_overlay_trigger_mode && !get_zoom_overlay_trigger_mode() && get_global_draw()) // MZ enabled, but for some reason it doesn't work in current mode
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Magic Zoom is not available in this mode");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Focus Magnifier is not available in this mode");
 }
 #endif
 
@@ -4029,7 +4033,7 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_GLOBAL_DRAW
 #ifndef CONFIG_SLIM_MENUS
     {
-        .name = "Global Draw",
+        .name = "Overlays",
         .priv       = &global_draw,
         #ifdef FEATURE_OVERLAYS_IN_PLAYBACK_MODE
         .max = 3,
@@ -4069,7 +4073,7 @@ struct menu_entry zebra_menus[] = {
     },
 #else
     {
-        .name = "Focus Peak",
+        .name = "Focus Peaking",
         .priv           = &focus_peaking,
         .update         = focus_peaking_display,
         .max = 1,
@@ -4129,7 +4133,7 @@ struct menu_entry zebra_menus[] = {
                 .name = "Grayscale image", 
                 .priv = &focus_peaking_grayscale,
                 .max = 1,
-                .help = "Display LiveView image in grayscale.",
+                .help = "Display Live View image in grayscale.",
             },
             MENU_EOL
         },
@@ -4147,7 +4151,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "ON"),
         .update     = monitoring_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW luma histogram. ON with an arrow: the corner it sits in.",
+        .help = "Raw brightness histogram. ON with an arrow: the corner it sits in.",
         .help2 = "Left/Right: OFF, then each free corner of the frame.",
     },
 #else
@@ -4221,12 +4225,12 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Raw stops from middle grey at the focus point (0.0 = grey; dots = clipped).",
-        .help2 = "Dial L/R toggles ON/OFF.",
+        .help = "Raw stops from middle gray at the focus point (0.0 = gray; dots = clipped).",
+        .help2 = "Left/Right turns it ON or OFF.",
     },
 #else
     {
-        .name = "Spotmeter",
+        .name = "Spot Meter",
         .priv           = &spotmeter_draw,
         .max = 1,
         .update        = spotmeter_menu_display,
@@ -4234,7 +4238,7 @@ struct menu_entry zebra_menus[] = {
         .depends_on = DEP_GLOBAL_DRAW | DEP_EXPSIM,
         .children =  (struct menu_entry[]) {
             {
-                .name = "Spotmeter Unit",
+                .name = "Spot Meter Unit",
                 .priv = &spotmeter_formula, 
                 #ifdef FEATURE_RAW_SPOTMETER
                 .max = 4,
@@ -4257,7 +4261,7 @@ struct menu_entry zebra_menus[] = {
                 .max = 1,
                 .choices = (const char *[]) {"Center", "Focus box"},
                 .icon_type = IT_DICE,
-                .help = "Spotmeter position: center or linked to focus box.",
+                .help = "Spot Meter position: center or linked to focus box.",
             },
             MENU_EOL
         }
@@ -4277,8 +4281,8 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Exposure aid: each brightness level is color-coded.",
-        .help2 = "Dial L/R toggles ON/OFF.",
+        .help = "Exposure aid: each brightness level gets its own color.",
+        .help2 = "Left/Right turns it ON or OFF.",
     },
 #else
     {
@@ -4288,7 +4292,7 @@ struct menu_entry zebra_menus[] = {
         .max = 1,
         .submenu_width = 700,
         .submenu_height = 160,
-        .help = "Exposure aid: each brightness level is color-coded.",
+        .help = "Exposure aid: each brightness level gets its own color.",
         .depends_on = DEP_GLOBAL_DRAW | DEP_EXPSIM,
         .children =  (struct menu_entry[]) {
             {
@@ -4316,7 +4320,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "ON"),
         .update     = monitoring_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW luma waveform. ON with an arrow: the corner it sits in.",
+        .help = "Raw brightness waveform. ON with an arrow: the corner it sits in.",
         .help2 = "Left/Right: OFF, then each free corner of the frame.",
     },
 #else
@@ -4355,7 +4359,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "Over", "Over+Under"),
         .update     = zebra_slim_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW sensor zebras for clipped highlights and dark shadows.",
+        .help = "Raw zebras for clipped highlights and dark shadows.",
         .help2 = "Over+Under adds dark-blue pixels at the 0 EV noise floor.",
     },
 #else
@@ -4450,8 +4454,8 @@ struct menu_entry zebra_menus[] = {
          * misclassified as a disabled percentage row. */
         .icon_type = IT_DICE,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Preview-only 3D LUT. Recorded RAW/MLV stays unchanged.",
-        .help2 = "Copy up to 5 named standard .cube LUTs to ML/LUTS and select with Left/Right.",
+        .help = "A 3D LUT on the preview only; the recording is unchanged.",
+        .help2 = "Copy up to 5 .cube LUTs to ML/LUTS on the card; pick one with Left/Right.",
         .depends_on = DEP_LIVEVIEW,
     },
 #endif
@@ -4459,7 +4463,7 @@ struct menu_entry zebra_menus[] = {
     #ifdef FEATURE_MAGIC_ZOOM
 #ifndef CONFIG_SLIM_MENUS
     {
-        .name = "Magic Zoom",
+        .name = "Focus Magnifier",
         .priv = &zoom_overlay_enabled,
         .update = zoom_overlay_display,
         .min = 0,
@@ -4475,7 +4479,7 @@ struct menu_entry zebra_menus[] = {
                 .max = 4,
                 #ifdef CONFIG_ZOOM_BTN_NOT_WORKING_WHILE_RECORDING
                 .choices = (const char *[]) {"HalfShutter", "Focus Ring", "FocusR+HalfS", "Always On"},
-                .help = "Trigger Magic Zoom by focus ring or half-shutter.",
+                .help = "Trigger the Focus Magnifier by focus ring or half-shutter.",
 #else
                 .choices = (const char *[]) {"Zoom.REC", "Focus+ZREC", "ZoomIn (+)", "Always On"},
                 .help = "Zoom when recording / trigger from focus ring / Zoom button",
@@ -4537,24 +4541,14 @@ struct menu_entry zebra_menus[] = {
         #error This requires FEATURE_CROPMARKS.
         #endif
 #ifdef CONFIG_SLIM_MENUS
-    {
-        .name = "Ghost image",
-        .priv = &transparent_overlay,
-        .max = 1,
-        .icon_type = IT_BOOL,
-        .choices = CHOICES("OFF", "ON"),
-        .edit_mode = EM_INLINE_ADJUST,
-        .help = "Overlay any image in LiveView. In PLAY mode, press LV btn.",
-        .help2 = "Dial L/R toggles ON/OFF.",
-        .works_best_in = DEP_LIVEVIEW,
-    },
+    /* V10: Image Overlay hidden (choosing the image needs an LV button the EOS M does not have) */
 #else
     {
-        .name = "Ghost image",
+        .name = "Image Overlay",
         .priv = &transparent_overlay, 
         .update = transparent_overlay_display, 
         .max = 1,
-        .help = "Overlay any image in LiveView. In PLAY mode, press LV btn.",
+        .help = "Shows a saved image over Live View, for matching a framing.",
         .depends_on = DEP_GLOBAL_DRAW,
         .works_best_in = DEP_LIVEVIEW, // it will actually go into LV if it's not
         .children =  (struct menu_entry[]) {
@@ -4579,11 +4573,11 @@ struct menu_entry zebra_menus[] = {
 #ifdef CONFIG_SLIM_MENUS
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help2 = "Dial L/R toggles ON/OFF.",
+        .help2 = "Left/Right turns it ON or OFF.",
 #else
         .depends_on = DEP_GLOBAL_DRAW,
 #endif
-        .help = "Electronic level indicator in 0.5 degree steps.",
+        .help = "Electronic level, in 0.5-degree steps.",
     },
     #endif
 };

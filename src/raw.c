@@ -2379,7 +2379,7 @@ static struct menu_entry debug_menus[] = {
         .priv = &lv_raw_type,
         .max  = 0xFFFF,
         .unit = UNIT_HEX,
-        .help = "Choose what type of raw stream we should use in LiveView.",
+        .help = "Choose what type of raw stream we should use in Live View.",
         .help2 = "See lv_af_raw, lv_rshd_raw, lv_set_raw, KindOfCraw...",
     },
 };

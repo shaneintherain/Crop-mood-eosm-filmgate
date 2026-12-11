@@ -369,7 +369,7 @@ void yuv422_buffer_check()
         
         bmp_printf(FONT_MED, 50, 200, 
             "YUV buffer was not initialized.\n"
-            "Please take a picture or go to LiveView."
+            "Please take a picture or go to Live View."
         );
     }
 }

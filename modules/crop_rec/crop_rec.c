@@ -156,6 +156,9 @@ CONFIG_INT("crop.more_hacks",       more_hacks, 1);
 static CONFIG_INT("crop.shutter_init_build", shutter_init_build, 0);
 static CONFIG_INT("crop.shutter_init_day", shutter_init_day, 0);
 static CONFIG_INT("crop.arrows_L_R",       Arrows_L_R, 2); /* Aperture */
+/* V10: the main dial: 0 = shutter, 1 = aperture.  No menu row yet: on the camera the dial (and Left /
+ * Right) never reached this module in Live View (Canon took them), see the V10 key log */
+static int main_dial_mode = 0;
 /* Settings version.  Keeps the old key name so existing config files keep their number
  * (the button conversions below must run only once).  See crop_settings_load(). */
 #define CROP_SETTINGS_VERSION 5
@@ -281,20 +284,42 @@ static void set_lv_af_mode(int lv_af_mode)
 static int reciso = 0; /* coming from crop_rec.c */
 extern int WEAK_FUNC(reciso) isoless_recovery_iso;
 
-/* Main dial (EOS M: WHEEL_LEFT/RIGHT) → shutter. Clockwise = faster. */
+/* Main dial (EOS M: WHEEL_LEFT/RIGHT) -> shutter or aperture (Settings > Main Dial).  Clockwise = faster
+ * shutter / smaller aperture.  V10: the steps are only counted here and made in the shoot task
+ * (slim_main_dial_apply).  Made here, in the GUI task, Canon could not confirm the new shutter until
+ * this handler returned, so shutter_toggle saw no confirmation, did not tell the EOS M shutter lock,
+ * and the lock put the old shutter back a moment later (it "snapped back to 172 degrees"). */
+static volatile int main_dial_steps = 0;
 static int slim_handle_main_dial_shutter(unsigned int key)
 {
     if (key == MODULE_KEY_WHEEL_RIGHT)
     {
-        shutter_toggle(0, 1);
+        main_dial_steps++;
         return 1;
     }
     if (key == MODULE_KEY_WHEEL_LEFT)
     {
-        shutter_toggle(0, -1);
+        main_dial_steps--;
         return 1;
     }
     return 0;
+}
+
+/* from crop_rec_polling_cbr (shoot task) */
+static void slim_main_dial_apply(void)
+{
+    int n = main_dial_steps;
+    if (!n)
+        return;
+    main_dial_steps -= n;
+    int dir = n > 0 ? 1 : -1;
+    for (int i = 0; i < ABS(n) && i < 12; i++)
+    {
+        if (main_dial_mode == 1)
+            aperture_toggle((void*)-1, dir);    /* stops at the lens's limits */
+        else
+            shutter_toggle((void*)-1, dir);     /* stops at the ends of the range (no wrap round) */
+    }
 }
 
 static int slim_lv_base_zoom(void)
@@ -495,20 +520,11 @@ static int slim_handle_arrow_adjust(int mode, int dir)
     }
     if (mode == 2) /* Aperture */
     {
-        if (!lens_info.aperture)
-            return 1;
-        if (dir > 0)
-        {
-            if (lens_info.raw_aperture == lens_info.raw_aperture_max)
-                return 1;
-            aperture_toggle(0, 1);
-        }
-        else
-        {
-            if (lens_info.raw_aperture == lens_info.raw_aperture_min)
-                return 1;
-            aperture_toggle(0, -1);
-        }
+        /* V10: (void*)-1 = stop at the lens's limits (no wrap round), as the arrow-key aperture in
+         * tweaks.c.  The checks against raw_aperture_min / max that were here came before
+         * aperture_toggle's own and could stop it if a lens reports an odd range (suspected: Left /
+         * Right did nothing with the 50mm macro); aperture_toggle copes with that itself */
+        aperture_toggle((void*)-1, dir);
         return 1;
     }
     if (mode == 3) /* ISO */
@@ -5100,13 +5116,13 @@ static MENU_UPDATE_FUNC(fix_dual_iso_flicker_update)
 
 static struct menu_entry slim_more_hacks_menu[] = {
     {
-        .name     = "More Hacks",
+        .name     = "Max Boost",
         .max      = 1,
-        .choices  = CHOICES("OFF", "Allow"),
+        .choices  = CHOICES("OFF", "Always"),
         .priv     = &more_hacks,
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help     = "Allow More hacks even when other settings would block them.",
+        .help     = "Allow Speed Boost Max even when other settings would block it.",
     },
 };
 
@@ -5117,11 +5133,10 @@ static struct menu_entry expo_shutter_range_eosm[] = {
         .priv       = &shutter_range,
         .min        = 0,
         .max        = 1,
-        .choices    = CHOICES("Original", "Full range"),
+        .choices    = CHOICES("Original", "Full Range"),
         .edit_mode  = EM_INLINE_ADJUST,
-        .help       = "Choose the available shutter speed range:",
-        .help2      = "Original: default range used by Canon in selected video mode.\n"
-                      "Full range: from 1/FPS to minimum exposure time allowed by hardware."
+        .help       = "Which shutter speeds you can pick.",
+        .help2      = "Original: Canon's range for this mode. Full Range: from 1/frame rate to the fastest possible."
     },
 };
 
@@ -5190,20 +5205,20 @@ static struct menu_entry slim_info_button_menu[] = {
         .update    = slim_info_button_update,
         .icon_type = IT_DICE,
         .help      = "What INFO does on the movie Live View screen.",
-        .help2     = "Histogram / Waveform: ON, Large, OFF. Boxes / Spot Meter: on, off.",
+        .help2     = "Histogram / Waveform: ON, Large, OFF. Boxes / Spot Meter: ON, OFF.",
     },
     {
         .name      = "SET Button",
         .priv      = &SET_button,
         .min       = 1,
         .max       = 13,
-        .choices   = CHOICES("x10 zoom", "Last settings", "-", "-", "-", "-", "-", "-",
+        .choices   = CHOICES("x10 Zoom", "Last Setting", "-", "-", "-", "-", "-", "-",
                              "Boxes I", "Boxes II", "Spot Meter", "Histogram", "Waveform"),
         .edit_mode = EM_INLINE_ADJUST,
         .select    = slim_set_button_select,
         .icon_type = IT_DICE,
         .help      = "What SET does on the movie Live View screen.",
-        .help2     = "Last settings: opens the last setting changed. Histogram / Waveform: ON, Large, OFF.",
+        .help2     = "Last Setting: opens the setting you changed last. Histogram / Waveform: ON, Large, OFF.",
     },
     {
         .name      = "Up/Down Button",
@@ -5212,17 +5227,17 @@ static struct menu_entry slim_info_button_menu[] = {
         .choices   = CHOICES("OFF", "Shutter", "Aperture", "ISO"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "What UP/DOWN adjust on the movie LiveView screen (not while recording).",
-        .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down.",
+        .help      = "What Up/Down adjust on the movie Live View screen (not while recording).",
+        .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down. OFF: the buttons do nothing.",
     },
     {
         .name      = "Half-Shutter Record",
         .priv      = &Shutter_rec,
         .max       = 1,
-        .choices   = CHOICES("OFF", "Half-press"),
+        .choices   = CHOICES("OFF", "Half-Press"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Half-press the shutter button to start/stop recording (movie mode).",
+        .help      = "Half-press the shutter button to start and stop recording.",
         .help2     = "Press only halfway: a full press still takes a photo.",
     },
 };
@@ -6731,13 +6746,13 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .choices    = CHOICES("Highest", "Higher", "Medium"),
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "Recorded picture size (read-only).",
+        .help       = "Recorded picture size (shown only).",
     },
     {
         .name       = "Resolution",
         .update     = slim_crop_res_update,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "RAW resolution from Mode, Aspect Ratio and Preset (read-only).",
+        .help       = "Raw resolution from Mode, Aspect Ratio and Preset (shown only).",
     },
     {
         .name       = "Quick Resolution",
@@ -6767,7 +6782,7 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .choices    = CHOICES("10 Bit", "11 Bit", "12 Bit", "14 Bit"),
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "Lossless RAW bit depth. 10 and 11 Bit can show a faint line pattern in deep shadows of the live preview while recording; it is much weaker in the recorded file.",
+        .help       = "Lossless raw bit depth. At 10 and 11-bit, a faint line pattern can show in deep shadows of the preview while recording; it is much weaker in the recorded file.",
     },
 };
 
@@ -7195,7 +7210,7 @@ static struct menu_entry crop_rec_menu[] =
                     .name       = "Shutter Range",
                     .priv       = &shutter_range,
                     .max        = 1,
-                    .choices    = CHOICES("Original", "Full range"),
+                    .choices    = CHOICES("Original", "Full Range"),
                     .help       = "Choose the available shutter speed range:",
                     .help2      = "Original: default range used by Canon in selected video mode.\n"
                                   "Full range: from 1/FPS to minimum exposure time allowed by hardware."
@@ -8499,6 +8514,8 @@ static struct menu_entry tour_menu_entries[] =
 
 static unsigned int crop_rec_polling_cbr(unsigned int unused)
 {
+    slim_main_dial_apply();     /* V10: dial steps counted by the key handler */
+
     /* V10 Chart Tour: the slim menu does not call .select, so it starts on the value, when the menu closes */
     if (tour_menu && !tour_running && lv && !gui_menu_shown() && !RECORDING)
     {
@@ -9130,7 +9147,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 else
                     menu_set_str_value_from_script("RAW video", "Small hacks", "More", 2);
                 slim_3x3_more_hacks_done = 1;
-                NotifyBox(2000, "Small Hacks set to More");
+                NotifyBox(2000, "Speed Boost set to Max");
             }
         }
 
@@ -9379,9 +9396,11 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
             if (lv_dispsize == 10 && !RECORDING && slim_x10_freeze(key))
                 return 0;
 
-            /* EOS M idle movie LV + ML overlays: Up/Down Settings remaps only. */
+            /* EOS M idle movie LV + ML overlays: the Up/Down Settings remap.  OFF: the buttons do nothing */
             if (is_EOSM && !RECORDING && lv_dispsize != 10 && lv_disp_mode == 0)
             {
+                if (!Arrows_U_D && (key == MODULE_KEY_PRESS_UP || key == MODULE_KEY_PRESS_DOWN))
+                    return 0;
                 if (key == MODULE_KEY_PRESS_UP && slim_handle_arrow_adjust(Arrows_U_D, 1))
                     return 0;
                 if (key == MODULE_KEY_PRESS_DOWN && slim_handle_arrow_adjust(Arrows_U_D, -1))
@@ -10127,13 +10146,15 @@ static unsigned int crop_rec_init()
         /* EOS M slim: fixed, not user choices */
         more_hacks = 1;
         Half_Shutter = 0;   /* half-shutter is only used by Half-Shutter Record */
-        Arrows_L_R = 0;     /* no Left/Right remap: leave L/R to Canon */
+        Arrows_L_R = 0;     /* no Left/Right remap: on the EOS M Live View screen Left / Right never reach
+                             * the modules (V10 test: Canon takes them), so there is nothing to set */
 
         /* Flat Movie-page crop settings (no Crop Mode submenu / Customize Buttons). */
         menu_add("Movie", crop_rec_menu_eosm, COUNT(crop_rec_menu_eosm));
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
-        menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        /* V10: no Max Boost row: more_hacks is set to 1 above on every start, so the row was not a real choice */
+        (void) slim_more_hacks_menu;
         /* V10 Chart Tour: hidden (the tests it was for are done).  To bring it back, add
          * tour_menu_entries to the Movie menu here again; tour_menu is not saved, so nothing starts */
         (void) tour_menu_entries;

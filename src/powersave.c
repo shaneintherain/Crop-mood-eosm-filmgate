@@ -674,7 +674,7 @@ static struct menu_entry powersave_menus[] = {
             .select         = idle_timeout_toggle,
             .max            = 900,
             .icon_type      = IT_PERCENT_LOG_OFF,
-            .help           = "Dim LCD display in LiveView when idle, to save power.",
+            .help           = "Dim LCD display in Live View when idle, to save power.",
         },
         {
             .name           = "Turn off LCD",
@@ -683,7 +683,7 @@ static struct menu_entry powersave_menus[] = {
             .select         = idle_timeout_toggle,
             .max            = 900,
             .icon_type      = IT_PERCENT_LOG_OFF,
-            .help           = "Turn off display. Will also pause LiveView if not recording.",
+            .help           = "Turn off display. Will also pause Live View if not recording.",
         },
         {
             .name           = "Turn off GlobalDraw",
@@ -701,7 +701,7 @@ static struct menu_entry powersave_menus[] = {
             .update         = idle_disable_30min_timer_upd,
             .choices        = CHOICES("ON", "Disabled"),
             .icon_type      = IT_DISABLE_SOME_FEATURE,
-            .help           = "Prevent Canon firmware from turning off LiveView after 30 minutes.",
+            .help           = "Prevent Canon firmware from turning off Live View after 30 minutes.",
             .help2          = "LED will blink every 10s. WARNING: this limit is there for good reason!",
         },
         MENU_EOL

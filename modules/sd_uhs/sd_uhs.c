@@ -200,7 +200,7 @@ static void sd_overclock_task()
     {
         overclock_task_in_progress = 1; // Enable SD Overclocking task flag
         
-        NotifyBox(10000,"SD Overclocking..."); // The camera would be a little unresponsive due to pausing SD reads/writes, add a warning to inform the user
+        NotifyBox(10000,"Card overclocking..."); // The camera would be a little unresponsive due to pausing SD reads/writes, add a warning to inform the user
         
         /* Patch sdReadBlk and sdWriteBlk Now! for pausing SD reads/writes operations  */
         /* Also, will use hybrid clock speed when 192 MHz or 240 MHz are selected      */
@@ -540,7 +540,7 @@ static MENU_UPDATE_FUNC(CRC_display)
 static struct menu_entry sd_uhs_menu[] =
 {
     {
-        .name   = "SD Overclock",
+        .name   = "Card Overclock",
         .priv   = &sd_overclock,
         .update = sd_uhs_update,
         .max    = 3,
@@ -616,7 +616,7 @@ static struct menu_entry sd_uhs_menu[] =
 static struct menu_entry sd_uhs_menu_custom[] =
 {
     {
-        .name   = "SD Overclock",
+        .name   = "Card Overclock",
         .priv   = &sd_overclock,
         .update = sd_uhs_update,
         .max    = 3,
@@ -630,7 +630,7 @@ static struct menu_entry sd_uhs_menu_custom[] =
                   "(H): Hybrid clock speed. Will use 240MHz for Write, 192MHz for Read.\n",
     },
     {
-        .name       = "SD Access Mode",
+        .name       = "Card Access Mode",
         .priv       = &access_mode,
         .max        = 1,
         .choices    = CHOICES("SDR50", "SDR104"),

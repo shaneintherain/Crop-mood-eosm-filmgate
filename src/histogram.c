@@ -538,11 +538,11 @@ MENU_UPDATE_FUNC(raw_histo_update)
 
     if (RAW_HISTOBAR_ENABLED)
     {
-        MENU_SET_WARNING(MENU_WARN_INFO, "Will use Histobar in LiveView, RAW histogram after taking a pic.");
+        MENU_SET_WARNING(MENU_WARN_INFO, "Will use Histobar in Live View, RAW histogram after taking a pic.");
     }
     else if (RAW_HISTOGRAM_ENABLED)
     {
-        MENU_SET_WARNING(MENU_WARN_INFO, "Will use RAW histogram in LiveView and after taking a pic.");
+        MENU_SET_WARNING(MENU_WARN_INFO, "Will use RAW histogram in Live View and after taking a pic.");
     }
 }
 #endif
