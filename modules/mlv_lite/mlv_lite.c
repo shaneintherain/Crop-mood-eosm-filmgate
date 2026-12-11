@@ -224,8 +224,10 @@ static CONFIG_INT("raw.killgd", kill_gd, 0);
  * Settings > REC Border */
 static CONFIG_INT("raw.rec.border", rec_border, 1);
 /* V10: Settings > Compression: Canon's code table, or the tuned ones for 12 / 11 / 10 bit
- * (lossless.c, lossless_set_tuned_table).  Off by default. */
-static CONFIG_INT("raw.tuned.table", tuned_table, 0);
+ * (lossless.c, lossless_set_tuned_table).  On by default (V10; was Canon's).  ML saves only values
+ * that differ from the default, so a camera that never changed it now gets Tuned; one that chose
+ * Canon after this keeps Canon. */
+static CONFIG_INT("raw.tuned.table", tuned_table, 1);
 /* V10: clip names.  0 = date/time (M01-1234.MLV); 1..8 = camera A..H, reel and clip
  * (A001C001.MLV): the reel counts up on each new (empty) card, the clip within the reel. */
 static CONFIG_INT("raw.clip.names", clip_names, 0);
@@ -5888,7 +5890,7 @@ static const struct setting_range raw_settings[] = {
     SETTING(sync_beep,           0, 1, 1),
     SETTING(output_format,       0, 5, 3),
     SETTING(rec_border,          0, 1, 1),
-    SETTING(tuned_table,         0, 1, 0),
+    SETTING(tuned_table,         0, 1, 1),
     SETTING(clip_names,          0, 8, 0),
     SETTING(reel_last,           0, 999, 0),
 };
