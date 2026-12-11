@@ -1757,6 +1757,16 @@ static void boot_logo_task(void *unused)
 
         /* Canon sometimes punches a small transparent hole in the canvas (live video
          * shows through at the lower right).  Keep the empty bottom strip opaque. */
+        /* V10: in movie Live View keep Canon from copying its own (cleared) screen over the splash
+         * while it restarts Live View, as the black cover after a format change does (crop_rec
+         * slim_cover_task).  Booting into S16 Actual 24p (1x3, the longer V10 line) showed the
+         * live picture through the splash for ~3 frames, twice (Atomos capture).  ML keeps
+         * Canon's layer off in movie Live View afterwards anyway. */
+        {
+            extern int kill_canon_gui_mode;
+            if (lv && is_movie_mode() && kill_canon_gui_mode == 1)
+                canon_gui_disable_front_buffer();
+        }
         BMP_LOCK(
             /* Canon rebuilds its overlay layer while Live View settles (zoom x1/x5); that wipes
              * the splash and the live picture (black in the crop modes) shows through, e.g. the
@@ -1766,7 +1776,9 @@ static void boot_logo_task(void *unused)
                  bmp_getpixel(4, 100) != UI_BG ||
                  (ext_monitor_hdmi && (bmp_getpixel(-60, 240) != UI_BG ||
                                        bmp_getpixel(780, 240) != UI_BG))) &&
-                get_ms_clock() >= last_full_redraw + 200)   /* at most 5 times a second */
+                get_ms_clock() >= last_full_redraw + 40)    /* V10: at most 25 times a second (was 5: a
+                                                             * second wipe soon after a redraw stayed
+                                                             * up to 200 ms, ~3 Atomos frames) */
             {
                 last_full_redraw = get_ms_clock();
                 boot_logo_draw();
