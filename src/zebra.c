@@ -2599,7 +2599,8 @@ static const struct fb_tuning fb_tunings[3] =
 {
     { 14, 57, 50, 66, 75 },     /* 3x3 */
     { 16, 58, 51, 67, 76 },     /* 1x3 */
-    { 18, 60, 52, 68, 77 },     /* 1:1 */
+    { 14, 57, 50, 66, 75 },     /* 1:1 (test 12 had 18 / 60: no noise boxes at any ISO on a blurred wall,
+                                 * but the sharp text in 2/3" 4:3 got none; now as 3x3) */
 };
 static int fb_c_min = 14;       /* the current family's edge */
 
@@ -2716,6 +2717,37 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     if (field) lh /= 2;
     int d = MAX(lw / 960, 1);       /* step across: 1 on the 720-wide LCD buffer, 2 at 1920 */
     int dv = 1;                     /* step down: 480 rows on the LCD, 540 in the HDMI field */
+
+    /* V10 test 13: only where there is picture.  In 2/3" 4:3 the frame reaches below the picture
+     * (a strip of black), and the edge between them gave a row of boxes along the bottom that stayed
+     * until the scene was nearly black.  Trim off any edge band of the frame that is flat black (at
+     * most a quarter each side), and 6 px more so the cells stay clear of the boundary. */
+    {
+        #define FB_LUMA(bx, by) ({                                                                          int _lx = COERCE(BM2LV_X(bx), 0, lw - 1), _ly = BM2LV_Y(by);                                    if (field) _ly /= 2;                                                                            _ly = COERCE(_ly, 0, lh - 1);                                                                   (int) lvb[_ly * pitch + _lx * 2 + 1]; })
+        #define FB_FLAT_H(by) ({ int _lo = 255, _hi = 0;                                                    for (int _k = 0; _k < 24; _k++) { int _v = FB_LUMA(x1 + w * _k / 23, by);                           _lo = MIN(_lo, _v); _hi = MAX(_hi, _v); }                                                   (_hi <= 24 && _hi - _lo <= 3); })
+        #define FB_FLAT_V(bx) ({ int _lo = 255, _hi = 0;                                                    for (int _k = 0; _k < 24; _k++) { int _v = FB_LUMA(bx, y1 + h * _k / 23);                           _lo = MIN(_lo, _v); _hi = MAX(_hi, _v); }                                                   (_hi <= 24 && _hi - _lo <= 3); })
+        int b = y2, t = y1, l = x1, r = x2;
+        while (b > y2 - h / 4 && FB_FLAT_H(b)) b -= 2;
+        while (t < y1 + h / 4 && FB_FLAT_H(t)) t += 2;
+        while (l < x1 + w / 4 && FB_FLAT_V(l)) l += 2;
+        while (r > x2 - w / 4 && FB_FLAT_V(r)) r -= 2;
+        /* the trim of each side; one that moves by 8 px or less keeps the last (a new grid
+         * clears the boxes, so it must not wobble when a dark edge of the scene comes and goes) */
+        int trim[4] = { b < y2 ? y2 - b + 6 : 0, t > y1 ? t - y1 + 6 : 0,
+                        l > x1 ? l - x1 + 6 : 0, r < x2 ? x2 - r + 6 : 0 };
+        static int last_trim[4];
+        for (int k = 0; k < 4; k++)
+        {
+            if (ABS(trim[k] - last_trim[k]) <= 8) trim[k] = last_trim[k];
+            last_trim[k] = trim[k];
+        }
+        y2 -= trim[0]; y1 += trim[1]; x1 += trim[2]; x2 -= trim[3];
+        #undef FB_FLAT_H
+        #undef FB_FLAT_V
+        #undef FB_LUMA
+        w = x2 - x1; h = y2 - y1;
+        if (w < 40 || h < 30) { focus_boxes_clear(1); return; }
+    }
 
     /* score of any screen rectangle (screen coordinates), and its edge count */
     #define FB_MEASURE(bx, by, bw, bh, bands, score, n) do {                          \
