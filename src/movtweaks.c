@@ -76,7 +76,7 @@ static void ChangeHDMIOutputSizeToFULLHD()
 //**********************************************************************
 //~ CONFIG_INT( "white.balance.workaround", white_balance_workaround, 1);
 
-static CONFIG_INT( "wb.kelvin", workaround_wb_kelvin, 6500);
+static CONFIG_INT( "wb.kelvin", workaround_wb_kelvin, 5600);  /* V10: daylight by default (was 6500) */
 static CONFIG_INT( "wbs.gm", workaround_wbs_gm, 100);
 static CONFIG_INT( "wbs.ba", workaround_wbs_ba, 100);
 static int kelvin_wb_dirty = 1;

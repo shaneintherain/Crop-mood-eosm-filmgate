@@ -630,7 +630,7 @@ static struct menu_entry sd_uhs_menu_custom[] =
                   "(H): Hybrid clock speed. Will use 240MHz for Write, 192MHz for Read.\n",
     },
     {
-        .name       = "SD Access Mode",
+        .name       = "Card Access Mode",
         .priv       = &access_mode,
         .max        = 1,
         .choices    = CHOICES("SDR50", "SDR104"),

@@ -10154,7 +10154,8 @@ static unsigned int crop_rec_init()
         menu_add("Movie", crop_rec_menu_eosm, COUNT(crop_rec_menu_eosm));
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
-        menu_add("Settings", slim_more_hacks_menu, COUNT(slim_more_hacks_menu));
+        /* V10: no Max Boost row: more_hacks is set to 1 above on every start, so the row was not a real choice */
+        (void) slim_more_hacks_menu;
         /* V10 Chart Tour: hidden (the tests it was for are done).  To bring it back, add
          * tour_menu_entries to the Movie menu here again; tour_menu is not saved, so nothing starts */
         (void) tour_menu_entries;

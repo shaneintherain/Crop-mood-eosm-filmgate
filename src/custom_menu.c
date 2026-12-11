@@ -11,29 +11,29 @@
 /* Order of Settings panel rows. Entries fill these placeholders by name. */
 static struct menu_entry custom_menu_placeholders[] =
 {
+    /* recording */
+    { .name = "Compression",         .placeholder = 1 },
+    { .name = "Clip Names",          .placeholder = 1 },
+    { .name = "Half-Shutter Record", .placeholder = 1 },
+    { .name = "REC Border",          .placeholder = 1 },
+    { .name = "Speed Boost",         .placeholder = 1 },
     /* buttons */
     { .name = "INFO Button",         .placeholder = 1 },
     { .name = "SET Button",          .placeholder = 1 },
     { .name = "Up/Down Button",      .placeholder = 1 },
     { .name = "Left/Right Button",   .placeholder = 1 },
-    { .name = "Half-Shutter Record", .placeholder = 1 },
-    /* display */
+    /* exposure, set once */
+    { .name = "Shutter Range",       .placeholder = 1 },
+    { .name = "Shutter Fine-Tune",   .placeholder = 1 },
+    { .name = "Unlocked Exposure",   .placeholder = 1 },
+    /* screen and HDMI */
     { .name = "Screen Layout",       .placeholder = 1 },
     { .name = "HDMI Output",         .placeholder = 1 },
     { .name = "HDMI Resolution",     .placeholder = 1 },
-    { .name = "REC Border",          .placeholder = 1 },
-    /* exposure, set once */
-    { .name = "Shutter Range",       .placeholder = 1 },
-    { .name = "Shutter Fine-Tune",      .placeholder = 1 },
-    { .name = "Unlocked Exposure",       .placeholder = 1 },
-    /* other */
-    { .name = "Speed Boost",         .placeholder = 1 },
-    { .name = "Max Boost",          .placeholder = 1 },
-    /* files and card */
-    { .name = "Clip Names",          .placeholder = 1 },
+    /* card */
     { .name = "Card Benchmark",      .placeholder = 1 },
-    { .name = "Card Overclock",        .placeholder = 1 },
-    { .name = "SD Access Mode",      .placeholder = 1 },
+    { .name = "Card Overclock",      .placeholder = 1 },
+    { .name = "Card Access Mode",    .placeholder = 1 },
     /* last */
     { .name = "Canon Menu",          .placeholder = 1 },
 };

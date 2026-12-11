@@ -194,7 +194,11 @@ static CONFIG_INT("disp.mode.b", disp_mode_b, 1);
 static CONFIG_INT("disp.mode.c", disp_mode_c, 1);
 static CONFIG_INT("disp.mode.x", disp_mode_x, 1);
 
+#ifdef CONFIG_SLIM_MENUS
+static int transparent_overlay = 0;     /* V10: Image Overlay is hidden in Slim: always OFF (a saved ON is ignored) */
+#else
 static CONFIG_INT( "transparent.overlay", transparent_overlay, 0);
+#endif
 static CONFIG_INT( "transparent.overlay.x", transparent_overlay_offx, 0);
 static CONFIG_INT( "transparent.overlay.y", transparent_overlay_offy, 0);
 static CONFIG_INT( "transparent.overlay.autoupd", transparent_overlay_auto_update, 0);
@@ -4537,17 +4541,7 @@ struct menu_entry zebra_menus[] = {
         #error This requires FEATURE_CROPMARKS.
         #endif
 #ifdef CONFIG_SLIM_MENUS
-    {
-        .name = "Image Overlay",
-        .priv = &transparent_overlay,
-        .max = 1,
-        .icon_type = IT_BOOL,
-        .choices = CHOICES("OFF", "ON"),
-        .edit_mode = EM_INLINE_ADJUST,
-        .help = "Shows a saved image over Live View, for matching a framing.",
-        .help2 = "Left/Right turns it ON or OFF.",
-        .works_best_in = DEP_LIVEVIEW,
-    },
+    /* V10: Image Overlay hidden (choosing the image needs an LV button the EOS M does not have) */
 #else
     {
         .name = "Image Overlay",
