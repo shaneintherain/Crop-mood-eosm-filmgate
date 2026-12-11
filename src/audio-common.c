@@ -881,12 +881,27 @@ compute_audio_levels(
  * \todo Check that we have live-view enabled and the TFT is on
  * before drawing.
  */
+/* V10: no meters while the screen is held black during a Live View restart (crop_rec's black
+ * cover after a format change, the black hand-over after a menu closes): the meter task drew
+ * them alone on the black screen for a few frames (Atomos capture).  crop_rec renews the hold
+ * every 10 ms while its cover is up; it runs out 200 ms after the cover is gone. */
+static volatile int audio_meters_hold_until = 0;
+void audio_meters_hold(int ms)
+{
+    audio_meters_hold_until = get_ms_clock() + ms;
+}
+static int audio_meters_held(void)
+{
+    extern volatile int film_canvas_handoff;
+    return film_canvas_handoff || (int)(get_ms_clock() - audio_meters_hold_until) < 0;
+}
+
 static int audio_meters_step( int reconfig_audio )
 {
 
     if(audio_meters_are_drawn())
     {
-        if(!is_mvr_buffer_almost_full())
+        if(!is_mvr_buffer_almost_full() && !audio_meters_held())
         {
             BMP_LOCK( draw_meters(); );
         }
