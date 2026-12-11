@@ -350,22 +350,23 @@ enum slim_focus_assist_mode
     FOCUS_ASSIST_OFF = 0,
     FOCUS_ASSIST_SHARPER_IMAGE,
     FOCUS_ASSIST_EDGE_DETECT,
-    FOCUS_ASSIST_BOXES,         /* V10 Boxes I: white boxes on the in-focus parts of the frame */
-    FOCUS_ASSIST_BOXES_II,      /* V10 Boxes II: in-focus cells split into four smaller boxes,
+    FOCUS_ASSIST_BOXES,         /* V10 White Boxes: white boxes on the in-focus parts of the frame */
+    FOCUS_ASSIST_BOXES_II,      /* V10 Blue Boxes (test 14; until then Boxes II, smaller boxes on a
+                                 * grid twice as fine: removed).  Was: in-focus cells split into four smaller boxes,
                                  * keeping only the sharpest two thirds of them */
 };
 #define FOCUS_ASSIST_LAST FOCUS_ASSIST_BOXES_II
 static int focus_boxes = 0;
-static int fb_variant = 0;      /* 0 Boxes I, 1 Boxes II */
+static int fb_color = COLOR_WHITE;  /* White Boxes or Blue Boxes */
 
 static int focus_boxes_mode_of(int mode)
 {
     return mode == FOCUS_ASSIST_BOXES || mode == FOCUS_ASSIST_BOXES_II;
 }
 
-static int fb_variant_of(int mode)
+static int fb_color_of(int mode)
 {
-    return mode == FOCUS_ASSIST_BOXES_II ? 1 : 0;
+    return mode == FOCUS_ASSIST_BOXES_II ? COLOR_BLUE : COLOR_WHITE;
 }
 
 /* Keep the menu's plain-language order independent from the original DIGIC
@@ -377,7 +378,7 @@ static void slim_focus_assist_apply_mode(void)
         focus_assist_mode > FOCUS_ASSIST_LAST)
         focus_assist_mode = FOCUS_ASSIST_OFF;
     focus_boxes = focus_boxes_mode_of(focus_assist_mode);
-    fb_variant = fb_variant_of(focus_assist_mode);
+    fb_color = fb_color_of(focus_assist_mode);
 
     /* The dot overlay is never enabled in slim builds. */
     focus_peaking = 0;
@@ -393,7 +394,7 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     if (!value) return;
 
     /* the menu order (the saved numbers stay as they were, so no setting changes meaning):
-     * OFF, Boxes I, Boxes II, Sharper Image, Edge Detect (the two LCD-only filters last) */
+     * OFF, White Boxes, Blue Boxes, Sharper Image, Edge Detect (the two LCD-only filters last) */
     static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_BOXES, FOCUS_ASSIST_BOXES_II,
                                  FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_EDGE_DETECT };
     int n = COUNT(order), pos = 0;
@@ -2539,11 +2540,7 @@ draw_zebra_and_focus( int Z, int F );
 #define FB_MAXR 14
 #define FB_MAXBOX 30
 
-/* What is drawn, on the drawing grid: the measuring grid itself (Boxes I), or (Boxes II) a grid
- * twice as fine, each measured cell split in four. */
-#define FBD_MAXR (FB_MAXR * 2)
-#define FBD_MAXC (FB_MAXC * 2)
-static uint8_t fb_lvl[FBD_MAXR][FBD_MAXC];  /* box size level drawn in each cell (0 = none, 1 = small .. 3 = big) */
+static uint8_t fb_lvl[FB_MAXR][FB_MAXC];  /* box size level drawn in each cell (0 = none, 1 = small .. 3 = big) */
 static int fb_valid = 0;
 static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;   /* the drawing grid */
 
@@ -2769,10 +2766,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int gx0 = x1 + (w - cols * cell) / 2;
     int gy0 = y1 + (h - rows * cell) / 2;
 
-    /* the drawing grid: the same, or twice as fine (Boxes II) */
-    int fine = (fb_variant == 1);
-    int dcell = fine ? cell / 2 : cell;
-    int dcols = fine ? cols * 2 : cols, drows = fine ? rows * 2 : rows;
+    /* the drawing grid is the measuring grid (V10 test 14: Boxes II, a grid twice as fine, removed) */
+    int dcell = cell, dcols = cols, drows = rows;
 
     /* a new grid (other frame, size or mode): forget the old boxes (erase them first) */
     if (fb_valid && (gx0 != fb_x0 || gy0 != fb_y0 || dcell != fb_cell || dcols != fb_cols || drows != fb_rows))
@@ -2831,8 +2826,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     int sure = FB_SURE;
 
     /* each cell's size level from its score: 0 below off for a box already shown (on for a new
-     * one), with a little hysteresis so a box does not flicker between two sizes (the level drawn
-     * before is the parent's in Boxes II) */
+     * one), with a little hysteresis so a box does not flicker between two sizes */
     if (!fb_valid) memset(fb_lvl, 0, sizeof(fb_lvl));
     static uint8_t prev_lvl[FB_MAXR][FB_MAXC];
     if (!fb_valid) memset(prev_lvl, 0, sizeof(prev_lvl));
@@ -2894,79 +2888,11 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         for (int c = 0; c < cols; c++)
             prev_lvl[r][c] = want[r][c] ? lvl[r][c] : 0;
 
-    /* the levels to draw on the drawing grid */
-    static uint8_t dl[FBD_MAXR][FBD_MAXC];
-    memset(dl, 0, sizeof(dl));
-    if (!fine)
-    {
-        for (int r = 0; r < rows; r++)
-            for (int c = 0; c < cols; c++)
-                dl[r][c] = prev_lvl[r][c];
-    }
-    else
-    {
-        /* Boxes II: each in-focus cell is measured again as four quarters, and each quarter that
-         * is sharp itself gets its own (smaller) box; if none is, the sharpest quarter gets the
-         * smallest box (V10 test 12: was a dot) */
-        static uint16_t qsm[FBD_MAXR][FBD_MAXC];
-        static uint8_t  qv[FBD_MAXR][FBD_MAXC];     /* each quarter's smoothed score, for the 2/3 cut */
-        for (int r = 0; r < rows; r++)
-            for (int c = 0; c < cols; c++)
-            {
-                if (!prev_lvl[r][c])
-                {
-                    for (int q = 0; q < 4; q++) qsm[2 * r + q / 2][2 * c + q % 2] = 0;
-                    continue;
-                }
-                int best_q = 0, best_v = -1, any = 0;
-                for (int q = 0; q < 4; q++)
-                {
-                    int qr = 2 * r + q / 2, qc = 2 * c + q % 2;
-                    int score, n;
-                    FB_MEASURE(gx0 + qc * dcell, gy0 + qr * dcell, dcell, dcell, RECORDING ? 2 : 4, score, n);
-                    int v8 = MIN(score, 99) * 8;
-                    int d8 = v8 - (int) qsm[qr][qc];
-                    /* V10 test 12: a big change at once only with the cell's own (agreed) change */
-                    if (!qsm[qr][qc] || agreed[r][c]) qsm[qr][qc] = v8;
-                    else qsm[qr][qc] = (int) qsm[qr][qc] + d8 / 4;
-                    int v = (qsm[qr][qc] + 4) / 8, old = fb_lvl[qr][qc], L = 0;
-                    while (L < 3 && v >= steps[L]) L++;
-                    if (old && L == 0 && v >= off) L = 1;
-                    if (old && L == old - 1 && v >= steps[old - 1] - FB_HYST) L = old;
-                    if (L == old + 1 && v < steps[old] + FB_HYST && old) L = old;
-                    dl[qr][qc] = L;
-                    qv[qr][qc] = MIN(v, 99);
-                    if (L) any = 1;
-                    if (v > best_v) { best_v = v; best_q = q; }
-                }
-                if (!any) dl[2 * r + best_q / 2][2 * c + best_q % 2] = 1;
-            }
-
-        {
-            /* Boxes II: keep only the sharpest two thirds of those boxes (rounded
-             * up); a box already on screen counts FB_HYST points sharper, so the cut does not flicker */
-            static uint16_t cnt[100 + FB_HYST];
-            memset(cnt, 0, sizeof(cnt));
-            int total = 0;
-            for (int r = 0; r < drows; r++)
-                for (int c = 0; c < dcols; c++)
-                    if (dl[r][c]) { cnt[qv[r][c] + (fb_lvl[r][c] ? FB_HYST : 0)]++; total++; }
-            int keep = (total * 2 + 2) / 3;
-            /* the lowest rank still kept in full, and how many of the next rank down fit */
-            int kept = 0, cut = 100 + FB_HYST - 1;
-            while (cut > 0 && kept + cnt[cut] <= keep) kept += cnt[cut--];
-            int partial = keep - kept;                  /* of rank 'cut', in scan order */
-            for (int r = 0; r < drows; r++)
-                for (int c = 0; c < dcols; c++)
-                {
-                    if (!dl[r][c]) continue;
-                    int rank = qv[r][c] + (fb_lvl[r][c] ? FB_HYST : 0);
-                    if (rank > cut) continue;
-                    if (rank == cut && partial > 0) { partial--; continue; }
-                    dl[r][c] = 0;
-                }
-        }
-    }
+    /* the levels to draw */
+    static uint8_t dl[FB_MAXR][FB_MAXC];
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+            dl[r][c] = prev_lvl[r][c];
     #undef FB_MEASURE
 
     fb_x0 = gx0; fb_y0 = gy0; fb_cell = dcell; fb_cols = dcols; fb_rows = drows;
@@ -2978,11 +2904,11 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             if (L != fb_lvl[r][c])
             {
                 if (fb_lvl[r][c]) fb_box(c, r, fb_lvl[r][c], COLOR_EMPTY);
-                if (L) fb_box(c, r, L, COLOR_WHITE);
+                if (L) fb_box(c, r, L, fb_color);
                 fb_lvl[r][c] = L;
             }
             else if (L)
-                fb_box(c, r, L, COLOR_WHITE);       /* repaint: other drawing may have covered it */
+                fb_box(c, r, L, fb_color);          /* repaint: other drawing may have covered it (and a new color) */
         }
     }
     fb_valid = 1;
@@ -4155,10 +4081,10 @@ struct menu_entry zebra_menus[] = {
         .min            = 0,
         .max            = FOCUS_ASSIST_LAST,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "Boxes I", "Boxes II"),
+        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "White Boxes", "Blue Boxes"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "Boxes I / II: white boxes on the parts in focus (II: smaller, finer).",
+        .help2 = "White / Blue Boxes: boxes on the parts in focus, bigger when sharper.",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
@@ -5508,7 +5434,7 @@ static void focus_assist_shortcut(int mode)
     if (!focus_boxes) redraw();
 }
 
-/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 Boxes I, 4 Boxes II, 5 Spot Meter
+/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 White Boxes, 4 Blue Boxes, 5 Spot Meter
  * (on / off) */
 void monitoring_info_cycle(int tool)
 {
@@ -5836,7 +5762,7 @@ static void focus_boxes_task(void * unused)
         /* from the saved setting: the init function runs before the config file is read, so
          * focus_boxes set there was always 0 after a restart (V10 test 6) */
         focus_boxes = focus_boxes_mode_of(focus_assist_mode);
-        fb_variant = fb_variant_of(focus_assist_mode);
+        fb_color = fb_color_of(focus_assist_mode);
         if (!focus_boxes && !fb_valid) { msleep(200); continue; }
         int now = get_ms_clock();
         int disp = (ext_monitor_hdmi ? 1 : 0) | (hdmi_code << 1) | (EXT_MONITOR_CONNECTED ? 0x100 : 0);

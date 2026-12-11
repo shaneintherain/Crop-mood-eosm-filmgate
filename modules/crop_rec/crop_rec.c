@@ -377,7 +377,7 @@ static int slim_handle_set_button(unsigned int key)
     if (!is_EOSM || key != MODULE_KEY_PRESS_SET)
         return 0;
 
-    /* V10: SET as a monitoring shortcut (9 Boxes I, 10 Boxes II, 11 Spot Meter, 12 Histogram,
+    /* V10: SET as a monitoring shortcut (9 White Boxes, 10 Blue Boxes, 11 Spot Meter, 12 Histogram,
      * 13 Waveform), on the movie Live View screen only */
     if (SET_button >= 9 && SET_button <= 13)
     {
@@ -438,7 +438,7 @@ static void crop_rec_adjust_iso(int sign)
 }
 
 /* EOS M Settings → INFO Button:
- * 1=Histogram, 2=Waveform, 6=Quick Menu, 9=Boxes I, 10=Boxes II, 11=Spot Meter
+ * 1=Histogram, 2=Waveform, 6=Quick Menu, 9=White Boxes, 10=Blue Boxes, 11=Spot Meter
  * (0 OFF, 3 Zebras, 4 False Color, 5 Framing: removed).
  * Returns: 1 = handled (block Canon), -1 = pass to Canon, 0 = not our INFO mapping. */
 static int slim_handle_info_button(unsigned int key)
@@ -481,8 +481,8 @@ static int slim_handle_info_button(unsigned int key)
             mlv_lite_info_framing_toggle();
             return 1;
 
-        case 9:  /* Boxes I: on / back to the Focus Assist before (core, see zebra.c) */
-        case 10: /* Boxes II */
+        case 9:  /* White Boxes: on / back to the Focus Assist before (core, see zebra.c) */
+        case 10: /* Blue Boxes */
         case 11: /* Spot Meter: on / off */
         {
             extern void monitoring_info_cycle(int tool);
@@ -5161,7 +5161,7 @@ static int slim_step_in_order(int value, const int * order, int n, int delta)
 }
 
 /* INFO: never OFF (V10: OFF let Canon's own INFO screens through).  Values: 1 Histogram, 2 Waveform,
- * 6 Quick Menu, 9 Boxes I, 10 Boxes II, 11 Spot Meter; 0, 3-5 (Zebras, False Color, Framing),
+ * 6 Quick Menu, 9 White Boxes, 10 Blue Boxes, 11 Spot Meter; 0, 3-5 (Zebras, False Color, Framing),
  * 7, 8 are unused.  Menu order: */
 static const int slim_info_order[] = { 6, 9, 10, 1, 2, 11 };
 
@@ -5177,7 +5177,7 @@ static MENU_SELECT_FUNC(slim_info_button_select)
     INFO_button = slim_step_in_order(INFO_button, slim_info_order, COUNT(slim_info_order), delta);
 }
 
-/* SET: 1 x10 zoom, 2 Last settings, 9 Boxes I, 10 Boxes II, 11 Spot Meter, 12 Histogram,
+/* SET: 1 x10 zoom, 2 Last settings, 9 White Boxes, 10 Blue Boxes, 11 Spot Meter, 12 Histogram,
  * 13 Waveform (3-8 meant other things on other cameras and stay unused).  Menu order: */
 static const int slim_set_order[] = { 1, 2, 9, 10, 12, 13, 11 };
 
@@ -5209,7 +5209,7 @@ static struct menu_entry slim_info_button_menu[] = {
         .priv      = &INFO_button,
         .max       = 11,
         .choices   = CHOICES("OFF", "Histogram", "Waveform", "Zebras", "False Color", "Framing", "Quick Menu",
-                             "-", "-", "Boxes I", "Boxes II", "Spot Meter"),
+                             "-", "-", "White Boxes", "Blue Boxes", "Spot Meter"),
         .edit_mode = EM_INLINE_ADJUST,
         .select    = slim_info_button_select,
         .update    = slim_info_button_update,
@@ -5223,7 +5223,7 @@ static struct menu_entry slim_info_button_menu[] = {
         .min       = 1,
         .max       = 13,
         .choices   = CHOICES("x10 Zoom", "Last Setting", "-", "-", "-", "-", "-", "-",
-                             "Boxes I", "Boxes II", "Spot Meter", "Histogram", "Waveform"),
+                             "White Boxes", "Blue Boxes", "Spot Meter", "Histogram", "Waveform"),
         .edit_mode = EM_INLINE_ADJUST,
         .select    = slim_set_button_select,
         .icon_type = IT_DICE,
