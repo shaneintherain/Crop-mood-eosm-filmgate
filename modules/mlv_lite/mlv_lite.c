@@ -1275,7 +1275,8 @@ void update_resolution_params()
         }
 
         /* multiple of 8 (raw_pixblock); every film frame is already a multiple of 16, except the
-         * full-width CROP MOOD frames (1736, as in the original Crop Mood presets) */
+         * full-width CROP MOOD frames (1736, as in the original Crop Mood presets) and the A35 crops
+         * (1704, V10: centred on the 3x3 readout) */
         res_x = fw & ~7;
         res_y = film_align_res_y(res_x, fh, max_res_y);
     }

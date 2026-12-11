@@ -92,8 +92,11 @@ static const struct film_screen_nudge film_screen_nudges[FILM_RO_COUNT] __attrib
  * recorded window on a multiple of 8 columns ((skip_x + 7) & ~7), which moves it up to 7 columns right:
  * 7 sensor px on 1:1, 21 on 1x3 and 3x3.  With that taken out, the dx below put 1440p (16mm 16:9 /
  * 1.85), Wide (16mm 2.35), 1x3 Narrow (1"), Large (2/3" 16:9) and 1620p (2/3" 4:3) within 2 sensor px
- * of the sensor centre (were 9-22 right).  Left as they are: 3x3 (A35 12 right: its 1696 / 1376 / 1536
- * columns start 4 columns past a multiple of 8, so 12 left or 12 right is the nearest), 1x3 Short (S16 and
+ * of the sensor centre (were 9-22 right).  Left as they are: 3x3 anamorphic (A35 12 right: its 1376 / 1536
+ * columns start 4 columns past a multiple of 8, so 12 left or 12 right is the nearest; the A35 crops
+ * were 1696 too, now 1704: 16 columns each side, centred, and nearer the Academy gate's 21.95 mm = ~1702
+ * columns.  Heights kept to the shape, on a multiple of 8 so uncompressed 14 / 12 / 10 bit records the
+ * same size (952 fits the 958-row 48 fps readout)), 1x3 Short (S16 and
  * 16mm Actual 11 right, 1" 16:9 2 left: one dx, three widths), 2.8K (S16 2.35:1, no room).  mlv_lite draws
  * the frame line where the rounded window is.  HDMI sideways (film_frame_fixes hdmi_dx) re-measured
  * against the LCD on the same build: 1x3 Narrow -29 -> -18, Wide -9 -> -4, Large -22 -> -12. */
@@ -313,9 +316,9 @@ static const struct film_frame film_frames[FILM_FRAME_COUNT] __attribute__((unus
 {
     { "OFF",                   0,    0, "",                                  "", "", 0 },
     /* Academy 35 (3x3 readout) */
-    { "A35 16:9 Crop",      1696,  954, "Academy 35mm gate width, cropped to 16:9",   "3x3 3:2 1736x1160", "16:9 Crop", FILM_RO_3X3 },
-    { "A35 1.85:1 Crop",    1696,  916, "Academy 35mm gate width, cropped to 1.85:1", "3x3 3:2 1736x1160", "1.85:1 Crop", FILM_RO_3X3 },
-    { "A35 2.35:1 Crop",    1696,  722, "Academy 35mm gate width, cropped to 2.35:1", "3x3 3:2 1736x1160", "2.35:1 Crop", FILM_RO_3X3 },
+    { "A35 16:9 Crop",      1704,  952, "Academy 35mm gate width, cropped to 16:9",   "3x3 3:2 1736x1160", "16:9 Crop", FILM_RO_3X3 },
+    { "A35 1.85:1 Crop",    1704,  920, "Academy 35mm gate width, cropped to 1.85:1", "3x3 3:2 1736x1160", "1.85:1 Crop", FILM_RO_3X3 },
+    { "A35 2.35:1 Crop",    1704,  728, "Academy 35mm gate width, cropped to 2.35:1", "3x3 3:2 1736x1160", "2.35:1 Crop", FILM_RO_3X3 },
     /* Academy 35 anamorphic (same readout, squeezed windows) */
     { "A35 Anamorphic 2x",  1376, 1152, "2x anamorphic gate (1.18:1), full sensor height", "3x3 3:2 1736x1160", "2x 1.18:1", FILM_RO_3X3 },
     { "A35 Anamorphic 1.33x",1536,1152, "1.33x anamorphic gate (4:3)",       "3x3 3:2 1736x1160", "1.33x 4:3", FILM_RO_3X3 },
