@@ -892,7 +892,7 @@ static struct menu_entry lv_img_menu[] =
 #else
     .edit_mode = EM_SHOW_LIVEVIEW,
 #endif
-    .help = "Fine-tune shutter speed in approx 20-microsecond increments.",
+    .help = "Fine-tune the shutter speed in steps of about 20 microseconds.",
     },
 };
 #endif
@@ -990,7 +990,7 @@ static struct menu_entry lv_img_menu[] = {
                 .max = 500,
                 .icon_type = IT_PERCENT_LOG_OFF,
                 .edit_mode = EM_SHOW_LIVEVIEW,
-                .help = "Fine-tune shutter speed in approx 20-microsecond increments.",
+                .help = "Fine-tune the shutter speed in steps of about 20 microseconds.",
                 .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
             },
             #endif

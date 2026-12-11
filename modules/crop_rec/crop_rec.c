@@ -5119,11 +5119,10 @@ static struct menu_entry expo_shutter_range_eosm[] = {
         .priv       = &shutter_range,
         .min        = 0,
         .max        = 1,
-        .choices    = CHOICES("Original", "Full range"),
+        .choices    = CHOICES("Original", "Full Range"),
         .edit_mode  = EM_INLINE_ADJUST,
-        .help       = "Choose the available shutter speed range:",
-        .help2      = "Original: default range used by Canon in selected video mode.\n"
-                      "Full range: from 1/FPS to minimum exposure time allowed by hardware."
+        .help       = "Which shutter speeds you can pick.",
+        .help2      = "Original: Canon's range for this mode. Full Range: from 1/frame rate to the fastest possible."
     },
 };
 
@@ -5192,20 +5191,20 @@ static struct menu_entry slim_info_button_menu[] = {
         .update    = slim_info_button_update,
         .icon_type = IT_DICE,
         .help      = "What INFO does on the movie Live View screen.",
-        .help2     = "Histogram / Waveform: ON, Large, OFF. Boxes / Spot Meter: on, off.",
+        .help2     = "Histogram / Waveform: ON, Large, OFF. Boxes / Spot Meter: ON, OFF.",
     },
     {
         .name      = "SET Button",
         .priv      = &SET_button,
         .min       = 1,
         .max       = 13,
-        .choices   = CHOICES("x10 zoom", "Last settings", "-", "-", "-", "-", "-", "-",
+        .choices   = CHOICES("x10 Zoom", "Last Setting", "-", "-", "-", "-", "-", "-",
                              "Boxes I", "Boxes II", "Spot Meter", "Histogram", "Waveform"),
         .edit_mode = EM_INLINE_ADJUST,
         .select    = slim_set_button_select,
         .icon_type = IT_DICE,
         .help      = "What SET does on the movie Live View screen.",
-        .help2     = "Last settings: opens the last setting changed. Histogram / Waveform: ON, Large, OFF.",
+        .help2     = "Last Setting: opens the setting you changed last. Histogram / Waveform: ON, Large, OFF.",
     },
     {
         .name      = "Up/Down Button",
@@ -5214,8 +5213,8 @@ static struct menu_entry slim_info_button_menu[] = {
         .choices   = CHOICES("OFF", "Shutter", "Aperture", "ISO"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "What UP/DOWN adjust on the movie LiveView screen (not while recording).",
-        .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down.",
+        .help      = "What Up/Down adjust on the movie Live View screen (not while recording).",
+        .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down. OFF: the buttons do nothing.",
     },
     {
         .name      = "Left/Right Button",
@@ -5224,17 +5223,17 @@ static struct menu_entry slim_info_button_menu[] = {
         .choices   = CHOICES("OFF", "Shutter", "Aperture", "ISO"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "What LEFT/RIGHT adjust on the movie LiveView screen (not while recording).",
-        .help2     = "Aperture (lenses with contacts): Right closes, Left opens. OFF: Canon's.",
+        .help      = "What Left/Right adjust on the movie Live View screen (not while recording).",
+        .help2     = "Aperture (lenses with contacts): Right closes, Left opens. OFF: the buttons do nothing.",
     },
     {
         .name      = "Half-Shutter Record",
         .priv      = &Shutter_rec,
         .max       = 1,
-        .choices   = CHOICES("OFF", "Half-press"),
+        .choices   = CHOICES("OFF", "Half-Press"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Half-press the shutter button to start/stop recording (movie mode).",
+        .help      = "Half-press the shutter button to start and stop recording.",
         .help2     = "Press only halfway: a full press still takes a photo.",
     },
 };
@@ -6743,13 +6742,13 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .choices    = CHOICES("Highest", "Higher", "Medium"),
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "Recorded picture size (read-only).",
+        .help       = "Recorded picture size (shown only).",
     },
     {
         .name       = "Resolution",
         .update     = slim_crop_res_update,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "RAW resolution from Mode, Aspect Ratio and Preset (read-only).",
+        .help       = "Raw resolution from Mode, Aspect Ratio and Preset (shown only).",
     },
     {
         .name       = "Quick Resolution",
@@ -6779,7 +6778,7 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .choices    = CHOICES("10 Bit", "11 Bit", "12 Bit", "14 Bit"),
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "Lossless RAW bit depth. 10 and 11 Bit can show a faint line pattern in deep shadows of the live preview while recording; it is much weaker in the recorded file.",
+        .help       = "Lossless raw bit depth. At 10 and 11-bit, a faint line pattern can show in deep shadows of the preview while recording; it is much weaker in the recorded file.",
     },
 };
 
@@ -7207,7 +7206,7 @@ static struct menu_entry crop_rec_menu[] =
                     .name       = "Shutter Range",
                     .priv       = &shutter_range,
                     .max        = 1,
-                    .choices    = CHOICES("Original", "Full range"),
+                    .choices    = CHOICES("Original", "Full Range"),
                     .help       = "Choose the available shutter speed range:",
                     .help2      = "Original: default range used by Canon in selected video mode.\n"
                                   "Full range: from 1/FPS to minimum exposure time allowed by hardware."
@@ -9391,9 +9390,14 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
             if (lv_dispsize == 10 && !RECORDING && slim_x10_freeze(key))
                 return 0;
 
-            /* EOS M idle movie LV + ML overlays: the Up/Down and Left/Right Settings remaps. */
+            /* EOS M idle movie LV + ML overlays: the Up/Down and Left/Right Settings remaps.
+             * OFF: the buttons do nothing (Canon's Left hid the audio meters) */
             if (is_EOSM && !RECORDING && lv_dispsize != 10 && lv_disp_mode == 0)
             {
+                if (!Arrows_U_D && (key == MODULE_KEY_PRESS_UP || key == MODULE_KEY_PRESS_DOWN))
+                    return 0;
+                if (!Arrows_L_R && (key == MODULE_KEY_PRESS_LEFT || key == MODULE_KEY_PRESS_RIGHT))
+                    return 0;
                 if (key == MODULE_KEY_PRESS_UP && slim_handle_arrow_adjust(Arrows_U_D, 1))
                     return 0;
                 if (key == MODULE_KEY_PRESS_DOWN && slim_handle_arrow_adjust(Arrows_U_D, -1))

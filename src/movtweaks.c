@@ -1038,7 +1038,7 @@ static struct menu_entry movie_tweaks_menus[] =
                     .max = 2,
                     .choices = CHOICES("OFF", "Start & CPUlens", "Always"),
                     .icon_type = IT_DICE_OFF,
-                    .help = "Always use LiveView (with manual lens or after lens swap).",
+                    .help = "Always use Live View (with manual lens or after lens swap).",
                     .depends_on = DEP_MOVIE_MODE,
                 },
                 #endif
@@ -1076,8 +1076,8 @@ struct menu_entry expo_override_menus[] = {
         .priv = &bv_auto,
         .select     = bv_toggle,
         .update     = bv_display,
-        .help       = "Low-level manual exposure controls (bypasses Canon limits).",
-        .help2      = "Useful for long exposures, manual lenses, manual video ctl.",
+        .help       = "Manual exposure without Canon's limits.",
+        .help2      = "Useful for manual lenses and full manual video control.",
         .depends_on = DEP_LIVEVIEW,
     },
 };

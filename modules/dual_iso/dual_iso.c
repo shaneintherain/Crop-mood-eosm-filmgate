@@ -904,8 +904,8 @@ static struct menu_entry isoless_expo_menu[] =
         .icon_type = IT_ACTION,
         .update = isoless_update,
         .max = 1,
-        .help  = "Alternate ISO for every 2 sensor scan lines.",
-        .help2 = "Clean preview when idle; dual ISO in RAW while recording.",
+        .help  = "Two ISOs in alternating pairs of sensor lines, for more dynamic range.",
+        .help2 = "Clean preview when idle; the recording has both ISOs (merge in post).",
         .edit_mode = EM_INLINE_ADJUST,
     },
 };

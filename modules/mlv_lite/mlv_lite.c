@@ -4554,7 +4554,7 @@ void raw_video_rec_task(uint32_t thread)
 
         if (!raw_rec_start_ready())
         {
-            NotifyBox(2000, "LiveView stabilizing");
+            NotifyBox(2000, "Live View stabilizing");
             goto cleanup;
         }
 
@@ -4595,7 +4595,7 @@ void raw_video_rec_task(uint32_t thread)
         fps = fps_get_current_x1000();
         if (fps == 0)
         {
-            NotifyBox(2000, "LiveView not ready");
+            NotifyBox(2000, "Live View not ready");
             goto cleanup;
         }
 
@@ -5237,7 +5237,7 @@ static struct menu_entry slim_small_hacks_menu[] =
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
         .help     = "Turns off some Canon tasks to speed up card writing.",
-        .help2    = "ON: slower Canon screen, no auto exposure / WB.  Max: also locks WB and exposure.",
+        .help2    = "ON: slower Canon screen, no auto exposure or WB. Max: also locks WB and exposure.",
     },
 };
 
@@ -5251,7 +5251,7 @@ static struct menu_entry slim_rec_border_menu[] =
         .choices   = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_BOOL,
-        .help      = "Red border round the screen while recording.",
+        .help      = "Red border around the screen while recording.",
         .help2     = "Easy to see on an external monitor.",
     },
 };
@@ -5266,7 +5266,7 @@ static struct menu_entry slim_tuned_table_menu[] =
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
         .help      = "Adaptive: picks the best of three Huffman tables for each frame.",
-        .help2     = "Still lossless (same pixels); smaller files at 10 and 11-bit. 14 bit: Canon's.",
+        .help2     = "Still lossless (same pixels); smaller files at 10 and 11-bit. 14-bit always uses Canon's.",
     },
 };
 
@@ -5280,7 +5280,7 @@ static struct menu_entry slim_clip_names_menu[] =
                              "E001C001", "F001C001", "G001C001", "H001C001"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Date: day and time.  Reel/clip: camera letter, reel, clip.",
+        .help      = "Date: day and time. A001C001: camera letter, reel, clip.",
         .help2     = "The reel goes up by one on each new (empty) card.",
     },
 };
@@ -5295,7 +5295,7 @@ static struct menu_entry slim_kill_gd_menu[] =
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
         .help      = "Hide the overlays while recording.",
-        .help2     = "May help with performance. Some previews depend on GD.",
+        .help2     = "Can help recording speed. Some previews need the overlays.",
     },
 };
 
@@ -5310,7 +5310,7 @@ static struct menu_entry raw_video_menu[] =
         .submenu_width = 710,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
         .help = "Record RAW video (MLV format, lossless compression, basic metadata).",
-        .help2 = "Press LiveView to start recording.",
+        .help2 = "Press Live View to start recording.",
         .children =  (struct menu_entry[]) {
             {
                 .name = "Resolution",
@@ -5357,9 +5357,9 @@ static struct menu_entry raw_video_menu[] =
                 .choices = CHOICES("Auto", "Real-time", "Framing", "Frozen LV"),
                 .help  = "Raw video preview (long half-shutter press to override):",
                 .help2 = "Auto: ML chooses what's best for each video mode\n"
-                         "Plain old LiveView (color and real-time). Framing is not always correct.\n"
+                         "Plain old Live View (color and real-time). Framing is not always correct.\n"
                          "Slow (not real-time) and low-resolution, but has correct framing.\n"
-                         "Freeze LiveView for more speed; uses 'Framing' preview if Overlays ON.\n",
+                         "Freeze Live View for more speed; uses 'Framing' preview if Overlays ON.\n",
                 .depends_on = DEP_GLOBAL_DRAW,
             },
             {
@@ -5376,7 +5376,7 @@ static struct menu_entry raw_video_menu[] =
                 .max = 1,
                 .choices = CHOICES("OFF", "ON"),
                 .help = "Hide the overlays while recording.",
-                .help2 = "May help with performance. Some previews depend on GD.",
+                .help2 = "Can help recording speed. Some previews need the overlays.",
             },
             {
                 .name    = "Pre-record",
@@ -5447,7 +5447,7 @@ static struct menu_entry raw_video_menu[] =
                 .help2    = "\n"
                             "Slow down Canon GUI, disable auto exposure, white balance...\n"
                             "+ Suspend white balance and exposure task. Locks WB/Exposure!\n"
-                            "+ Disable some of LiveView streams.\n",
+                            "+ Disable some of Live View streams.\n",
             },
             {
                 .name = "Show graph",

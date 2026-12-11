@@ -220,7 +220,7 @@ static struct menu_entry hdmi_out_menu_custom[] =
         .priv       = &hdmi_patch_enabled,
         .choices    = CHOICES("OFF", "ON"),
         .edit_mode  = EM_INLINE_ADJUST,
-        .help       = "Change HDMI output settings.",
+        .help       = "Turn the custom HDMI output settings on.",
     },
     {
         .name       = "HDMI Resolution",
@@ -229,7 +229,7 @@ static struct menu_entry hdmi_out_menu_custom[] =
         .max        = 2,
         .priv       = &output_resolution,
         .edit_mode  = EM_INLINE_ADJUST,
-        .help       = "Select an output resolution for HDMI displays.",
+        .help       = "Output resolution for HDMI monitors and recorders.",
         .help2      = "480p: 720x480 output.\n"
                       "1080i 50Hz: 1920x1080i @ 50Hz output.\n"
                       "1080i 60Hz: 1920x1080i @ 60Hz output.",
@@ -244,7 +244,7 @@ static struct menu_entry hdmi_out_menu[] =
         .update     = hdmi_update,
         .max        = 1,
         .priv       = &hdmi_patch_enabled,
-        .help       = "Change HDMI output settings.",
+        .help       = "Turn the custom HDMI output settings on.",
         .children =  (struct menu_entry[]) {
             {
                 .name       = "Output resolution",
@@ -252,7 +252,7 @@ static struct menu_entry hdmi_out_menu[] =
                 .choices    = CHOICES("480p", "1080i 50Hz", "1080i 60Hz", "1080p 24Hz"),
                 .max        = 3,
                 .priv       = &output_resolution,
-                .help       = "Select an output resolution for HDMI displays.",
+                .help       = "Output resolution for HDMI monitors and recorders.",
                 .help2      = "480p: 720x480 output.\n"
                               "1080i 50Hz: 1920x1080i @ 50Hz output.\n"
                               "1080i 60Hz: 1920x1080i @ 60Hz output.\n"

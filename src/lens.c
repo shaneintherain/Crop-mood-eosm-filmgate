@@ -1960,7 +1960,7 @@ static struct menu_entry lens_info_menus[] = {
                 .name = "Focal len",
                 .update = &lens_focal_display,
                 .help  = "Show current lens focal length.",
-                .help2 = "Read-only. Zoom lenses are only updated in LiveView.",
+                .help2 = "Read-only. Zoom lenses are only updated in Live View.",
             },
             {
                 .name = "Lens ID",

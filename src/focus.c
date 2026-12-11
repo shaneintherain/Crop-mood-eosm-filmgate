@@ -379,7 +379,7 @@ static void focus_stack_ensure_preconditions()
             if (!lv) force_liveview();
             if (lv) break;
             NotifyBoxHide();
-            NotifyBox(2000, "Please switch to LiveView");
+            NotifyBox(2000, "Please switch to Live View");
             msleep(200);
         }
         msleep(200);
@@ -1049,7 +1049,7 @@ static MENU_UPDATE_FUNC(trap_focus_display)
 {
     int t = CURRENT_VALUE;
     if (!lv && !lens_info.lens_exists)
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Trap focus outside LiveView requires a chipped lens");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Trap focus outside Live View requires a chipped lens");
     if (t == 2 && cfn_get_af_button_assignment() != AF_BTN_HALFSHUTTER)
         MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "Assign AF button to half-shutter from CFn!");
     //~ if (lv && get_silent_pic())
@@ -1306,7 +1306,7 @@ static struct menu_entry focus_menu[] = {
                 .name = "DOF info in LiveView",
                 .priv = &dof_info_display_lv,
                 .max  = 1,
-                .help = "Display DOF above Focus distance, in LiveView.",
+                .help = "Display DOF above Focus distance, in Live View.",
             },
             MENU_EOL,
         },

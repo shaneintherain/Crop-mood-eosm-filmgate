@@ -186,8 +186,8 @@ static struct menu_entry slim_card_bench_menu[] =
         .select   = slim_card_bench_select,
         .choices  = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help     = "Quick R/W benchmark (1 min). Turning ON starts it immediately.",
-        .help2    = "Leaves LiveView for PLAY on LCD (blank black) to cut overhead.",
+        .help     = "Quick card read/write test (about 1 min). Turning it ON starts it.",
+        .help2    = "The screen goes black while it runs, so nothing else slows it down.",
     },
 };
 

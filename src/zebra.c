@@ -1382,7 +1382,7 @@ static MENU_UPDATE_FUNC(raw_zebra_update)
     menu_checkdep_raw(entry, info);
 
     if (raw_zebra_enable)
-        MENU_SET_WARNING(MENU_WARN_INFO, "Will use RAW RGB zebras %safter taking a pic.", raw_zebra_enable == 1 ? "in LiveView and " : "");
+        MENU_SET_WARNING(MENU_WARN_INFO, "Will use RAW RGB zebras %safter taking a pic.", raw_zebra_enable == 1 ? "in Live View and " : "");
 }
 #endif
 
@@ -3330,7 +3330,7 @@ static MENU_UPDATE_FUNC(zoom_overlay_display)
     #if defined(CONFIG_DISPLAY_FILTERS) && defined(CONFIG_CAN_REDIRECT_DISPLAY_BUFFER) && !defined(CONFIG_CAN_REDIRECT_DISPLAY_BUFFER_EASILY)
     extern int display_broken_for_mz(); /* tweaks.c */
     if (display_broken_for_mz())
-        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "After using display filters, go outside LiveView and back.");
+        MENU_SET_WARNING(MENU_WARN_NOT_WORKING, "After using display filters, go outside Live View and back.");
     #endif
 #if !defined(CONFIG_EOSM)
     else if (is_movie_mode() && video_mode_fps > 30)
@@ -4129,7 +4129,7 @@ struct menu_entry zebra_menus[] = {
                 .name = "Grayscale image", 
                 .priv = &focus_peaking_grayscale,
                 .max = 1,
-                .help = "Display LiveView image in grayscale.",
+                .help = "Display Live View image in grayscale.",
             },
             MENU_EOL
         },
@@ -4147,7 +4147,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "ON"),
         .update     = monitoring_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW luma histogram. ON with an arrow: the corner it sits in.",
+        .help = "Raw brightness histogram. ON with an arrow: the corner it sits in.",
         .help2 = "Left/Right: OFF, then each free corner of the frame.",
     },
 #else
@@ -4221,8 +4221,8 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Raw stops from middle grey at the focus point (0.0 = grey; dots = clipped).",
-        .help2 = "Dial L/R toggles ON/OFF.",
+        .help = "Raw stops from middle gray at the focus point (0.0 = gray; dots = clipped).",
+        .help2 = "Left/Right turns it ON or OFF.",
     },
 #else
     {
@@ -4277,8 +4277,8 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Exposure aid: each brightness level is color-coded.",
-        .help2 = "Dial L/R toggles ON/OFF.",
+        .help = "Exposure aid: each brightness level gets its own color.",
+        .help2 = "Left/Right turns it ON or OFF.",
     },
 #else
     {
@@ -4288,7 +4288,7 @@ struct menu_entry zebra_menus[] = {
         .max = 1,
         .submenu_width = 700,
         .submenu_height = 160,
-        .help = "Exposure aid: each brightness level is color-coded.",
+        .help = "Exposure aid: each brightness level gets its own color.",
         .depends_on = DEP_GLOBAL_DRAW | DEP_EXPSIM,
         .children =  (struct menu_entry[]) {
             {
@@ -4316,7 +4316,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "ON"),
         .update     = monitoring_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW luma waveform. ON with an arrow: the corner it sits in.",
+        .help = "Raw brightness waveform. ON with an arrow: the corner it sits in.",
         .help2 = "Left/Right: OFF, then each free corner of the frame.",
     },
 #else
@@ -4355,7 +4355,7 @@ struct menu_entry zebra_menus[] = {
         .choices = CHOICES("OFF", "Over", "Over+Under"),
         .update     = zebra_slim_mode_display,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "RAW sensor zebras for clipped highlights and dark shadows.",
+        .help = "Raw zebras for clipped highlights and dark shadows.",
         .help2 = "Over+Under adds dark-blue pixels at the 0 EV noise floor.",
     },
 #else
@@ -4450,8 +4450,8 @@ struct menu_entry zebra_menus[] = {
          * misclassified as a disabled percentage row. */
         .icon_type = IT_DICE,
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Preview-only 3D LUT. Recorded RAW/MLV stays unchanged.",
-        .help2 = "Copy up to 5 named standard .cube LUTs to ML/LUTS and select with Left/Right.",
+        .help = "A 3D LUT on the preview only; the recording is unchanged.",
+        .help2 = "Copy up to 5 .cube LUTs to ML/LUTS on the card; pick one with Left/Right.",
         .depends_on = DEP_LIVEVIEW,
     },
 #endif
@@ -4544,8 +4544,8 @@ struct menu_entry zebra_menus[] = {
         .icon_type = IT_BOOL,
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help = "Overlay any image in LiveView. In PLAY mode, press LV btn.",
-        .help2 = "Dial L/R toggles ON/OFF.",
+        .help = "Shows a saved image over Live View, for matching a framing.",
+        .help2 = "Left/Right turns it ON or OFF.",
         .works_best_in = DEP_LIVEVIEW,
     },
 #else
@@ -4554,7 +4554,7 @@ struct menu_entry zebra_menus[] = {
         .priv = &transparent_overlay, 
         .update = transparent_overlay_display, 
         .max = 1,
-        .help = "Overlay any image in LiveView. In PLAY mode, press LV btn.",
+        .help = "Shows a saved image over Live View, for matching a framing.",
         .depends_on = DEP_GLOBAL_DRAW,
         .works_best_in = DEP_LIVEVIEW, // it will actually go into LV if it's not
         .children =  (struct menu_entry[]) {
@@ -4579,11 +4579,11 @@ struct menu_entry zebra_menus[] = {
 #ifdef CONFIG_SLIM_MENUS
         .choices = CHOICES("OFF", "ON"),
         .edit_mode = EM_INLINE_ADJUST,
-        .help2 = "Dial L/R toggles ON/OFF.",
+        .help2 = "Left/Right turns it ON or OFF.",
 #else
         .depends_on = DEP_GLOBAL_DRAW,
 #endif
-        .help = "Electronic level indicator in 0.5 degree steps.",
+        .help = "Electronic level, in 0.5-degree steps.",
     },
     #endif
 };

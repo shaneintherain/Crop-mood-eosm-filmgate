@@ -230,7 +230,7 @@ static struct menu_entry cropmarks_menu[] = {
         .edit_mode = EM_INLINE_ADJUST,
         .max = 1,
         .help = "Cropmarks or custom grids for framing.",
-        .help2 = "Dial L/R: OFF, then each available cropmark, wrap to OFF.",
+        .help2 = "Left/Right: OFF, then each crop mark in turn.",
     },
 #else
     {

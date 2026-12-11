@@ -997,7 +997,7 @@ static struct menu_entry debug_menus[] = {
         .name = "Image buffers",
         .update = image_buf_display,
         .icon_type = IT_ALWAYS_ON,
-        .help = "Display the image buffer sizes (LiveView and Craw).",
+        .help = "Display the image buffer sizes (Live View and Craw).",
         //.essential = 0,
     },
 #endif
@@ -1006,7 +1006,7 @@ static struct menu_entry debug_menus[] = {
         .name = "Shutter Count",
         .update = shuttercount_display,
         .icon_type = IT_ALWAYS_ON,
-        .help = "Number of pics taken + number of LiveView actuations",
+        .help = "Number of pics taken + number of Live View actuations",
         //.essential = FOR_MOVIE | FOR_PHOTO,
     },
 #endif
