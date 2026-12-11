@@ -2089,10 +2089,13 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         {
             RAW_H    = 0x2A2 + reg_width;
             RAW_V    = 0x5BD + reg_height;
-            TimerA   = 0x2DB;
-            if (Framerate_24) TimerB = 0x71E;
-            if (Framerate_25) TimerB = 0x6D3;
-            if (Framerate_30) TimerB = 0x6D3;  // 30 Doesn't work, make it 25
+            /* V10: line 746 / 742 clocks (was 732) so whole timers land near the standard rates:
+             * 746 x 1789 = 23.9773 (+54 ppm; was 732 x 1823 = 23.9802, +173 ppm), 742 x 1725 =
+             * 25.0010 (+39 ppm; was 24.9948, -209 ppm).  ~2 % more rolling shutter.  Blanking 7.5 /
+             * 5.9 ms (25 fps ran with 6.4 before).  std_fps_snap leaves these alone. */
+            TimerA   = 0x2E9;
+            if (Framerate_24) TimerB = 0x6FC;
+            if (Framerate_25 || Framerate_30) { TimerA = 0x2E5; TimerB = 0x6BC; }  // 30 doesn't work, make it 25
         }
 
 
@@ -2117,11 +2120,13 @@ static inline uint32_t reg_override_1X1(uint32_t reg, uint32_t old_val)
         {
             RAW_H    = 0x23E + reg_width;
             RAW_V    = 0x671 + reg_height;
-            TimerA   = 0x279;
+            /* V10: 23.976 at a 638-clock line (was 634): 638 x 2092 = 23.9755 (-22 ppm; was 634 x 2105
+             * = 23.9778, +72 ppm), 0.6 % more rolling shutter, 8.8 ms blanking.  25 fps unchanged. */
+            TimerA   = Framerate_25 ? 0x279 : 0x27D;
             /* 23.976: TimerB of dannephoto.  25: TimerB 0x7E2 (32 MHz / (0x27A * 0x7E3) = 25.000),
              * about 370 lines of blanking left; the 1440p readout runs 25 with 278.
              * 29.97 was tried (TimerB 0x693, only ~35 lines of blanking): the LCD shows no image. */
-            TimerB   = 0x838;
+            TimerB   = 0x82B;
             if (Framerate_25) TimerB = 0x7E2;
         }
 
@@ -2518,8 +2523,13 @@ static inline uint32_t reg_override_1X3(uint32_t reg, uint32_t old_val)
         {
             RAW_H         = 0x12E + reg_width;
             RAW_V         = 0x775 + reg_height;             /* 1880 + 29 */
-            TimerA        = 0x1FF;
-            TimerB        = Framerate_25 ? 0x9C3 : 0xA2E;   /* 25.000 / 23.974, as 1x3 Narrow */
+            /* V10 TEST: 23.976 at a 524-clock line: 524 x 2547 = 23.9767 (+29 ppm).  At 512 clocks
+             * std_fps_snap moved B to 2606: 23.9831 (+296 ppm, about a frame every 2.3 minutes
+             * against sound).  A longer 1x3 line failed in 1x3 2.35:1 Highest (V9: lagging preview,
+             * recording stopped), but that preset has 5 ms of blanking; this one keeps 10.4 ms.
+             * 2.3 % more rolling shutter.  25 fps unchanged (512 x 2500, exact). */
+            TimerA        = Framerate_25 ? 0x1FF : 0x20B;
+            TimerB        = Framerate_25 ? 0x9C3 : 0x9F2;
         }
 
         Preview_H     = 1068;
@@ -5914,7 +5924,7 @@ static int slim_line_clocks(void)
         case FILM_RO_28K:                                        /* 1:1 2.8K 2.35:1 */
         case FILM_RO_TALL:                                       /* 1:1 Tall 2880x1270: 2.8K's line */
             return (fps == 1) ? 0x325 + 1 : 0x33D + 1;           /* 23.976 snapped from 0x325 */
-        case FILM_RO_1440: return 0x2DB + 1;
+        case FILM_RO_1440: return (fps == 1 || fps == 2) ? 0x2E5 + 1 : 0x2E9 + 1;   /* V10: 742 / 746 */
         case FILM_RO_1280:
             return (fps == 1) ? 0x23D + 1 : 0x235 + 1;
         case FILM_RO_25K:
@@ -5923,8 +5933,8 @@ static int slim_line_clocks(void)
             return 0x2CB + 1;
         case FILM_RO_1X3:  return 0x207 + 1;                     /* 1x3 2.35:1 Highest (Timer B only) */
         case FILM_RO_1X3N: return 0x1FF + 1;                     /* 1x3 Narrow: as the other narrower 1x3 */
-        case FILM_RO_1X3S: return 0x1FF + 1;                     /* 1x3 Short: the same */
-        case FILM_RO_1620: return 0x279 + 1;                     /* 1:1 4:3 1620p */
+        case FILM_RO_1X3S: return (fps == 1) ? 0x1FF + 1 : 0x20B + 1;  /* 1x3 Short: 524 at 23.976 (V10) */
+        case FILM_RO_1620: return (fps == 1) ? 0x279 + 1 : 0x27D + 1;  /* 1:1 4:3 1620p: 638 at 23.976 (V10) */
         case FILM_RO_SMALL:                                      /* 1:1 Small 1104x1072: Narrow's line */
         case FILM_RO_SMALL43:                                    /* 1:1 Small 4:3 1136x1072: the same */
         case FILM_RO_SMALL14:                                    /* 1:1 Small for 1/4": Small */
