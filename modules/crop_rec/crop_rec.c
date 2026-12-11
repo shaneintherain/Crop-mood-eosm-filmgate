@@ -8540,6 +8540,13 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     }
 
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
+
+    /* V10 test 12: Focus Boxes are tuned for each kind of readout (zebra.c) */
+    {
+        extern int focus_boxes_family;
+        focus_boxes_family = (slim_mode_ui == 1 || CROP_PRESET_MENU == CROP_PRESET_1X3) ? 1
+                           : (slim_mode_ui == 0) ? 2 : 0;
+    }
     slim_photo_track();
 
     /* Powering down: Canon stops Live View and runs the sensor cleaning.  Do none of the Live View

@@ -2530,12 +2530,12 @@ draw_zebra_and_focus( int Z, int F );
 
 #ifdef CONFIG_SLIM_MENUS
 /* V10 Focus Boxes (Focus Assist > Focus Boxes): the film frame is cut into a grid of square cells
- * (about 20 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
+ * (16 across, whatever the frame's size: S8 gets as many as A35), each cell's fine detail is
  * scored from the Live View picture (how sharply its edges change brightness), and each cell
- * that is in focus gets a white box whose size shows how sharp it is: a dot just in focus, a
+ * that is in focus gets a white box whose size shows how sharp it is: small just in focus, a
  * big box for the sharpest (like the Varicam LT).  At most FB_MAXBOX, the sharpest first.  Drawn
  * on ML's overlay, so it shows over HDMI too.  While recording, a lighter pass. */
-#define FB_MAXC 20
+#define FB_MAXC 16      /* V10 test 12: 16 across (was 20), like the Varicam's ~15: bigger cells, steadier scores */
 #define FB_MAXR 14
 #define FB_MAXBOX 30
 
@@ -2543,17 +2543,17 @@ draw_zebra_and_focus( int Z, int F );
  * twice as fine, each measured cell split in four. */
 #define FBD_MAXR (FB_MAXR * 2)
 #define FBD_MAXC (FB_MAXC * 2)
-static uint8_t fb_lvl[FBD_MAXR][FBD_MAXC];  /* box size level drawn in each cell (0 = none, 1 = dot .. 4) */
+static uint8_t fb_lvl[FBD_MAXR][FBD_MAXC];  /* box size level drawn in each cell (0 = none, 1 = small .. 3 = big) */
 static int fb_valid = 0;
 static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;   /* the drawing grid */
 
 static int fb_half_of(int lvl)
 {
+    /* V10 test 12: three sizes, like the Varicam (the dot, the least sure level, blinked most) */
     switch (lvl)
     {
-        case 1:  return 1;                                  /* a dot: just in focus */
-        case 2:  return MAX(fb_cell / 6, 3);
-        case 3:  return MAX(fb_cell * 2 / 7, 5);
+        case 1:  return MAX(fb_cell / 6, 3);                /* just in focus */
+        case 2:  return MAX(fb_cell * 2 / 7, 5);
         default: return MAX(fb_cell * 2 / 5, 7);            /* the sharpest */
     }
 }
@@ -2563,10 +2563,7 @@ static void fb_box(int col, int row, int lvl, int color)
     int cx = fb_x0 + col * fb_cell + fb_cell / 2;
     int cy = fb_y0 + row * fb_cell + fb_cell / 2;
     int half = fb_half_of(lvl);
-    if (lvl == 1)
-        bmp_fill(color, cx - 1, cy - 1, 3, 3);
-    else
-        bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
+    bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
 }
 
 static void focus_boxes_clear(int erase)
@@ -2586,19 +2583,35 @@ static void focus_boxes_clear(int erase)
  * (close to 33%).  So the score says "in focus" whatever the contrast, and a blurred picture scores
  * low everywhere: no boxes when nothing is sharp (V10 test 2 compared each cell with the sharpest
  * one, so some boxes always showed).  Only changes that go the edge's way count, so noise scores
- * low too, and changes smaller than FB_C_MIN are ignored. */
-#define FB_C_MIN    14      /* brightness change (0..255) over three steps that counts as an edge (was 20: fainter detail now counts) */
+ * low too, and changes smaller than the tuning's edge are ignored. */
 #define FB_N_MIN    8       /* edges needed in a cell to judge it */
-#define FB_ON       54      /* score (percent) from which a cell is in focus: a dot (V10 test 5: sharp 55-90, blurred 37-50) */
-#define FB_HYST     3       /* a box changes size only 3 points past the step, and stays down to FB_ON - 3 */
-#define FB_SURE     70      /* sure enough on its own; below this a cell also needs a neighbour scoring FB_ON - 3 */
-static const uint8_t fb_steps[4] = { FB_ON, 60, 67, 75 };  /* dot, small, medium, big */
+#define FB_HYST     3       /* a box changes size only 3 points past the step */
+#define FB_SURE     70      /* sure enough on its own; below this a cell also needs a neighbour still in focus */
+
+/* V10 test 12: tuned for each kind of readout (the Live View picture is cleaner or noisier in each;
+ * the 1:1 formats were the jumpiest).  crop_rec sets focus_boxes_family: 0 = 3x3 (and Canon's own
+ * Live View), 1 = 1x3, 2 = 1:1.  edge: the brightness change (0..255) over three steps that counts
+ * as an edge (was 14 for all); on: the score from which a cell is in focus (was 54, the dot's; V10
+ * test 5: sharp 55-90, blurred 37-50); a box once shown stays until its score drops below off. */
+int focus_boxes_family = 0;
+struct fb_tuning { uint8_t edge, on, off, mid, big; };
+static const struct fb_tuning fb_tunings[3] =
+{
+    { 14, 57, 50, 66, 75 },     /* 3x3 */
+    { 16, 58, 51, 67, 76 },     /* 1x3 */
+    { 18, 60, 52, 68, 77 },     /* 1:1 */
+};
+static int fb_c_min = 14;       /* the current family's edge */
+
+/* V10 test 12: time steadiness, like the Varicam (boxes appear / go in ~0.2 s, then hold still) */
+#define FB_ON_MS    100     /* a cell must be in focus this long before its box appears */
+#define FB_OFF_MS   300     /* and out of focus this long before it goes */
 
 /* one edge test: p0..p3 are four pixels a step apart */
 static inline void fb_edge(int p0, int p1, int p2, int p3, uint32_t * sum_big, uint32_t * sum_all, int * n)
 {
     int s = p3 - p0;
-    if (s < FB_C_MIN && s > -FB_C_MIN) return;
+    if (s < fb_c_min && s > -fb_c_min) return;
     int a = p1 - p0, b = p2 - p1, c = p3 - p2;
     if (s < 0) { a = -a; b = -b; c = -c; s = -s; }
     int big = MAX(MAX(a, b), c);
@@ -2670,6 +2683,13 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     if (was_menu) { focus_boxes_clear(0); was_menu = 0; }   /* the screen was repainted */
     if (t0 < quiet_until) return;
 
+    /* the tuning for this format's readout; another readout: start again */
+    static int last_family = -1;
+    int family = COERCE(focus_boxes_family, 0, 2);
+    if (family != last_family) { focus_boxes_clear(1); last_family = family; }
+    const struct fb_tuning * tu = &fb_tunings[family];
+    fb_c_min = tu->edge;
+
     /* the picture area: the film frame, else the whole Live View area */
     int x1, y1, x2, y2;
     if (!film_canvas_current_rect(&x1, &y1, &x2, &y2))
@@ -2707,7 +2727,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         fb_cell_measure(lvb, pitch, _lx0, _lx1, _ly0, _ly1, d, dv, (bands), &(score), &(n)); \
     } while (0)
 
-    /* about 20 cells across the frame, whatever its size (S8 gets as many as A35) */
+    /* 16 cells across the frame, whatever its size (S8 gets as many as A35) */
     int cols = FB_MAXC;
     int cell = w / cols;
     int rows = h / MAX(cell, 1);
@@ -2737,19 +2757,36 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
 
-    /* Steadier scores (V10 test 11: on a still, sharp frame the boxes danced, from sensor noise,
-     * strongest in the 1:1 modes): each cell's score is averaged over the last few passes, but a
-     * change of 10 points or more (focus moving) is taken at once, so the boxes still follow the
-     * focus ring as quickly.  sm[] keeps the average in 1/8 points. */
+    /* Steadier scores.  V10 test 11: each cell's score is averaged over the last few passes, but a
+     * change of 10 points or more was taken at once (to follow the focus ring), and noise in one
+     * cell often jumps that much: the boxes blinked.  V10 test 12: a big change is taken at once only
+     * when at least two neighbouring cells changed the same way in this pass (turning the focus ring
+     * moves a whole area; noise is one cell at a time).  A cell with too few edges to judge
+     * (score 0) now fades out with the average instead of dropping to 0 at once (cells on the edge
+     * of that count blinked).  sm[] keeps the average in 1/8 points. */
     static uint16_t sm[FB_MAXR][FB_MAXC];
     static uint8_t  sc[FB_MAXR][FB_MAXC];
+    static int8_t   jmp[FB_MAXR][FB_MAXC];      /* this pass: +1 a big rise, -1 a big fall */
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+        {
+            int d8 = rat[r][c] * 8 - (int) sm[r][c];
+            jmp[r][c] = (rat[r][c] && d8 >= 80) ? 1 : (d8 <= -80) ? -1 : 0;
+        }
+    static uint8_t agreed[FB_MAXR][FB_MAXC];    /* this pass: a focus change here (for the timing below) */
     for (int r = 0; r < rows; r++)
     {
         for (int c = 0; c < cols; c++)
         {
             int v8 = rat[r][c] * 8;
             int d8 = v8 - (int) sm[r][c];
-            if (!fb_valid || rat[r][c] == 0 || d8 >= 80 || d8 <= -80)
+            int same = 0;
+            if (jmp[r][c])
+                for (int rr = MAX(r - 1, 0); rr <= MIN(r + 1, rows - 1); rr++)
+                    for (int cc = MAX(c - 1, 0); cc <= MIN(c + 1, cols - 1); cc++)
+                        if ((rr != r || cc != c) && jmp[rr][cc] == jmp[r][c]) same++;
+            agreed[r][c] = (jmp[r][c] && same >= 2);
+            if (!fb_valid || agreed[r][c])
                 sm[r][c] = v8;
             else
                 sm[r][c] = (int) sm[r][c] + d8 / 4;
@@ -2757,11 +2794,13 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         }
     }
 
-    const uint8_t * steps = fb_steps;
+    const uint8_t steps[3] = { tu->on, tu->mid, tu->big };
+    int off = tu->off;
     int sure = FB_SURE;
 
-    /* each cell's size level from its score, with a little hysteresis so a box does not flicker
-     * between two sizes (the level drawn before is the parent's in Boxes II) */
+    /* each cell's size level from its score: 0 below off for a box already shown (on for a new
+     * one), with a little hysteresis so a box does not flicker between two sizes (the level drawn
+     * before is the parent's in Boxes II) */
     if (!fb_valid) memset(fb_lvl, 0, sizeof(fb_lvl));
     static uint8_t prev_lvl[FB_MAXR][FB_MAXC];
     if (!fb_valid) memset(prev_lvl, 0, sizeof(prev_lvl));
@@ -2771,7 +2810,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         for (int c = 0; c < cols; c++)
         {
             int v = sc[r][c], old = prev_lvl[r][c], L = 0;
-            while (L < 4 && v >= steps[L]) L++;
+            while (L < 3 && v >= steps[L]) L++;
+            if (old && L == 0 && v >= off) L = 1;                               /* shown: stays down to off */
             if (old && L == old - 1 && v >= steps[old - 1] - FB_HYST) L = old;  /* going down: 3 below the step */
             if (L == old + 1 && v < steps[old] + FB_HYST && old) L = old;      /* going up: 3 above the step */
             if (L && v < sure)
@@ -2780,12 +2820,27 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                 int ok = 0;
                 for (int rr = MAX(r - 1, 0); rr <= MIN(r + 1, rows - 1) && !ok; rr++)
                     for (int cc = MAX(c - 1, 0); cc <= MIN(c + 1, cols - 1); cc++)
-                        if ((rr != r || cc != c) && sc[rr][cc] >= steps[0] - FB_HYST) { ok = 1; break; }
+                        if ((rr != r || cc != c) && sc[rr][cc] >= off) { ok = 1; break; }
                 if (!ok) L = 0;
             }
             lvl[r][c] = L;
         }
     }
+
+    /* V10 test 12: timing.  A box appears only after its cell has been in focus for FB_ON_MS, and
+     * goes only after FB_OFF_MS out of focus (a size change is drawn at once).  A focus change
+     * agreed by the neighbours (above) skips the wait, so the boxes still follow the focus ring. */
+    static int since[FB_MAXR][FB_MAXC];         /* when the cell last changed between in and out of focus */
+    if (!fb_valid) memset(since, 0, sizeof(since));
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+        {
+            int shown = prev_lvl[r][c] != 0, in = lvl[r][c] != 0;
+            if (in == shown) { since[r][c] = t0; continue; }
+            if (!fb_valid || agreed[r][c]) continue;                    /* take it now */
+            if (t0 - since[r][c] < (in ? FB_ON_MS : FB_OFF_MS))
+                lvl[r][c] = shown ? prev_lvl[r][c] : 0;                 /* not yet */
+        }
 
     /* at most FB_MAXBOX boxes, the sharpest first (a box already shown wins ties) */
     static uint8_t want[FB_MAXR][FB_MAXC];
@@ -2797,7 +2852,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             for (int c = 0; c < cols; c++)
             {
                 if (want[r][c] || !lvl[r][c]) continue;
-                int rank = sc[r][c] + (prev_lvl[r][c] ? FB_HYST : 0);
+                int rank = sc[r][c] + (prev_lvl[r][c] ? FB_HYST : 0) + 1;
                 if (rank > pick_v) { pick_v = rank; pick_r = r; pick_c = c; }
             }
         if (pick_r < 0) break;
@@ -2819,7 +2874,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     else
     {
         /* Boxes II: each in-focus cell is measured again as four quarters, and each quarter that
-         * is sharp itself gets its own (smaller) box; if none is, the sharpest quarter gets a dot */
+         * is sharp itself gets its own (smaller) box; if none is, the sharpest quarter gets the
+         * smallest box (V10 test 12: was a dot) */
         static uint16_t qsm[FBD_MAXR][FBD_MAXC];
         static uint8_t  qv[FBD_MAXR][FBD_MAXC];     /* each quarter's smoothed score, for the 2/3 cut */
         for (int r = 0; r < rows; r++)
@@ -2838,10 +2894,12 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                     FB_MEASURE(gx0 + qc * dcell, gy0 + qr * dcell, dcell, dcell, RECORDING ? 2 : 4, score, n);
                     int v8 = MIN(score, 99) * 8;
                     int d8 = v8 - (int) qsm[qr][qc];
-                    if (!qsm[qr][qc] || score == 0 || d8 >= 80 || d8 <= -80) qsm[qr][qc] = v8;
+                    /* V10 test 12: a big change at once only with the cell's own (agreed) change */
+                    if (!qsm[qr][qc] || agreed[r][c]) qsm[qr][qc] = v8;
                     else qsm[qr][qc] = (int) qsm[qr][qc] + d8 / 4;
                     int v = (qsm[qr][qc] + 4) / 8, old = fb_lvl[qr][qc], L = 0;
-                    while (L < 4 && v >= steps[L]) L++;
+                    while (L < 3 && v >= steps[L]) L++;
+                    if (old && L == 0 && v >= off) L = 1;
                     if (old && L == old - 1 && v >= steps[old - 1] - FB_HYST) L = old;
                     if (L == old + 1 && v < steps[old] + FB_HYST && old) L = old;
                     dl[qr][qc] = L;
