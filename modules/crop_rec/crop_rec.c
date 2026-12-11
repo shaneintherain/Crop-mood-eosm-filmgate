@@ -7988,6 +7988,9 @@ static void slim_cover_task(void *unused)
          * bare picture with the x5 box for 1-2 frames after a 1x3 <-> 1:1 switch even with both
          * buffers painted (V10 slow-motion test).  In movie Live View ML keeps it off anyway. */
         canon_gui_disable_front_buffer();
+        /* V10: no audio meters on the black cover (they were drawn alone on it) */
+        extern void audio_meters_hold(int ms);
+        audio_meters_hold(200);
 
         int now = get_ms_clock();
         int intact = slim_cover_intact();
