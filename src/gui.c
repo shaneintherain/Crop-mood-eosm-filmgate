@@ -28,6 +28,8 @@
 #include <dryos.h>
 #include <property.h>
 #include <bmp.h>
+#include "propvalues.h"
+#include "menu.h"
 #include <config.h>
 #include <consts.h>
 #include <lens.h>
@@ -80,6 +82,21 @@ static void gui_note_button(struct event * event)
     if (event->type != 0 || event->param < 0 || event->param == GMT_OLC_INFO_CHANGED)
         return;
     gui_bare_button_ms = (event->param == GMT_GUICMD_PRESS_BUTTON_SOMETHING) ? get_ms_clock() : 0;
+
+#ifdef CONFIG_KILL_FLICKER
+    /* V10: while Canon handles a button (Up / Down aperture, the dial, the * button), its GUI state
+     * leaves "idle" for a moment; the 10 Hz kill-flicker step (powersave.c) read that as "Canon is
+     * showing a screen of its own" and switched Canon's overlay layer back on: its x5 box and
+     * arrows, "[9640]" and the * icon showed for a frame, then the step cleared the screen and
+     * redrew ML's bars, which went missing for another frame (Atomos capture, V10).  Keep Canon's
+     * layer off for a moment after each button in movie Live View, as after closing a menu. */
+    extern int kill_canon_gui_mode;
+    extern int get_global_draw_setting();
+    extern void idle_kill_flicker_hold(int ms);
+    if (kill_canon_gui_mode == 1 && lv && is_movie_mode() && !gui_menu_shown() &&
+        lv_disp_mode == 0 && lv_dispsize != 10 && !RECORDING && (get_global_draw_setting() & 1))
+        idle_kill_flicker_hold(700);
+#endif
 }
 #else
 int gui_dial_turned_recently(int ms) { return 0; }
