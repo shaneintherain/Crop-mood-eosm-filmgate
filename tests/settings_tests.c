@@ -16,7 +16,7 @@ static int fps_over = 0, tapdisp = 1, crop_preset_fps_reduce = 1, crop_preset_in
            fix_dual_iso_flicker = 1, bit_depth_analog = 1, brighten_lv_method = 0, crop_preset_ar_menu = 4,
            crop_preset_1x1_res_menu = 3, crop_preset_1x3_res_menu = 1, crop_preset_3x3_res_menu = 2,
            crop_preset_fps_menu = 0, SET_button = 1, Half_Shutter = 2, INFO_button = 6, Shutter_rec = 0,
-           Arrows_U_D = 3, more_hacks = 1, Arrows_L_R = 2, main_dial_mode = 0, crop_settings_ver = 0, slim_film_fmt = 0, slim_film_frames = 0;
+           Arrows_U_D = 3, more_hacks = 1, Arrows_L_R = 2, crop_settings_ver = 0, slim_film_fmt = 0, slim_film_frames = 0;
 
 /* ---- real code from crop_rec.c ---- */
 #include "crop_rec_snippets.h"
@@ -27,7 +27,7 @@ static void reset_defaults(void)
     fix_dual_iso_flicker = 1; bit_depth_analog = 1; brighten_lv_method = 0; crop_preset_ar_menu = 4;
     crop_preset_1x1_res_menu = 3; crop_preset_1x3_res_menu = 1; crop_preset_3x3_res_menu = 2;
     crop_preset_fps_menu = 0; SET_button = 1; Half_Shutter = 2; INFO_button = 6; Shutter_rec = 0;
-    Arrows_U_D = 3; more_hacks = 1; Arrows_L_R = 2; main_dial_mode = 0; crop_settings_ver = CROP_SETTINGS_VERSION; slim_film_fmt = 0; slim_film_frames = 0;
+    Arrows_U_D = 3; more_hacks = 1; Arrows_L_R = 2; crop_settings_ver = CROP_SETTINGS_VERSION; slim_film_fmt = 0; slim_film_frames = 0;
 }
 
 int main(void)

@@ -156,8 +156,9 @@ CONFIG_INT("crop.more_hacks",       more_hacks, 1);
 static CONFIG_INT("crop.shutter_init_build", shutter_init_build, 0);
 static CONFIG_INT("crop.shutter_init_day", shutter_init_day, 0);
 static CONFIG_INT("crop.arrows_L_R",       Arrows_L_R, 2); /* Aperture */
-/* V10: Settings > Main Dial: 0 = shutter, 1 = aperture (lenses with contacts) */
-static CONFIG_INT("crop.main_dial",        main_dial_mode, 0);
+/* V10: the main dial: 0 = shutter, 1 = aperture.  No menu row yet: on the camera the dial (and Left /
+ * Right) never reached this module in Live View (Canon took them), see the V10 key log */
+static int main_dial_mode = 0;
 /* Settings version.  Keeps the old key name so existing config files keep their number
  * (the button conversions below must run only once).  See crop_settings_load(). */
 #define CROP_SETTINGS_VERSION 5
@@ -5230,16 +5231,6 @@ static struct menu_entry slim_info_button_menu[] = {
         .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down. OFF: the buttons do nothing.",
     },
     {
-        .name      = "Main Dial",
-        .priv      = &main_dial_mode,
-        .max       = 1,
-        .choices   = CHOICES("Shutter", "Aperture"),
-        .edit_mode = EM_INLINE_ADJUST,
-        .icon_type = IT_DICE,
-        .help      = "What turning the dial changes on the movie Live View screen.",
-        .help2     = "Clockwise: faster shutter / smaller aperture. Aperture: lenses with contacts.",
-    },
-    {
         .name      = "Half-Shutter Record",
         .priv      = &Shutter_rec,
         .max       = 1,
@@ -9918,7 +9909,6 @@ static const struct setting_range crop_settings[] = {
     SETTING(INFO_button,                0,      11,      6),  /* default: Quick Menu */
     SETTING(Shutter_rec,                0,       1,      0),
     SETTING(Arrows_U_D,                 0,       3,      3),
-    SETTING(main_dial_mode,             0,       1,      0),
     SETTING(tapdisp,                    0,       5,      1),
 };
 
