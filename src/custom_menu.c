@@ -21,6 +21,7 @@ static struct menu_entry custom_menu_placeholders[] =
     { .name = "INFO Button",         .placeholder = 1 },
     { .name = "SET Button",          .placeholder = 1 },
     { .name = "Up/Down Button",      .placeholder = 1 },
+    { .name = "Main Dial",           .placeholder = 1 },
     /* exposure, set once */
     { .name = "Shutter Range",       .placeholder = 1 },
     { .name = "Shutter Fine-Tune",   .placeholder = 1 },

@@ -268,6 +268,8 @@ void close_liveview()
 }
 
 static CONFIG_INT("shutter.lock", shutter_lock, 0);
+/* V10 (EOS M): Settings > Main Dial: 0 = changes the shutter, 1 = locked (a bumped dial is undone) */
+static CONFIG_INT("main.dial.lock", main_dial_lock, 0);
 static CONFIG_INT("shutter.lock.value", shutter_lock_value, 0);
 
 #ifdef FEATURE_SHUTTER_LOCK
@@ -318,7 +320,7 @@ static void shutter_lock_step()
         /* V10: a shutter set with the main dial is kept (Canon changes it; ML only sees that the dial
          * was turned, see gui_dial_turned_recently).  Before, the lock put the old shutter back. */
         extern int gui_dial_turned_recently(int ms);
-        if (exposure_menu || (!gui_menu_shown() && gui_dial_turned_recently(1500)))
+        if (exposure_menu || (!main_dial_lock && !gui_menu_shown() && gui_dial_turned_recently(1500)))
             shutter_lock_value = shutter;
         else
 #else
@@ -1086,9 +1088,29 @@ struct menu_entry expo_override_menus[] = {
 };
 #endif
 
+#if defined(CONFIG_SLIM_MENUS) && defined(CONFIG_EOSM)
+/* Canon handles the dial itself; ML can only keep or undo the shutter it set (see shutter_lock_step) */
+static struct menu_entry main_dial_menu[] =
+{
+    {
+        .name      = "Main Dial",
+        .priv      = &main_dial_lock,
+        .max       = 1,
+        .choices   = CHOICES("Shutter", "Locked"),
+        .edit_mode = EM_INLINE_ADJUST,
+        .icon_type = IT_DICE,
+        .help      = "Shutter: the dial changes the shutter speed.",
+        .help2     = "Locked: if the dial is bumped, the shutter goes straight back.",
+    },
+};
+#endif
+
 void movie_tweak_menu_init()
 {
 #ifdef CONFIG_SLIM_MENUS
+#ifdef CONFIG_EOSM
+    menu_add("Settings", main_dial_menu, COUNT(main_dial_menu));
+#endif
     /* Shutter lock not on Expo; keep dial free for shutter every boot. */
     shutter_lock = 0;
 #else
