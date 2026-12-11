@@ -497,20 +497,11 @@ static int slim_handle_arrow_adjust(int mode, int dir)
     }
     if (mode == 2) /* Aperture */
     {
-        if (!lens_info.aperture)
-            return 1;
-        if (dir > 0)
-        {
-            if (lens_info.raw_aperture == lens_info.raw_aperture_max)
-                return 1;
-            aperture_toggle(0, 1);
-        }
-        else
-        {
-            if (lens_info.raw_aperture == lens_info.raw_aperture_min)
-                return 1;
-            aperture_toggle(0, -1);
-        }
+        /* V10: (void*)-1 = stop at the lens's limits (no wrap round), as the arrow-key aperture in
+         * tweaks.c.  The checks against raw_aperture_min / max that were here came before
+         * aperture_toggle's own and could stop it if a lens reports an odd range (suspected: Left /
+         * Right did nothing with the 50mm macro); aperture_toggle copes with that itself */
+        aperture_toggle((void*)-1, dir);
         return 1;
     }
     if (mode == 3) /* ISO */
@@ -9221,6 +9212,13 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
          key == MODULE_KEY_INFO))
         return 0;
 #endif
+
+    /* TEST (V10 Left/Right): show what the module sees.  Remove after the camera test. */
+    if (is_EOSM && lv && !gui_menu_shown() && (key == MODULE_KEY_PRESS_LEFT || key == MODULE_KEY_PRESS_RIGHT))
+        NotifyBox(2000, "%s: setting %d, x%d, display %d, f/%d.%d (%d %d %d)",
+                  key == MODULE_KEY_PRESS_LEFT ? "Left" : "Right", Arrows_L_R, lv_dispsize, lv_disp_mode,
+                  lens_info.aperture / 10, lens_info.aperture % 10,
+                  lens_info.raw_aperture, lens_info.raw_aperture_min, lens_info.raw_aperture_max);
 
     /* Close the touch editor at the REC press itself, before the asynchronous
      * RAW/H.264 recording state flag changes.  gui-common blocks every touch
