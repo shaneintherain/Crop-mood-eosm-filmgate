@@ -394,6 +394,9 @@ static int wait_for_lv_err_msg(int wait) // 1 = msg appeared, 0 = did not appear
 
 void movtweak_step()
 {
+    extern void keylog_flush(void);
+    keylog_flush();     /* TEST (V10 key log) */
+
     #ifdef FEATURE_MOVIE_REC_KEY
     movie_rec_halfshutter_step();
     #endif

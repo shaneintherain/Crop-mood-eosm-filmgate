@@ -63,6 +63,41 @@
 
 struct semaphore * gui_sem;
 
+/* TEST (V10 key log): every button event Canon's GUI task receives, and what ML did with it, is
+ * written to ML/LOGS/KEYS.LOG (first 600 events after power-on; flushed from movtweak_step).
+ * Remove after the test. */
+#include "lens.h"
+#include "fio-ml.h"
+#include "propvalues.h"
+#include "menu.h"
+#define KEYLOG_N 600
+static struct { int t, type, param, arg, res, disp, mode, menu; } keylog[KEYLOG_N];
+static volatile int keylog_count = 0;
+static int keylog_flushed = 0;
+static void keylog_add(struct event * e, int res)
+{
+    if (keylog_count >= KEYLOG_N) return;
+    if (e->type == 0 && (e->param == GMT_OLC_INFO_CHANGED || e->param < 0)) return;
+    if (!lv || gui_menu_shown()) return;     /* Live View presses only */
+    int i = keylog_count;
+    keylog[i].t = get_ms_clock(); keylog[i].type = e->type; keylog[i].param = e->param; keylog[i].arg = e->arg;
+    keylog[i].res = res; keylog[i].disp = lv_dispsize; keylog[i].mode = lv_disp_mode; keylog[i].menu = gui_menu_shown();
+    keylog_count = i + 1;
+}
+void keylog_flush(void)
+{
+    int n = keylog_count;
+    if (n <= keylog_flushed || RECORDING) return;   /* never write while recording */
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/KEYS.LOG");
+    if (!f) return;
+    for (int i = keylog_flushed; i < n; i++)
+        my_fprintf(f, "%d ms  type %d  param 0x%x  arg 0x%x  ML %s  x%d disp %d menu %d\n",
+                   keylog[i].t, keylog[i].type, keylog[i].param, keylog[i].arg,
+                   keylog[i].res ? "passed" : "TOOK", keylog[i].disp, keylog[i].mode, keylog[i].menu);
+    FIO_CloseFile(f);
+    keylog_flushed = n;
+}
+
 // return 0 if you want to block this event
 static int handle_buttons(struct event * event)
 {
@@ -128,13 +163,17 @@ void ml_gui_main_task()
 
             if (event->type == 0)
             {
-                if (handle_buttons(event) == 0) { // ML button/event handler
+                int r = handle_buttons(event);
+                keylog_add(event, r);
+                if (r == 0) { // ML button/event handler
                     continue;
                 }
             }
             else
             {
-                if (handle_other_events(event) == 0) {
+                int r = handle_other_events(event);
+                keylog_add(event, r);
+                if (r == 0) {
                     continue;
                 }
             }
