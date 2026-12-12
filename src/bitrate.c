@@ -522,7 +522,16 @@ bitrate_task( void* unused )
             wait_till_next_second();
             movie_elapsed_time_01s += 10;
             measure_bitrate();
+#ifdef CONFIG_SLIM_MENUS
+            /* H.264 build: no buffer percentage box (tester request).
+             * Canon draws its own REC dot as the recording starts, before its overlay layer is
+             * switched off again, and the pixels stayed below ML's top bar: repaint ML's overlays
+             * once, 1 s and 3 s into the recording, to clear them. */
+            if (movie_elapsed_time_01s == 10 || movie_elapsed_time_01s == 30)
+                redraw();
+#else
             BMP_LOCK( show_mvr_buffer_status(); )
+#endif
             #ifdef FEATURE_REC_INDICATOR
             movie_indicators_show();
             #endif
