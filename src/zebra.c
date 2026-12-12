@@ -2706,6 +2706,13 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     {
         x1 = os.x0; y1 = os.y0; x2 = os.x_max - 1; y2 = os.y_max - 1;
     }
+    else
+    {
+        /* V10: with a Frame Guide, only inside it (a box erased over the see-through bands would
+         * leave a clear hole in them) */
+        extern void film_guide_inner_rows(int * y1, int * y2);
+        film_guide_inner_rows(&y1, &y2);
+    }
     x1 += 4; y1 += 4; x2 -= 4; y2 -= 4;
     int w = x2 - x1, h = y2 - y1;
     if (w < 40 || h < 30) { focus_boxes_clear(1); return; }

@@ -6265,6 +6265,75 @@ static MENU_UPDATE_FUNC(slim_crop_preset_update)
     MENU_SET_ENABLED(1);
 }
 
+/* V10: Frame Guide for the raw formats: see-through bands (core, cropmarks.c film_guide_band)
+ * that show a wider shape inside an Actual, 4:3, 3:2 or 16:9 frame.  The whole frame is still
+ * recorded.  Only the shapes wider than the frame are offered (a 16:9 frame: 1.85:1, 2.35:1). */
+static CONFIG_INT("crop.film_guide", slim_film_guide, 0);     /* 0 Off, 1 16:9, 2 1.85:1, 3 2.35:1 */
+static const char * slim_guide_name[4] = { "Off", "16:9", "1.85:1", "2.35:1" };
+static const int    slim_guide_x1000[4] = { 0, 1778, 1850, 2350 };
+
+/* the current frame's shape (desqueezed width / height, x1000); 0 when a guide does not apply */
+static int slim_guide_frame_x1000(void)
+{
+    int fmt = slim_film_sync();
+    if (fmt < 0) return 0;
+    int i = film_frame_index(fmt, slim_film_frame_get(fmt));
+    const char * f = film_frames[i].frame;
+    if (!(streq(f, "Actual") || streq(f, "4:3") || streq(f, "3:2") || streq(f, "16:9 Crop") || streq(f, "16:9")))
+        return 0;
+    if (film_frames[i].h <= 0) return 0;
+    return film_frame_desq_w(i) * 1000 / film_frames[i].h;
+}
+
+static int slim_guide_allowed(int g, int frame_x1000)
+{
+    return g > 0 && g < 4 && frame_x1000 && slim_guide_x1000[g] > frame_x1000 + 30;
+}
+
+/* the guide shown now: the chosen one, if this frame offers it */
+static int slim_guide_effective(void)
+{
+    int g = COERCE(slim_film_guide, 0, 3);
+    return slim_guide_allowed(g, slim_guide_frame_x1000()) ? g : 0;
+}
+
+/* each band, in 1/10000 of the frame's height */
+static int slim_guide_band(void)
+{
+    int g = slim_guide_effective();
+    int fa = slim_guide_frame_x1000();
+    if (!g || !fa) return 0;
+    return (10000 - 10000 * fa / slim_guide_x1000[g]) / 2;
+}
+
+static MENU_UPDATE_FUNC(slim_film_guide_update)
+{
+    slim_crop_sync_from_backend();
+    int fa = slim_guide_frame_x1000();
+    int any = 0;
+    for (int g = 1; g < 4; g++) any |= slim_guide_allowed(g, fa);
+    if (!any)
+    {
+        MENU_SET_SHIDDEN(1);
+        return;
+    }
+    MENU_SET_VALUE("%s", slim_guide_name[slim_guide_effective()]);
+    MENU_SET_HELP("See-through bands for a wider shape. Not recorded: the whole frame is.");
+}
+
+static MENU_SELECT_FUNC(slim_film_guide_select)
+{
+    slim_crop_sync_from_backend();
+    int fa = slim_guide_frame_x1000();
+    int g = slim_guide_effective();
+    for (int k = 0; k < 4; k++)
+    {
+        g = MOD(g + (delta < 0 ? -1 : 1), 4);
+        if (g == 0 || slim_guide_allowed(g, fa)) break;
+    }
+    slim_film_guide = g;
+}
+
 /* "Aspect Ratio" row = Frame */
 static MENU_UPDATE_FUNC(slim_crop_ar_update)
 {
@@ -6746,6 +6815,17 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
         .help       = "Frame inside the film gate (Actual or a crop).",
+    },
+    {
+        .name       = "Frame Guide",
+        .priv       = &slim_film_guide,
+        .select     = slim_film_guide_select,
+        .update     = slim_film_guide_update,
+        .max        = 3,
+        .choices    = CHOICES("Off", "16:9", "1.85:1", "2.35:1"),
+        .edit_mode  = EM_INLINE_ADJUST,
+        .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
+        .help       = "See-through bands for a wider shape. Not recorded: the whole frame is.",
     },
     {
         .name       = "Preset",
@@ -8540,6 +8620,12 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     }
 
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
+
+    /* V10: the Frame Guide's bands (cropmarks.c) */
+    {
+        extern int film_guide_band;
+        film_guide_band = slim_guide_band();
+    }
 
     /* V10 test 12: Focus Boxes are tuned for each kind of readout (zebra.c) */
     {
