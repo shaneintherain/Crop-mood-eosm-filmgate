@@ -23,6 +23,24 @@ static int crop_dirty = 0; // redraw cropmarks after some time (unit: 0.1s)
 
 static int cropmarks_x = -1;
 static int cropmarks_y = -1;
+
+/* V10: a framing guide inside the raw film frame (crop_rec "Frame Guide": 16:9, 1.85:1 or
+ * 2.35:1 inside an Actual, 4:3 or 16:9 frame): see-through black bands at the top and bottom of
+ * the frame, each film_guide_band / 10000 of the frame's height (0: no guide).  The whole frame is
+ * still recorded; the bands only help framing. */
+int film_guide_band = 0;
+static int cropmarks_mirror_band = 0;
+static int film_guide_rows(int y1, int y2)
+{
+    int b = COERCE(film_guide_band, 0, 4000);
+    return b ? ((y2 - y1 + 1) * b + 5000) / 10000 : 0;
+}
+/* the rows of the frame y1..y2 inside the guide (the whole frame without a guide) */
+void film_guide_inner_rows(int * y1, int * y2)
+{
+    int g = film_guide_rows(*y1, *y2);
+    *y1 += g; *y2 -= g;
+}
 /* the frame the cropmark mirror was last built for (see film_canvas_paint) */
 static int cropmarks_mirror_x = -1;
 static int cropmarks_mirror_y = -1;
@@ -351,16 +369,18 @@ static void cropmarks_draw_frame()
 
 static int cropmarks_last_x = -1;
 static int cropmarks_last_y = -1;
+static int cropmarks_last_band = 0;
 
 static int cropmarks_frame_changed()    /* changed since last call to cropmarks_frame_save */
 {
-    return (cropmarks_last_x != cropmarks_x) || (cropmarks_last_y != cropmarks_y);
+    return (cropmarks_last_x != cropmarks_x) || (cropmarks_last_y != cropmarks_y) || (cropmarks_last_band != film_guide_band);
 }
 
 static void cropmarks_frame_save()
 {
     cropmarks_last_x = cropmarks_x;
     cropmarks_last_y = cropmarks_y;
+    cropmarks_last_band = film_guide_band;
 }
 
 static int should_use_default_cropmarks()
@@ -465,7 +485,8 @@ static int cropmark_cache_get_signature()
         )
         + (hdmi_code + EXT_MONITOR_RCA) * 315 +                     /* force redraw when changing display type (LCD, HDMI, SD) */
         os.x0*811 + os.y0*467 + os.x_ex*571 + os.y_ex*487 +         /* force redraw when bitmap parameters changed */
-        (is_movie_mode() ? 113 : 0) + video_mode_resolution * 8765; /* force redraw when video resolution changed, or when switching between video and photo mode */
+        (is_movie_mode() ? 113 : 0) + video_mode_resolution * 8765 + /* force redraw when video resolution changed, or when switching between video and photo mode */
+        film_guide_band * 7919;                                     /* the framing guide */
     return sig;
 }
 
@@ -582,6 +603,8 @@ static void FAST default_movie_cropmarks()
     /*
         doesn't work with HDMI, please fix that, I don't have it
     */
+    /* the framing guide's bands (only with a film frame) */
+    int band = (cropmarks_x != -1 && cropmarks_y != -1) ? film_guide_rows(crop_y >> 16, crop_y & 0xFFFF) : 0;
     for (y = os.y0; y < MIN(os.y_max+1, BMP_H_PLUS); y++)
     {
         int x1 = (crop_x >> 16);
@@ -590,6 +613,7 @@ static void FAST default_movie_cropmarks()
         int y2 = (crop_y & 0xFFFF);
         
         bool draw = (y < y1 || y > y2);
+        bool in_band = band && !draw && (y < y1 + band || y > y2 - band);
         
         for (x = os.x0; x < os.x_max; x++)
         {
@@ -603,6 +627,10 @@ static void FAST default_movie_cropmarks()
                 int border = (x >= x1 - FILM_LINE_W && x <= x2 + FILM_LINE_W &&
                               y >= y1 - FILM_LINE_W && y <= y2 + FILM_LINE_W);
                 newcolor = border ? COLOR_WHITE : COLOR_BLACK;
+            }
+            else if (in_band)
+            {
+                newcolor = COLOR_TRANSPARENT_BLACK;     /* the framing guide: see-through */
             }
             
             if (newcolor)
@@ -660,6 +688,7 @@ static void FAST default_movie_cropmarks()
 
     cropmarks_mirror_x = crop_x;
     cropmarks_mirror_y = crop_y;
+    cropmarks_mirror_band = film_guide_band;
 }
 
 /* Could film_canvas_paint() paint now?  1 yes, 0 not yet (the crop marks were just moved and
@@ -667,7 +696,7 @@ static void FAST default_movie_cropmarks()
 int film_canvas_ready(void)
 {
     if (cropmarks_x == -1 || cropmarks_y == -1) return -1;
-    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
+    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y || cropmarks_mirror_band != film_guide_band)
         return 0;
     return 1;
 }
@@ -689,6 +718,13 @@ int film_canvas_paint_rect(int x1, int y1, int x2, int y2, int fill_outside)
     }
     /* the picture area: transparent, so Live View shows */
     bmp_fill(COLOR_EMPTY, x1, y1, x2 - x1 + 1, y2 - y1 + 1);
+    /* the framing guide's see-through bands */
+    int band = film_guide_rows(y1, y2);
+    if (band)
+    {
+        bmp_fill(COLOR_TRANSPARENT_BLACK, x1, y1, x2 - x1 + 1, band);
+        bmp_fill(COLOR_TRANSPARENT_BLACK, x1, y2 - band + 1, x2 - x1 + 1, band);
+    }
     /* the frame line exactly as default_movie_cropmarks() draws it: FILM_LINE_W px just outside */
     /* (bmp_draw_rect covers x0 .. x0 + w - 1, like bmp_fill) */
     bmp_draw_rect(COLOR_WHITE, x1 - 1, y1 - 1, x2 - x1 + 3, y2 - y1 + 3);
@@ -714,7 +750,7 @@ int film_canvas_paint(int fill_outside)
     /* Only paint the frame the crop marks are actually showing: the mirror must be built
      * for this very frame (not stale, not about to be rebuilt).  Otherwise the bars painted
      * here could disagree with the ones the crop marks keep up, and leave stray strips. */
-    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
+    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y || cropmarks_mirror_band != film_guide_band)
         return 0;
     int x1, y1, x2, y2;
     film_canvas_current_rect(&x1, &y1, &x2, &y2);
@@ -736,7 +772,7 @@ static void fill_clipped(int color, int ax1, int ay1, int ax2, int ay2, int bx1,
 int film_canvas_restore_area(int x, int y, int w, int h)
 {
     if (cropmarks_x == -1 || cropmarks_y == -1) return 0;
-    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
+    if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y || cropmarks_mirror_band != film_guide_band)
         return 0;
     if (!bmp_vram() || w <= 0 || h <= 0) return 0;
     int x1 = (cropmarks_x >> 16);
@@ -749,6 +785,12 @@ int film_canvas_restore_area(int x, int y, int w, int h)
     bmp_fill(COLOR_BLACK, x, y, w, h);
     fill_clipped(COLOR_WHITE, x, y, ax2, ay2, x1 - FILM_LINE_W, y1 - FILM_LINE_W, x2 + FILM_LINE_W, y2 + FILM_LINE_W);
     fill_clipped(COLOR_EMPTY, x, y, ax2, ay2, x1, y1, x2, y2);
+    int band = film_guide_rows(y1, y2);
+    if (band)
+    {
+        fill_clipped(COLOR_TRANSPARENT_BLACK, x, y, ax2, ay2, x1, y1, x2, y1 + band - 1);
+        fill_clipped(COLOR_TRANSPARENT_BLACK, x, y, ax2, ay2, x1, y2 - band + 1, x2, y2);
+    }
     return 1;
 }
 
