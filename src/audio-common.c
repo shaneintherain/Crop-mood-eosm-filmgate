@@ -908,16 +908,27 @@ static int audio_meters_step( int reconfig_audio )
             BMP_LOCK( draw_meters(); );
         }
 
+        static int was_h264 = 0;
         if(RECORDING)
         {
             reconfig_audio = 0;
+            if (RECORDING_H264) was_h264 = 1;
         }
         else if(!reconfig_audio)
         {
 #if defined(CONFIG_EOSM)
             void PowerMicAmp();
             PowerMicAmp(0);
+            if (was_h264)
+            {
+                /* H.264 build: after Canon's own recording the meters stayed still (Canon shuts
+                 * its sound input down): set the input up again as mlv_snd does for a raw take */
+                SoundDevActiveIn(0);
+                PowerMicAmp(0);
+                audio_configure(1);
+            }
             #endif
+            was_h264 = 0;
             reconfig_audio = 1;
         }
     }
