@@ -861,7 +861,12 @@ void lvinfo_display(int top, int bottom)
                 const int bx = TOTAL_WIDTH - 44, by = top_y, bw = 44, bh = 44;
                 /* Bar rows: black, like the rest of the bar (as in standby).  Below the bar,
                  * where Canon's dot would show: the frame as it is (line + picture). */
-                if (film_canvas_restore_area(bx, by + 32, bw, bh - 32)) { bmp_fill(COLOR_BLACK, bx, by, bw, 32); } else {
+                /* H.264 build: Canon's dot sits further left and lower in H.264 (its left half
+                 * showed under our dot): put the frame back over a wider, taller area below the bar */
+                extern int slim_h264_standard;
+                int rx = slim_h264_standard ? TOTAL_WIDTH - 80 : bx, rw = slim_h264_standard ? 80 : bw;
+                int rh = slim_h264_standard ? 30 : bh - 32;
+                if (film_canvas_restore_area(rx, by + 32, rw, rh)) { bmp_fill(COLOR_BLACK, bx, by, bw, 32); } else {
                 bmp_fill(COLOR_BLACK, bx, by, bw, bh);
                 /* The block can cut through the white frame line: find where the line
                  * enters the block (left side and bottom side, checked at three points

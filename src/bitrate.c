@@ -539,6 +539,9 @@ bitrate_task( void* unused )
              * once, 1 s and 3 s into the recording, to clear them. */
             if (movie_elapsed_time_01s == 10 || movie_elapsed_time_01s == 30)
                 redraw();
+            /* the buffer warning counts down here (the box did it): while it is set the audio
+             * meters are not drawn, and without the count-down they stayed frozen */
+            if (warning) warning--;
 #else
             BMP_LOCK( show_mvr_buffer_status(); )
 #endif
