@@ -3665,8 +3665,11 @@ static int spotmeter_slim_read(int xcb, int ycb, int * stops100, int * clip)
     return 1;
 }
 
+extern int slim_h264_standard;     /* propvalues.c, set by crop_rec */
 static void spotmeter_slim_step(void)
 {
+    /* H.264 standard: no raw signal to read (the row is hidden too) */
+    if (slim_h264_standard) { if (!gui_menu_shown()) spotmeter_slim_hide(); return; }
     if (gui_menu_shown() || !lv || !get_global_draw() || lv_dispsize == 10 || digic_zoom_overlay_enabled())
     {
         if (!gui_menu_shown()) spotmeter_slim_hide(); else sm_drawn = 0;   /* a menu repaints the screen */
@@ -6082,6 +6085,12 @@ livev_hipriority_task( void* unused )
             if (monitoring_enabled(waveform_draw)) raw_needed = 1;                               /* slim waveform uses raw scan */
 #endif
             if (spotmeter_draw && spotmeter_formula == 3) raw_needed = 1;   /* spotmeter, units: raw */
+#ifdef CONFIG_SLIM_MENUS
+            extern int slim_h264_standard;
+            /* H.264 standard: the tools measure Canon's picture (what H.264 records), not the raw
+             * signal: the histogram, waveform and zebras use their picture-based versions */
+            if (slim_h264_standard) raw_needed = 0;
+#endif
         }
 
         if (!raw_flag && raw_needed)

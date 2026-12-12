@@ -8847,7 +8847,8 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     /* V10 test 12: Focus Boxes are tuned for each kind of readout (zebra.c) */
     {
         extern int focus_boxes_family;
-        focus_boxes_family = (slim_mode_ui == 1 || CROP_PRESET_MENU == CROP_PRESET_1X3) ? 1
+        focus_boxes_family = slim_canon ? 0     /* H.264: Canon's own 1080p Live View (3x3) */
+                           : (slim_mode_ui == 1 || CROP_PRESET_MENU == CROP_PRESET_1X3) ? 1
                            : (slim_mode_ui == 0) ? 2 : 0;
     }
     slim_photo_track();

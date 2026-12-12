@@ -5785,16 +5785,21 @@ static void slim_h264_rows_visibility(void)
 {
     for (struct menu * menu = menus; menu; menu = menu->next)
     {
-        if (!streq(menu->name, "Movie"))
+        int movie = streq(menu->name, "Movie"), overlay = streq(menu->name, "Overlay");
+        if (!movie && !overlay)
             continue;
         for (struct menu_entry * e = menu->children; e; e = e->next)
         {
             if (MENU_IS_PLACEHOLDER(e) || !e->name)
                 continue;
-            if (streq(e->name, "Kill Global Draw") || streq(e->name, "Timecode In"))
+            /* V10 rename: Kill Global Draw -> Hide Overlays in REC; Timecode In -> Timecode */
+            if (movie && (streq(e->name, "Hide Overlays in REC") || streq(e->name, "Timecode")))
                 e->shidden = slim_h264_standard;
-            else if (streq(e->name, "Guide Opacity"))
+            else if (movie && streq(e->name, "Guide Opacity"))
                 e->shidden = !slim_h264_standard;
+            /* the Spot Meter reads raw stops: there is no raw signal in H.264 */
+            else if (overlay && streq(e->name, "Spot Meter"))
+                e->shidden = slim_h264_standard;
         }
     }
 }
