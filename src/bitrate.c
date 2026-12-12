@@ -323,6 +323,16 @@ static LVINFO_UPDATE_FUNC(time_indicator_update)
     int time_4gb = movie_elapsed_time_01s * (4 * 1024 * 1024 / 32 - movie_bytes_written_32k) / movie_bytes_written_32k / 10;
 
     // what to display
+#ifdef CONFIG_SLIM_MENUS
+    /* H.264 build: the time recorded, like the raw recordings (the time left until 4 GB went
+     * negative past 4 GB, and was nonsense before the first bytes were counted) */
+    {
+        int t = MAX(movie_elapsed_time_01s / 10, 0);
+        snprintf(buffer, sizeof(buffer), "%d:%02d", t / 60, t % 60);
+        item->color_fg = COLOR_WHITE;
+        return;
+    }
+#endif
     int dispvalue = time_indicator == 1 ? movie_elapsed_time_01s / 10:
                     time_indicator == 2 ? time_cardfill :
                     time_indicator == 3 ? MIN(time_4gb, time_cardfill)

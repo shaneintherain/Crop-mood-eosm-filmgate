@@ -785,7 +785,27 @@ static void fill_clipped(int color, int ax1, int ay1, int ax2, int ay2, int bx1,
 
 int film_canvas_restore_area(int x, int y, int w, int h)
 {
-    if (film_mask_style) return 0;  /* framing guide: the caller's own fallback is fine */
+    if (film_mask_style)
+    {
+        /* framing guide (H.264): put back what the guide draws there: black outside Canon's
+         * picture, the guide's mask over the picture outside the frame, clear inside the frame
+         * (H.264 build: the REC dot's cover reached below the top bar in black) */
+        if (!bmp_vram() || w <= 0 || h <= 0) return 0;
+        int px1, py1, px2, py2;
+        canon_picture_rect(&px1, &py1, &px2, &py2);
+        int ax2 = x + w - 1, ay2 = y + h - 1;
+        bmp_fill(COLOR_BLACK, x, y, w, h);
+        if (cropmarks_x != -1 && cropmarks_y != -1)
+        {
+            fill_clipped(FILM_MASK_COLOR, x, y, ax2, ay2, px1, py1, px2, py2);
+            fill_clipped(COLOR_EMPTY, x, y, ax2, ay2,
+                         MAX(cropmarks_x >> 16, px1), MAX(cropmarks_y >> 16, py1),
+                         MIN(cropmarks_x & 0xFFFF, px2), MIN(cropmarks_y & 0xFFFF, py2));
+        }
+        else
+            fill_clipped(COLOR_EMPTY, x, y, ax2, ay2, px1, py1, px2, py2);
+        return 1;
+    }
     if (cropmarks_x == -1 || cropmarks_y == -1) return 0;
     if (cropmark_cache_dirty || cropmarks_x != cropmarks_mirror_x || cropmarks_y != cropmarks_mirror_y)
         return 0;
