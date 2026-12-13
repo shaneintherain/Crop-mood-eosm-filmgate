@@ -5241,7 +5241,7 @@ static struct menu_entry slim_info_button_menu[] = {
         .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down. OFF: the buttons do nothing.",
     },
     {
-        .name      = "Half-Shutter Record",
+        .name      = "Half-Shutter / * Record",   /* the * button reports a half-press too */
         .priv      = &Shutter_rec,
         .max       = 1,
         .choices   = CHOICES("OFF", "Half-Press"),
