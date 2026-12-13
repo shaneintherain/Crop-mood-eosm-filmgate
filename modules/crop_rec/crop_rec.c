@@ -6317,21 +6317,36 @@ static int slim_guide_any(void)
     return any;
 }
 
+/* V10 test pass: in S16 Actual, 16mm Actual and S8 Actual the row was shown (by the polling
+ * task) but read OFF and could not be changed: the menu worked out the frame after its own
+ * menu sync, the polling task without it, and they did not agree.  The menu now uses the
+ * frame shape the polling task last found (the one the row's visibility and the bands use). */
+static volatile int slim_guide_fa_polled = 0;
+
+static int slim_guide_effective_polled(void)
+{
+    int g = COERCE(slim_film_guide, 0, 3);
+    return slim_guide_allowed(g, slim_guide_fa_polled) ? g : 0;
+}
+
 static MENU_UPDATE_FUNC(slim_film_guide_update)
 {
-    slim_crop_sync_from_backend();
     /* V10 test: hiding the row from here left it hidden for good once a crop frame was used (a
      * hidden row is not updated any more, so nothing showed it again); the polling task now shows
      * and hides it (crop_rec_polling_cbr) */
-    MENU_SET_VALUE("%s", slim_guide_name[slim_guide_effective()]);
+    MENU_SET_VALUE("%s", slim_guide_name[slim_guide_effective_polled()]);
+    /* V10 test pass: the real cause of "OFF and cannot be changed": the Slim menu locks a row whose
+     * value reads as disabled (a non-ON/OFF row at 0), so once set to OFF it could not be turned on
+     * again (Chart Tour and the preset rows say ENABLED for the same reason) */
+    MENU_SET_ENABLED(1);
     MENU_SET_HELP("See-through bands for a wider shape. Not recorded: the whole frame is.");
 }
 
 static MENU_SELECT_FUNC(slim_film_guide_select)
 {
-    slim_crop_sync_from_backend();
-    int fa = slim_guide_frame_x1000();
-    int g = slim_guide_effective();
+    int fa = slim_guide_fa_polled;
+    if (!fa) return;                /* no frame shape yet: keep the choice as it is */
+    int g = slim_guide_effective_polled();
     for (int k = 0; k < 4; k++)
     {
         g = MOD(g + (delta < 0 ? -1 : 1), 4);
@@ -8635,6 +8650,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     /* V10: the Frame Guide's bands (cropmarks.c), and its row shown only for frames that offer one */
     {
         extern int film_guide_band;
+        slim_guide_fa_polled = slim_guide_frame_x1000();
         film_guide_band = slim_guide_band();
         slim_frame_guide_menu[0].shidden = !slim_guide_any();
     }
@@ -10318,6 +10334,7 @@ MODULE_CONFIGS_START()
     MODULE_CONFIG(crop_preset_fps_reduce)
     MODULE_CONFIG(slim_film_fmt)
     MODULE_CONFIG(slim_film_frames)
+    MODULE_CONFIG(slim_film_guide)     /* V10 Frame Guide */
     MODULE_CONFIG(fix_dual_iso_flicker)
     MODULE_CONFIG(brighten_lv_method)
     MODULE_CONFIG(Half_Shutter)
