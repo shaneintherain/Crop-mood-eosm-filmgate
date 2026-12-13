@@ -6268,8 +6268,8 @@ static MENU_UPDATE_FUNC(slim_crop_preset_update)
 /* V10: Frame Guide for the raw formats: see-through bands (core, cropmarks.c film_guide_band)
  * that show a wider shape inside an Actual, 4:3, 3:2 or 16:9 frame.  The whole frame is still
  * recorded.  Only the shapes wider than the frame are offered (a 16:9 frame: 1.85:1, 2.35:1). */
-static CONFIG_INT("crop.film_guide", slim_film_guide, 0);     /* 0 Off, 1 16:9, 2 1.85:1, 3 2.35:1 */
-static const char * slim_guide_name[4] = { "Off", "16:9", "1.85:1", "2.35:1" };
+static CONFIG_INT("crop.film_guide", slim_film_guide, 0);     /* 0 OFF, 1 16:9, 2 1.85:1, 3 2.35:1 */
+static const char * slim_guide_name[4] = { "OFF", "16:9", "1.85:1", "2.35:1" };
 static const int    slim_guide_x1000[4] = { 0, 1778, 1850, 2350 };
 
 /* the current frame's shape (desqueezed width / height, x1000); 0 when a guide does not apply */
@@ -6795,7 +6795,7 @@ static struct menu_entry slim_frame_guide_menu[] =
         .select     = slim_film_guide_select,
         .update     = slim_film_guide_update,
         .max        = 3,
-        .choices    = CHOICES("Off", "16:9", "1.85:1", "2.35:1"),
+        .choices    = CHOICES("OFF", "16:9", "1.85:1", "2.35:1"),
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
         .help       = "See-through bands for a wider shape. Not recorded: the whole frame is.",
