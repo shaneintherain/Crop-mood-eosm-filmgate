@@ -21,8 +21,8 @@ static struct menu_entry custom_menu_placeholders[] =
     { .name = "SET Button",          .placeholder = 1 },
     { .name = "Half-Shutter / * Record", .placeholder = 1 },
     /* screen */
-    { .name = "REC Border",          .placeholder = 1 },
     { .name = "Screen Layout",       .placeholder = 1 },
+    { .name = "REC Border",          .placeholder = 1 },
     { .name = "HDMI Output",         .placeholder = 1 },
     { .name = "HDMI Resolution",     .placeholder = 1 },
     { .name = "Speed Boost",         .placeholder = 1 },

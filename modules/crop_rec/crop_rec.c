@@ -6780,6 +6780,22 @@ static void *crop_rec_touch_exports[] __attribute__((used)) = {
     (void *)&crop_rec_lv_transition_diag,
 };
 
+/* V10: Frame Guide sits on the Monitoring page, after Spot Meter (user) */
+static struct menu_entry slim_frame_guide_menu[] =
+{
+    {
+        .name       = "Frame Guide",
+        .priv       = &slim_film_guide,
+        .select     = slim_film_guide_select,
+        .update     = slim_film_guide_update,
+        .max        = 3,
+        .choices    = CHOICES("Off", "16:9", "1.85:1", "2.35:1"),
+        .edit_mode  = EM_INLINE_ADJUST,
+        .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
+        .help       = "See-through bands for a wider shape. Not recorded: the whole frame is.",
+    },
+};
+
 static struct menu_entry crop_rec_menu_eosm[] =
 {
     {
@@ -6815,17 +6831,6 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
         .help       = "Frame inside the film gate (Actual or a crop).",
-    },
-    {
-        .name       = "Frame Guide",
-        .priv       = &slim_film_guide,
-        .select     = slim_film_guide_select,
-        .update     = slim_film_guide_update,
-        .max        = 3,
-        .choices    = CHOICES("Off", "16:9", "1.85:1", "2.35:1"),
-        .edit_mode  = EM_INLINE_ADJUST,
-        .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "See-through bands for a wider shape. Not recorded: the whole frame is.",
     },
     {
         .name       = "Preset",
@@ -10257,6 +10262,8 @@ static unsigned int crop_rec_init()
 
         /* Flat Movie-page crop settings (no Crop Mode submenu / Customize Buttons). */
         menu_add("Movie", crop_rec_menu_eosm, COUNT(crop_rec_menu_eosm));
+        menu_add("Overlay", slim_frame_guide_menu, COUNT(slim_frame_guide_menu));
+        menu_move_entry_after("Overlay", "Frame Guide", "Spot Meter");
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         /* V10: no Max Boost row: more_hacks is set to 1 above on every start, so the row was not a real choice */
