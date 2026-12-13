@@ -6275,9 +6275,11 @@ static const int    slim_guide_x1000[4] = { 0, 1778, 1850, 2350 };
 /* the current frame's shape (desqueezed width / height, x1000); 0 when a guide does not apply */
 static int slim_guide_frame_x1000(void)
 {
-    int fmt = slim_film_sync();
+    /* read only (also called from the polling task): like slim_film_sync, without its repairs */
+    int frame;
+    int fmt = film_pick(slim_film_menu_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
     if (fmt < 0) return 0;
-    int i = film_frame_index(fmt, slim_film_frame_get(fmt));
+    int i = film_frame_index(fmt, frame);
     const char * f = film_frames[i].frame;
     if (!(streq(f, "Actual") || streq(f, "4:3") || streq(f, "3:2") || streq(f, "16:9 Crop") || streq(f, "16:9")))
         return 0;
@@ -6306,17 +6308,21 @@ static int slim_guide_band(void)
     return (10000 - 10000 * fa / slim_guide_x1000[g]) / 2;
 }
 
-static MENU_UPDATE_FUNC(slim_film_guide_update)
+/* does this frame offer any guide? (the row is shown only then) */
+static int slim_guide_any(void)
 {
-    slim_crop_sync_from_backend();
     int fa = slim_guide_frame_x1000();
     int any = 0;
     for (int g = 1; g < 4; g++) any |= slim_guide_allowed(g, fa);
-    if (!any)
-    {
-        MENU_SET_SHIDDEN(1);
-        return;
-    }
+    return any;
+}
+
+static MENU_UPDATE_FUNC(slim_film_guide_update)
+{
+    slim_crop_sync_from_backend();
+    /* V10 test: hiding the row from here left it hidden for good once a crop frame was used (a
+     * hidden row is not updated any more, so nothing showed it again); the polling task now shows
+     * and hides it (crop_rec_polling_cbr) */
     MENU_SET_VALUE("%s", slim_guide_name[slim_guide_effective()]);
     MENU_SET_HELP("See-through bands for a wider shape. Not recorded: the whole frame is.");
 }
@@ -8626,10 +8632,11 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
 
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
 
-    /* V10: the Frame Guide's bands (cropmarks.c) */
+    /* V10: the Frame Guide's bands (cropmarks.c), and its row shown only for frames that offer one */
     {
         extern int film_guide_band;
         film_guide_band = slim_guide_band();
+        slim_frame_guide_menu[0].shidden = !slim_guide_any();
     }
 
     /* V10 test 12: Focus Boxes are tuned for each kind of readout (zebra.c) */
