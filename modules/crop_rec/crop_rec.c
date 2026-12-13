@@ -6335,6 +6335,10 @@ static MENU_UPDATE_FUNC(slim_film_guide_update)
      * hidden row is not updated any more, so nothing showed it again); the polling task now shows
      * and hides it (crop_rec_polling_cbr) */
     MENU_SET_VALUE("%s", slim_guide_name[slim_guide_effective_polled()]);
+    /* V10 test pass: the real cause of "OFF and cannot be changed": the Slim menu locks a row whose
+     * value reads as disabled (a non-ON/OFF row at 0), so once set to OFF it could not be turned on
+     * again (Chart Tour and the preset rows say ENABLED for the same reason) */
+    MENU_SET_ENABLED(1);
     MENU_SET_HELP("See-through bands for a wider shape. Not recorded: the whole frame is.");
 }
 
