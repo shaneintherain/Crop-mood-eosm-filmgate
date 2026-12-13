@@ -5241,7 +5241,7 @@ static struct menu_entry slim_info_button_menu[] = {
         .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down. OFF: the buttons do nothing.",
     },
     {
-        .name      = "Half-Shutter Record",
+        .name      = "Half-Shutter / * Record",   /* the * button reports a half-press too */
         .priv      = &Shutter_rec,
         .max       = 1,
         .choices   = CHOICES("OFF", "Half-Press"),
@@ -6268,16 +6268,18 @@ static MENU_UPDATE_FUNC(slim_crop_preset_update)
 /* V10: Frame Guide for the raw formats: see-through bands (core, cropmarks.c film_guide_band)
  * that show a wider shape inside an Actual, 4:3, 3:2 or 16:9 frame.  The whole frame is still
  * recorded.  Only the shapes wider than the frame are offered (a 16:9 frame: 1.85:1, 2.35:1). */
-static CONFIG_INT("crop.film_guide", slim_film_guide, 0);     /* 0 Off, 1 16:9, 2 1.85:1, 3 2.35:1 */
-static const char * slim_guide_name[4] = { "Off", "16:9", "1.85:1", "2.35:1" };
+static CONFIG_INT("crop.film_guide", slim_film_guide, 0);     /* 0 OFF, 1 16:9, 2 1.85:1, 3 2.35:1 */
+static const char * slim_guide_name[4] = { "OFF", "16:9", "1.85:1", "2.35:1" };
 static const int    slim_guide_x1000[4] = { 0, 1778, 1850, 2350 };
 
 /* the current frame's shape (desqueezed width / height, x1000); 0 when a guide does not apply */
 static int slim_guide_frame_x1000(void)
 {
-    int fmt = slim_film_sync();
+    /* read only (also called from the polling task): like slim_film_sync, without its repairs */
+    int frame;
+    int fmt = film_pick(slim_film_menu_readout(), slim_film_fmt, slim_film_frame_get(slim_film_fmt), &frame);
     if (fmt < 0) return 0;
-    int i = film_frame_index(fmt, slim_film_frame_get(fmt));
+    int i = film_frame_index(fmt, frame);
     const char * f = film_frames[i].frame;
     if (!(streq(f, "Actual") || streq(f, "4:3") || streq(f, "3:2") || streq(f, "16:9 Crop") || streq(f, "16:9")))
         return 0;
@@ -6306,17 +6308,21 @@ static int slim_guide_band(void)
     return (10000 - 10000 * fa / slim_guide_x1000[g]) / 2;
 }
 
-static MENU_UPDATE_FUNC(slim_film_guide_update)
+/* does this frame offer any guide? (the row is shown only then) */
+static int slim_guide_any(void)
 {
-    slim_crop_sync_from_backend();
     int fa = slim_guide_frame_x1000();
     int any = 0;
     for (int g = 1; g < 4; g++) any |= slim_guide_allowed(g, fa);
-    if (!any)
-    {
-        MENU_SET_SHIDDEN(1);
-        return;
-    }
+    return any;
+}
+
+static MENU_UPDATE_FUNC(slim_film_guide_update)
+{
+    slim_crop_sync_from_backend();
+    /* V10 test: hiding the row from here left it hidden for good once a crop frame was used (a
+     * hidden row is not updated any more, so nothing showed it again); the polling task now shows
+     * and hides it (crop_rec_polling_cbr) */
     MENU_SET_VALUE("%s", slim_guide_name[slim_guide_effective()]);
     MENU_SET_HELP("See-through bands for a wider shape. Not recorded: the whole frame is.");
 }
@@ -6780,6 +6786,22 @@ static void *crop_rec_touch_exports[] __attribute__((used)) = {
     (void *)&crop_rec_lv_transition_diag,
 };
 
+/* V10: Frame Guide sits on the Monitoring page, after Spot Meter (user) */
+static struct menu_entry slim_frame_guide_menu[] =
+{
+    {
+        .name       = "Frame Guide",
+        .priv       = &slim_film_guide,
+        .select     = slim_film_guide_select,
+        .update     = slim_film_guide_update,
+        .max        = 3,
+        .choices    = CHOICES("OFF", "16:9", "1.85:1", "2.35:1"),
+        .edit_mode  = EM_INLINE_ADJUST,
+        .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
+        .help       = "See-through bands for a wider shape. Not recorded: the whole frame is.",
+    },
+};
+
 static struct menu_entry crop_rec_menu_eosm[] =
 {
     {
@@ -6815,17 +6837,6 @@ static struct menu_entry crop_rec_menu_eosm[] =
         .edit_mode  = EM_INLINE_ADJUST,
         .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
         .help       = "Frame inside the film gate (Actual or a crop).",
-    },
-    {
-        .name       = "Frame Guide",
-        .priv       = &slim_film_guide,
-        .select     = slim_film_guide_select,
-        .update     = slim_film_guide_update,
-        .max        = 3,
-        .choices    = CHOICES("Off", "16:9", "1.85:1", "2.35:1"),
-        .edit_mode  = EM_INLINE_ADJUST,
-        .depends_on = DEP_LIVEVIEW | DEP_MOVIE_MODE,
-        .help       = "See-through bands for a wider shape. Not recorded: the whole frame is.",
     },
     {
         .name       = "Preset",
@@ -8621,10 +8632,11 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
 
     ratefix_poll();         /* V10: the half-rate preview on the 1072-row readouts */
 
-    /* V10: the Frame Guide's bands (cropmarks.c) */
+    /* V10: the Frame Guide's bands (cropmarks.c), and its row shown only for frames that offer one */
     {
         extern int film_guide_band;
         film_guide_band = slim_guide_band();
+        slim_frame_guide_menu[0].shidden = !slim_guide_any();
     }
 
     /* V10 test 12: Focus Boxes are tuned for each kind of readout (zebra.c) */
@@ -10257,6 +10269,8 @@ static unsigned int crop_rec_init()
 
         /* Flat Movie-page crop settings (no Crop Mode submenu / Customize Buttons). */
         menu_add("Movie", crop_rec_menu_eosm, COUNT(crop_rec_menu_eosm));
+        menu_add("Overlay", slim_frame_guide_menu, COUNT(slim_frame_guide_menu));
+        menu_move_entry_after("Overlay", "Frame Guide", "Spot Meter");
         menu_add("Settings", expo_shutter_range_eosm, COUNT(expo_shutter_range_eosm));   /* set once */
         menu_add("Settings", slim_info_button_menu, COUNT(slim_info_button_menu));
         /* V10: no Max Boost row: more_hacks is set to 1 above on every start, so the row was not a real choice */

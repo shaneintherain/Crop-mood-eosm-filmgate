@@ -2434,6 +2434,10 @@ void bv_auto_update()
 {
     //~ take_semaphore(bv_sem, 0);
     
+#ifdef CONFIG_SLIM_MENUS
+    /* V10: Unlocked Exposure is always on (its row is hidden); a saved OFF is switched back on */
+    if (!bv_auto) bv_auto = 1;
+#endif
     if (!bv_auto) return;
     //~ take_semaphore(lens_sem, 0);
     if (bv_auto_should_enable()) bv_enable();

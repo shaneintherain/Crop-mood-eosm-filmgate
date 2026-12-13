@@ -1543,7 +1543,8 @@ menu_update_placeholder(struct menu * menu, struct menu_entry * new_entry)
                 streq(new_entry->name, "HDMI Resolution") ||
                 streq(new_entry->name, "Speed Boost") ||
                 streq(new_entry->name, "Max Boost") ||
-                streq(new_entry->name, "Card Benchmark"))
+                streq(new_entry->name, "Card Benchmark") ||
+                streq(new_entry->name, "Unlocked Exposure"))    /* V10: always on (lens.c) */
                 entry->shidden = 1;
 #endif
             new_entry->shidden = 1;
