@@ -10334,6 +10334,7 @@ MODULE_CONFIGS_START()
     MODULE_CONFIG(crop_preset_fps_reduce)
     MODULE_CONFIG(slim_film_fmt)
     MODULE_CONFIG(slim_film_frames)
+    MODULE_CONFIG(slim_film_guide)     /* V10 Frame Guide */
     MODULE_CONFIG(fix_dual_iso_flicker)
     MODULE_CONFIG(brighten_lv_method)
     MODULE_CONFIG(Half_Shutter)
