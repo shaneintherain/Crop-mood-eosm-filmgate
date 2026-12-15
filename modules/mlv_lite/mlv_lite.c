@@ -1081,6 +1081,7 @@ static void status_area_restore(int x, int y, int w, int h)
 #define REC_BORDER_W 4
 static int rec_border_drawn;
 static void rec_border_repaint(void);
+static void overlay_bars_restore(void);     /* V10, defined further down */
 
 static int film_bars_missing(int full)
 {
