@@ -3034,9 +3034,20 @@ static void film_side_bars_fill(void)
     if (!film_frame_rect(&x, &y, &w, &h))
         return;
     int xa = ext_monitor_hdmi ? BMP_W_MINUS : 0, xp = ext_monitor_hdmi ? BMP_W_PLUS : 720;
-    int fx1 = COERCE(x - FILM_LINE_W, xa, xp), fx2 = COERCE(x + w + FILM_LINE_W, xa, xp);
+    /* 4 px clear of the frame: its white line stays (V10 test: S16 lost the line's right edge) */
+    int fx1 = COERCE(x - 4, xa, xp), fx2 = COERCE(x + w + 4, xa, xp);
     if (fx1 > xa) bmp_fill(COLOR_BLACK, xa, y, fx1 - xa, h);
     if (xp > fx2) bmp_fill(COLOR_BLACK, fx2, y, xp - fx2, h);
+    /* HDMI: the margin outside the overlay area, full height (nothing of ours is drawn there but
+     * the REC border; the junk also showed level with the info bars) */
+    if (ext_monitor_hdmi)
+    {
+        int ya = BMP_H_MINUS, yp = BMP_H_PLUS;
+        if (os.x0 > xa)     bmp_fill(COLOR_BLACK, xa, ya, os.x0 - xa, yp - ya);
+        if (xp > os.x_max)  bmp_fill(COLOR_BLACK, os.x_max, ya, xp - os.x_max, yp - ya);
+        if (os.y0 > ya)     bmp_fill(COLOR_BLACK, xa, ya, xp - xa, os.y0 - ya);
+        if (yp > os.y_max)  bmp_fill(COLOR_BLACK, xa, os.y_max, xp - xa, yp - os.y_max);
+    }
     rec_border_repaint();
 }
 

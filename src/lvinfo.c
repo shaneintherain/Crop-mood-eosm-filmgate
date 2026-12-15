@@ -858,7 +858,11 @@ void lvinfo_display(int top, int bottom)
              * Cover it with a small solid block so only one dot is visible. */
             if (RECORDING)
             {
-                const int bx = TOTAL_WIDTH - 44, by = top_y, bw = 44, bh = 44;
+                /* V10: over HDMI Canon's dot sits further right, past our 720-wide layout
+                 * (a second dot showed while recording): there the block reaches the overlay's
+                 * right edge */
+                const int bx = TOTAL_WIDTH - 44, by = top_y, bh = 44;
+                const int bw = (EXT_MONITOR_CONNECTED && os.x_max > TOTAL_WIDTH) ? os.x_max - bx : 44;
                 /* Bar rows: black, like the rest of the bar (as in standby).  Below the bar,
                  * where Canon's dot would show: the frame as it is (line + picture). */
                 if (film_canvas_restore_area(bx, by + 32, bw, bh - 32)) { bmp_fill(COLOR_BLACK, bx, by, bw, 32); } else {
