@@ -5237,7 +5237,7 @@ static struct menu_entry slim_info_button_menu[] = {
         .choices   = CHOICES("OFF", "Shutter", "Aperture", "ISO"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "What Up/Down adjust on the movie Live View screen (not while recording).",
+        .help      = "What Up/Down adjust on the movie Live View screen. While recording they do nothing.",
         .help2     = "Shutter: faster/slower. Aperture: open/close. ISO: up/down. OFF: the buttons do nothing.",
     },
     {
@@ -9528,6 +9528,14 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
 
             /* x10 (SET): the arrows do nothing (Canon's opened its settings screens) */
             if (lv_dispsize == 10 && !RECORDING && slim_x10_freeze(key))
+                return 0;
+
+            /* V10: while recording (x1), Up/Down do nothing.  Exposure cannot change mid-take (Speed
+             * Boost Max pauses Canon's exposure task while recording), and passed on to Canon the
+             * keys only made it redraw its own screen: the frame bars were wiped (junk beyond the
+             * picture in 2/3" on HDMI), and Canon's REC dot and x5 box flashed */
+            if (is_EOSM && RECORDING && lv_dispsize == 1 && lv_disp_mode == 0 &&
+                (key == MODULE_KEY_PRESS_UP || key == MODULE_KEY_PRESS_DOWN))
                 return 0;
 
             /* EOS M idle movie LV + ML overlays: the Up/Down Settings remap.  OFF: the buttons do nothing */
