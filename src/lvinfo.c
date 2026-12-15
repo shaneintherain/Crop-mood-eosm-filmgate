@@ -865,6 +865,14 @@ void lvinfo_display(int top, int bottom)
                 const int bw = (EXT_MONITOR_CONNECTED && os.x_max > TOTAL_WIDTH) ? os.x_max - bx : 44;
                 /* Bar rows: black, like the rest of the bar (as in standby).  Below the bar,
                  * where Canon's dot would show: the frame as it is (line + picture). */
+                /* V10: over HDMI it also sits a little higher: its top showed above the bar.
+                 * Black above the bar too, up to just under the REC border (only black canvas
+                 * is there) */
+                if (EXT_MONITOR_CONNECTED && os.x_max > TOTAL_WIDTH)
+                {
+                    int ay = MAX(by - 20, os.y0 + 6);
+                    if (ay < by) bmp_fill(COLOR_BLACK, bx, ay, bw, by - ay);
+                }
                 if (film_canvas_restore_area(bx, by + 32, bw, bh - 32)) { bmp_fill(COLOR_BLACK, bx, by, bw, 32); } else {
                 bmp_fill(COLOR_BLACK, bx, by, bw, bh);
                 /* The block can cut through the white frame line: find where the line
