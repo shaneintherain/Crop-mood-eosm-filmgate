@@ -3010,27 +3010,58 @@ static int film_side_bars_missing(void)
     int x, y, w, h;
     if (!film_frame_rect(&x, &y, &w, &h))
         return 0;
-    int xa = os.x0, xp = os.x_max;
+    /* the whole bitmap's width: over HDMI it has a margin beyond the crop-mark area, visible on
+     * the monitor (V10 test: in 2/3" 16:9 the junk was out there, where one probe in the middle of
+     * the bar did not see it); three probes a side, clear of the REC border */
+    int xa = ext_monitor_hdmi ? BMP_W_MINUS : 0, xp = ext_monitor_hdmi ? BMP_W_PLUS : 720;
+    xp = MIN(xp, BMP_W_PLUS) - 1;
     if (rec_border_drawn) { xa += REC_BORDER_W; xp -= REC_BORDER_W; }
-    if (x - xa >= 8 &&
-        bmp_getpixel((xa + x) / 2, y + h / 2) != COLOR_BLACK) return 1;            /* left   */
-    if (xp - (x + w) >= 8 &&
-        bmp_getpixel((x + w + xp) / 2, y + h / 2) != COLOR_BLACK) return 1;        /* right  */
+    for (int k = 1; k <= 3; k++)
+    {
+        if (x - xa >= 8 &&
+            bmp_getpixel(xa + (x - xa) * k / 4, y + h / 2) != COLOR_BLACK) return 1;               /* left  */
+        if (xp - (x + w) >= 8 &&
+            bmp_getpixel(x + w + (xp - (x + w)) * k / 4, y + h / 2) != COLOR_BLACK) return 1;      /* right */
+    }
     return 0;
+}
+
+/* black down both sides of the frame, out to the bitmap's edges (HDMI margin too), level with the
+ * frame (the info bars above and below are left alone), then the REC border back on top */
+static void film_side_bars_fill(void)
+{
+    int x, y, w, h;
+    if (!film_frame_rect(&x, &y, &w, &h))
+        return;
+    int xa = ext_monitor_hdmi ? BMP_W_MINUS : 0, xp = ext_monitor_hdmi ? BMP_W_PLUS : 720;
+    int fx1 = COERCE(x - FILM_LINE_W, xa, xp), fx2 = COERCE(x + w + FILM_LINE_W, xa, xp);
+    if (fx1 > xa) bmp_fill(COLOR_BLACK, xa, y, fx1 - xa, h);
+    if (xp > fx2) bmp_fill(COLOR_BLACK, fx2, y, xp - fx2, h);
+    rec_border_repaint();
 }
 
 static void overlay_bars_restore(void)
 {
-    static int next = 0;
+    static int next = 0, fill_at = 0;
     if (kill_gd || !RAW_IS_RECORDING || !get_global_draw() || gui_menu_shown())
+    {
+        fill_at = 0;
         return;
+    }
     int now = get_ms_clock();
+    /* after the redraw has run: also the margins the redraw does not paint */
+    if (fill_at && now >= fill_at)
+    {
+        fill_at = 0;
+        BMP_LOCK( film_side_bars_fill(); )
+    }
     if (now < next)
         return;
     next = now + 500;
     if (film_side_bars_missing())
     {
         redraw();
+        fill_at = now + 400;
         next = now + 2000;
     }
 }
