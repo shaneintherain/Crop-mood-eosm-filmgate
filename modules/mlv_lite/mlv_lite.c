@@ -3068,12 +3068,15 @@ static void overlay_bars_restore(void)
     }
     if (now < next)
         return;
-    next = now + 500;
+    /* V10 test: every 100 ms (was 500: the junk showed for most of a second).  Canon redraws its
+     * screen on a button press even when we take the key, so this repair is what limits the flash.
+     * Six pixel reads per check. */
+    next = now + 100;
     if (film_side_bars_missing())
     {
         redraw();
-        fill_at = now + 400;
-        next = now + 2000;
+        fill_at = now + 300;
+        next = now + 1000;
     }
 }
 
