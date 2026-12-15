@@ -2887,6 +2887,7 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
     }
     film_frame_settle_redraw();
     kill_gd_bars_restore();
+    overlay_bars_restore();
     rec_border_step();
     
     /* update status messages */
@@ -2995,6 +2996,42 @@ static void kill_gd_bars_restore(void)
     last = now;
     if (film_bars_missing(1))
         draw_film_bars();
+}
+
+/* V10: the same while recording with overlays ON.  Changing the aperture with Up/Down while
+ * recording made Canon wipe the overlay layer: the frame's bars were gone and what lies beyond
+ * the picture showed through (in 2/3" on HDMI: a blue field and striped junk on the right), and
+ * nothing put them back until the recording stopped.  Twice a second, look at the middle of the
+ * side bars (only those: the top and bottom bars carry the info text and meters, which are not
+ * black); if one is gone, do a full redraw (bars, guide, info bars), then wait 2 s. */
+static int film_side_bars_missing(void)
+{
+    int x, y, w, h;
+    if (!film_frame_rect(&x, &y, &w, &h))
+        return 0;
+    int xa = os.x0, xp = os.x_max;
+    if (rec_border_drawn) { xa += REC_BORDER_W; xp -= REC_BORDER_W; }
+    if (x - xa >= 8 &&
+        bmp_getpixel((xa + x) / 2, y + h / 2) != COLOR_BLACK) return 1;            /* left   */
+    if (xp - (x + w) >= 8 &&
+        bmp_getpixel((x + w + xp) / 2, y + h / 2) != COLOR_BLACK) return 1;        /* right  */
+    return 0;
+}
+
+static void overlay_bars_restore(void)
+{
+    static int next = 0;
+    if (kill_gd || !RAW_IS_RECORDING || !get_global_draw() || gui_menu_shown())
+        return;
+    int now = get_ms_clock();
+    if (now < next)
+        return;
+    next = now + 500;
+    if (film_side_bars_missing())
+    {
+        redraw();
+        next = now + 2000;
+    }
 }
 
 static REQUIRES(RawRecTask)
