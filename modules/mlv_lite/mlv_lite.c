@@ -1081,6 +1081,7 @@ static void status_area_restore(int x, int y, int w, int h)
 #define REC_BORDER_W 4
 static int rec_border_drawn;
 static void rec_border_repaint(void);
+static void overlay_bars_restore(void);     /* V10, defined further down */
 
 static int film_bars_missing(int full)
 {
@@ -2887,6 +2888,7 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
     }
     film_frame_settle_redraw();
     kill_gd_bars_restore();
+    overlay_bars_restore();
     rec_border_step();
     
     /* update status messages */
@@ -2995,6 +2997,87 @@ static void kill_gd_bars_restore(void)
     last = now;
     if (film_bars_missing(1))
         draw_film_bars();
+}
+
+/* V10: the same while recording with overlays ON.  Changing the aperture with Up/Down while
+ * recording made Canon wipe the overlay layer: the frame's bars were gone and what lies beyond
+ * the picture showed through (in 2/3" on HDMI: a blue field and striped junk on the right), and
+ * nothing put them back until the recording stopped.  Twice a second, look at the middle of the
+ * side bars (only those: the top and bottom bars carry the info text and meters, which are not
+ * black); if one is gone, do a full redraw (bars, guide, info bars), then wait 2 s. */
+static int film_side_bars_missing(void)
+{
+    int x, y, w, h;
+    if (!film_frame_rect(&x, &y, &w, &h))
+        return 0;
+    /* the whole bitmap's width: over HDMI it has a margin beyond the crop-mark area, visible on
+     * the monitor (V10 test: in 2/3" 16:9 the junk was out there, where one probe in the middle of
+     * the bar did not see it); three probes a side, clear of the REC border */
+    int xa = ext_monitor_hdmi ? BMP_W_MINUS : 0, xp = ext_monitor_hdmi ? BMP_W_PLUS : 720;
+    xp = MIN(xp, BMP_W_PLUS) - 1;
+    if (rec_border_drawn) { xa += REC_BORDER_W; xp -= REC_BORDER_W; }
+    for (int k = 1; k <= 3; k++)
+    {
+        if (x - xa >= 8 &&
+            bmp_getpixel(xa + (x - xa) * k / 4, y + h / 2) != COLOR_BLACK) return 1;               /* left  */
+        if (xp - (x + w) >= 8 &&
+            bmp_getpixel(x + w + (xp - (x + w)) * k / 4, y + h / 2) != COLOR_BLACK) return 1;      /* right */
+    }
+    return 0;
+}
+
+/* black down both sides of the frame, out to the bitmap's edges (HDMI margin too), level with the
+ * frame (the info bars above and below are left alone), then the REC border back on top */
+static void film_side_bars_fill(void)
+{
+    int x, y, w, h;
+    if (!film_frame_rect(&x, &y, &w, &h))
+        return;
+    int xa = ext_monitor_hdmi ? BMP_W_MINUS : 0, xp = ext_monitor_hdmi ? BMP_W_PLUS : 720;
+    /* 4 px clear of the frame: its white line stays (V10 test: S16 lost the line's right edge) */
+    int fx1 = COERCE(x - 4, xa, xp), fx2 = COERCE(x + w + 4, xa, xp);
+    if (fx1 > xa) bmp_fill(COLOR_BLACK, xa, y, fx1 - xa, h);
+    if (xp > fx2) bmp_fill(COLOR_BLACK, fx2, y, xp - fx2, h);
+    /* HDMI: the margin outside the overlay area, full height (nothing of ours is drawn there but
+     * the REC border; the junk also showed level with the info bars) */
+    if (ext_monitor_hdmi)
+    {
+        int ya = BMP_H_MINUS, yp = BMP_H_PLUS;
+        if (os.x0 > xa)     bmp_fill(COLOR_BLACK, xa, ya, os.x0 - xa, yp - ya);
+        if (xp > os.x_max)  bmp_fill(COLOR_BLACK, os.x_max, ya, xp - os.x_max, yp - ya);
+        if (os.y0 > ya)     bmp_fill(COLOR_BLACK, xa, ya, xp - xa, os.y0 - ya);
+        if (yp > os.y_max)  bmp_fill(COLOR_BLACK, xa, os.y_max, xp - xa, yp - os.y_max);
+    }
+    rec_border_repaint();
+}
+
+static void overlay_bars_restore(void)
+{
+    static int next = 0, fill_at = 0;
+    if (kill_gd || !RAW_IS_RECORDING || !get_global_draw() || gui_menu_shown())
+    {
+        fill_at = 0;
+        return;
+    }
+    int now = get_ms_clock();
+    /* after the redraw has run: also the margins the redraw does not paint */
+    if (fill_at && now >= fill_at)
+    {
+        fill_at = 0;
+        BMP_LOCK( film_side_bars_fill(); )
+    }
+    if (now < next)
+        return;
+    /* V10 test: every 100 ms (was 500: the junk showed for most of a second).  Canon redraws its
+     * screen on a button press even when we take the key, so this repair is what limits the flash.
+     * Six pixel reads per check. */
+    next = now + 100;
+    if (film_side_bars_missing())
+    {
+        redraw();
+        fill_at = now + 300;
+        next = now + 1000;
+    }
 }
 
 static REQUIRES(RawRecTask)
