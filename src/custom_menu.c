@@ -50,30 +50,36 @@ static struct menu_entry custom_menu_placeholders[] =
 #include "property.h"
 #include "propvalues.h"
 #include "lens.h"
-#include "bmp.h"
 static int ir_remote_ui = 0;
 
-/* Not lens_set_drivemode(): it first waits (up to 64 s) for "ready to take a picture", which is not
- * met in movie mode with the menu open, so the change never arrived (test 2026-12-17). Ask Canon
- * directly and say so on screen if it does not take. */
-static void ir_remote_set_task(int on)
-{
-    int dm = on ? DRIVE_SELFTIMER_REMOTE : DRIVE_SINGLE;
-    prop_request_change_wait(PROP_DRIVE, &dm, 4, 1000);
-    if (drive_mode != dm)
-        NotifyBox(3000, "Canon did not accept the change (drive 0x%x)", drive_mode);
-}
+/* Left/Right on the row (EM_INLINE_ADJUST, like the other Settings rows) call ir_remote_select
+ * directly in the menu task. Not lens_set_drivemode() / run_in_separate_task(): the first waits up
+ * to 64 s for "ready to take a picture" (not met in movie mode with the menu open) and the second
+ * closes the menu. SET on a plain ON/OFF row only flips .priv and never calls .select, which is why
+ * the first two test builds could not toggle (2026-12-17). */
+static int ir_remote_asked = -1;        /* drive mode last asked for, -1 = none */
+static int ir_remote_asked_at = 0;
 
 static MENU_SELECT_FUNC(ir_remote_select)
 {
-    run_in_separate_task(ir_remote_set_task, drive_mode == DRIVE_SELFTIMER_REMOTE ? 0 : 1);
+    int dm = (drive_mode == DRIVE_SELFTIMER_REMOTE) ? DRIVE_SINGLE : DRIVE_SELFTIMER_REMOTE;
+    ir_remote_asked = dm;
+    ir_remote_asked_at = get_ms_clock();
+    prop_request_change(PROP_DRIVE, &dm, 0);     /* 0 = Canon's own length for PROP_DRIVE */
 }
 
 static MENU_UPDATE_FUNC(ir_remote_update)
 {
     ir_remote_ui = (drive_mode == DRIVE_SELFTIMER_REMOTE);
     MENU_SET_VALUE(ir_remote_ui ? "ON" : "OFF");
-    MENU_SET_ENABLED(ir_remote_ui);
+    MENU_SET_ENABLED(1);
+    if (ir_remote_asked >= 0)
+    {
+        if (drive_mode == ir_remote_asked)
+            ir_remote_asked = -1;
+        else if (get_ms_clock() - ir_remote_asked_at > 1500)
+            MENU_SET_WARNING(MENU_WARN_ADVICE, "Canon kept drive mode 0x%x (asked for 0x%x).", drive_mode, ir_remote_asked);
+    }
 }
 
 static struct menu_entry ir_remote_entry[] =
@@ -82,9 +88,11 @@ static struct menu_entry ir_remote_entry[] =
         .name       = "IR Remote",
         .priv       = &ir_remote_ui,
         .max        = 1,
+        .choices    = CHOICES("OFF", "ON"),
         .select     = ir_remote_select,
         .update     = ir_remote_update,
-        .icon_type  = IT_BOOL,
+        .edit_mode  = EM_INLINE_ADJUST,
+        .icon_type  = IT_DICE,
         .help       = "ON: a Canon RC-1 / RC-6 type IR remote starts and stops recording.",
         .help2      = "Point it at the front of the camera. While ON, a photo waits Canon's 10 s self-timer.",
     },
