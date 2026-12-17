@@ -85,6 +85,78 @@ static void gui_note_button(struct event * event)
 int gui_dial_turned_recently(int ms) { return 0; }
 #endif
 
+/* TEST (remote trigger): logs what the camera's GUI task receives while in Live View, to find
+ * out whether an IR remote (Canon RC-1 / RC-6 type) press reaches ML, and logs every change of
+ * Canon's own recording state, ML's raw recording state, the drive mode and Live View.
+ * Written to ML/LOGS/REMOTE.LOG (never while recording). Remove after the test. */
+#include "lens.h"
+#include "fio-ml.h"
+#include "propvalues.h"
+#include "menu.h"
+#define RLOG_N 1500
+static struct { int t, kind, type, param, arg, res, a, b, c, d; } rlog[RLOG_N];
+static volatile int rlog_count = 0;
+static int rlog_flushed = 0;
+/* other (non-button) events: each type/param pair is logged at most 4 times, so the camera's
+ * busy internal stream cannot fill the log, but anything new (like a remote) still shows up */
+#define RSEEN_N 96
+static struct { int type, param, n; } rseen[RSEEN_N];
+static int rseen_count = 0;
+static int rlog_seen_ok(int type, int param)
+{
+    for (int i = 0; i < rseen_count; i++)
+        if (rseen[i].type == type && rseen[i].param == param) return (++rseen[i].n) <= 4;
+    if (rseen_count >= RSEEN_N) return 0;
+    rseen[rseen_count].type = type; rseen[rseen_count].param = param; rseen[rseen_count].n = 1;
+    rseen_count++;
+    return 1;
+}
+static void rlog_put(int kind, int type, int param, int arg, int res)
+{
+    int i = rlog_count;
+    if (i >= RLOG_N) return;
+    rlog[i].t = get_ms_clock(); rlog[i].kind = kind; rlog[i].type = type; rlog[i].param = param; rlog[i].arg = arg; rlog[i].res = res;
+    rlog[i].a = __recording; rlog[i].b = __recording_custom; rlog[i].c = drive_mode; rlog[i].d = lv;
+    rlog_count = i + 1;
+}
+static void rlog_event(struct event * e, int res)
+{
+    if (!lv || gui_menu_shown()) return;
+    if (e->type == 0)
+    {
+        if (e->param == GMT_OLC_INFO_CHANGED || e->param < 0) return;
+        rlog_put(0, e->type, e->param, e->arg, res);
+    }
+    else if (rlog_seen_ok(e->type, e->param))
+        rlog_put(1, e->type, e->param, e->arg, res);
+}
+void rlog_poll_and_flush(void)
+{
+    /* state changes */
+    static int last_a = -99, last_b = -99, last_c = -99, last_d = -99;
+    if (__recording != last_a || __recording_custom != last_b || drive_mode != last_c || lv != last_d)
+    {
+        rlog_put(2, 0, 0, 0, 1);
+        last_a = __recording; last_b = __recording_custom; last_c = drive_mode; last_d = lv;
+    }
+    int n = rlog_count;
+    if (n <= rlog_flushed || RECORDING) return;   /* never write while recording */
+    FILE * f = FIO_CreateFileOrAppend("ML/LOGS/REMOTE.LOG");
+    if (!f) return;
+    for (int i = rlog_flushed; i < n; i++)
+    {
+        if (rlog[i].kind == 2)
+            my_fprintf(f, "%d ms  STATE  canon_rec %d  raw_rec %d  drive 0x%x  lv %d\n",
+                       rlog[i].t, rlog[i].a, rlog[i].b, rlog[i].c, rlog[i].d);
+        else
+            my_fprintf(f, "%d ms  %s  type %d  param 0x%x  arg 0x%x  ML %s  canon_rec %d raw_rec %d drive 0x%x\n",
+                       rlog[i].t, rlog[i].kind ? "OTHER " : "BUTTON", rlog[i].type, rlog[i].param, rlog[i].arg,
+                       rlog[i].res ? "passed" : "TOOK", rlog[i].a, rlog[i].b, rlog[i].c);
+    }
+    FIO_CloseFile(f);
+    rlog_flushed = n;
+}
+
 // return 0 if you want to block this event
 static int handle_buttons(struct event * event)
 {
@@ -153,13 +225,17 @@ void ml_gui_main_task()
 #ifdef GMT_GUICMD_PRESS_BUTTON_SOMETHING
                 gui_note_button(event);
 #endif
-                if (handle_buttons(event) == 0) { // ML button/event handler
+                int r = handle_buttons(event);
+                rlog_event(event, r);       /* TEST (remote) */
+                if (r == 0) { // ML button/event handler
                     continue;
                 }
             }
             else
             {
-                if (handle_other_events(event) == 0) {
+                int r = handle_other_events(event);
+                rlog_event(event, r);       /* TEST (remote) */
+                if (r == 0) {
                     continue;
                 }
             }

@@ -399,6 +399,9 @@ static int wait_for_lv_err_msg(int wait) // 1 = msg appeared, 0 = did not appear
 
 void movtweak_step()
 {
+    extern void rlog_poll_and_flush(void);
+    rlog_poll_and_flush();     /* TEST (remote) */
+
     #ifdef FEATURE_MOVIE_REC_KEY
     movie_rec_halfshutter_step();
     #endif
