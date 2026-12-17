@@ -20,6 +20,7 @@ static struct menu_entry custom_menu_placeholders[] =
     { .name = "INFO Button",         .placeholder = 1 },
     { .name = "SET Button",          .placeholder = 1 },
     { .name = "Half-Shutter / * Record", .placeholder = 1 },
+    { .name = "IR Remote",           .placeholder = 1 },
     /* screen */
     { .name = "Screen Layout",       .placeholder = 1 },
     { .name = "REC Border",          .placeholder = 1 },
@@ -41,6 +42,47 @@ static struct menu_entry custom_menu_placeholders[] =
 };
 
 #ifdef CONFIG_EOSM
+/* IR Remote: a Canon RC-1 / RC-6 type infrared remote reaches ML as the REC button (0x1E), so it
+ * already starts and stops recording, but only while Canon's drive mode is "Self-timer: 10sec./
+ * remote" (tested with RC-1 and an Amazon Basics remote, REMOTE.LOG 2026-12-17). That setting is
+ * hard to reach with FilmGate running, so this row switches it: ON = self-timer/remote, OFF =
+ * single shooting. The value shown is read back from Canon's drive mode. */
+#include "property.h"
+#include "propvalues.h"
+#include "lens.h"
+static int ir_remote_ui = 0;
+
+static void ir_remote_set_task(int on)
+{
+    lens_set_drivemode(on ? DRIVE_SELFTIMER_REMOTE : DRIVE_SINGLE);
+}
+
+static MENU_SELECT_FUNC(ir_remote_select)
+{
+    run_in_separate_task(ir_remote_set_task, drive_mode == DRIVE_SELFTIMER_REMOTE ? 0 : 1);
+}
+
+static MENU_UPDATE_FUNC(ir_remote_update)
+{
+    ir_remote_ui = (drive_mode == DRIVE_SELFTIMER_REMOTE);
+    MENU_SET_VALUE(ir_remote_ui ? "ON" : "OFF");
+    MENU_SET_ENABLED(ir_remote_ui);
+}
+
+static struct menu_entry ir_remote_entry[] =
+{
+    {
+        .name       = "IR Remote",
+        .priv       = &ir_remote_ui,
+        .max        = 1,
+        .select     = ir_remote_select,
+        .update     = ir_remote_update,
+        .icon_type  = IT_BOOL,
+        .help       = "ON: a Canon RC-1 / RC-6 type IR remote starts and stops recording.",
+        .help2      = "Point it at the front of the camera. While ON, a photo waits Canon's 10 s self-timer.",
+    },
+};
+
 /* V10: MENU opens the FilmGate menu on the shooting screen; Canon's own menu is here (or MENU
  * pressed twice quickly). */
 extern void menu_request_canon_menu(void);
@@ -66,6 +108,7 @@ static void custom_menu_init(void)
 {
     menu_add("Settings", custom_menu_placeholders, COUNT(custom_menu_placeholders));
 #ifdef CONFIG_EOSM
+    menu_add("Settings", ir_remote_entry, COUNT(ir_remote_entry));
     menu_add("Settings", canon_menu_entry, COUNT(canon_menu_entry));
 #endif
 }
