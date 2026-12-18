@@ -54,6 +54,12 @@ cleanup:
     if (buffer) free(buffer);
 }
 
+static void sf_dump_auto()
+{
+    msleep(8000);
+    sf_dump_task();
+}
+
 static struct menu_entry sf_dump_menu[] =
 {
     {
@@ -130,6 +136,12 @@ static unsigned int sf_dump_init()
     }
     
     menu_add("Debug", sf_dump_menu, COUNT(sf_dump_menu));
+
+    /* TOOL BUILD (FilmGate): the slim menus hide Debug, so dump once by itself at start-up,
+     * 8 s after boot, if ML/LOGS/SFDATA.BIN is not on the card yet. Read-only. */
+    uint32_t size = 0;
+    if (FIO_GetFileSize(OUT_FILE, &size) != 0 || size == 0)
+        task_create("sf_dump_auto", 0x1e, 0x2000, sf_dump_auto, 0);
     return 0;
 }
 
