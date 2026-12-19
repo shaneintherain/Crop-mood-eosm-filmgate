@@ -390,7 +390,6 @@ static volatile int raw_recording_state = RAW_IDLE;
 #ifdef CONFIG_EOSM
 static int eosm_slot_rewarm_pending = 0;
 #endif
-static int mem_kept_after_clip = 0;     /* V10: the last clip kept its memory; rebuild the slots when idle */
 
 #define RAW_IS_IDLE      (raw_recording_state == RAW_IDLE)
 #define RAW_IS_PREPARING (raw_recording_state == RAW_PREPARING)
@@ -2822,12 +2821,7 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
 
     if (current_state != prev_state)
     {
-        /* V10: when only the Live View bit changed (the pause at the end of every clip) and our
-         * memory is still held, it is still ours: no reallocation.  When Live View was left for
-         * real (playback, Canon's menu), the memory was freed below and is taken again. */
-        int only_lv = prev_state != -1 && ((current_state ^ prev_state) == 1);
-        if (!(only_lv && (shoot_mem_suite || srm_mem_suite)))
-            realloc = 1;
+        realloc = 1;
     }
     prev_state = current_state;
     
@@ -2885,14 +2879,6 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
         give_semaphore(settings_sem);
     }
 #endif
-
-    if (mem_kept_after_clip && RAW_IS_IDLE && lv && !gui_menu_shown() && !realloc)
-    {
-        mem_kept_after_clip = 0;
-        take_semaphore(settings_sem, 0);
-        mlv_rec_warm_buffers();     /* no-op when the memory was freed meanwhile (realloc takes over) */
-        give_semaphore(settings_sem);
-    }
 
     /* update settings when changing video modes (outside menu) */
     if (RAW_IS_IDLE && !gui_menu_shown())
@@ -5205,16 +5191,7 @@ cleanup:
         if (raw_info.bits_per_pixel != 14)
             restore_bit_depth();
 #else
-        if (cam_eos_m && !use_h264_proxy())
-        {
-            /* V10: keep the memory from Canon for the next take: giving it back and taking it
-             * again (realloc_buffers) locked the buttons for 1-2 s after every clip.  Only the
-             * slot layout is dropped; it is rebuilt from the same memory when idle. */
-            reset_buffer_slots();
-            mem_kept_after_clip = 1;
-        }
-        else
-            free_buffers();
+        free_buffers();
         restore_bit_depth();
 #endif
         give_semaphore(settings_sem);
