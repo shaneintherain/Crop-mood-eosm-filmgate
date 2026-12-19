@@ -1,0 +1,21 @@
+diff --git a/hw/eos/eos.c b/hw/eos/eos.c
+index c2039fd..e0b8f46 100644
+--- a/hw/eos/eos.c
++++ b/hw/eos/eos.c
+@@ -1492,6 +1492,16 @@ out:
+ 
+ static void eos_update_display(void *parm)
+ {
++    {   /* FilmGate setup: report the display buffers every ~2 s */
++        static int64_t last_dbg = 0;
++        int64_t now_dbg = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
++        if (now_dbg - last_dbg > 2000) {
++            last_dbg = now_dbg;
++            fprintf(stderr, "[DISPDBG] bmp=%x img=%x 4bit=%d pitch=%d type=%d\n",
++                    eos_state->disp.bmp_vram, eos_state->disp.img_vram, eos_state->disp.is_4bit,
++                    eos_state->disp.bmp_pitch, eos_state->disp.type);
++        }
++    }
+     EOSState *s = (EOSState *)parm;
+ 
+     DisplaySurface *surface = qemu_console_surface(s->disp.con);

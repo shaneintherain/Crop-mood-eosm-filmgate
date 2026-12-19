@@ -1,0 +1,10 @@
+#!/bin/sh
+case " $* " in *" -b binary "*) exec /usr/bin/ld.lld -m armelf "$@";; esac
+case " $* " in *" -o magiclantern "*) exec /usr/bin/ld.lld --undefined-glob="__aeabi_*" "$@";; esac
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
+/usr/bin/ld.lld "$@" || exit $?
+case "$out" in
+  *.mo) /usr/bin/llvm-objcopy --wildcard --remove-section=".ARM.exidx*" --remove-section=".rel.ARM.exidx*" \
+          --remove-section=.note.GNU-stack --remove-section=.llvm_addrsig "$out" ;;
+esac

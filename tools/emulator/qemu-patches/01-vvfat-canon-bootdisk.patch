@@ -1,0 +1,13 @@
+diff --git a/block/vvfat.c b/block/vvfat.c
+index 019b8f1..3cddc2f 100644
+--- a/block/vvfat.c
++++ b/block/vvfat.c
+@@ -1055,6 +1055,8 @@ static int init_directories(BDRVVVFATState* s,
+     memcpy(bootsector->u.fat16.fat_type,
+            s->fat_type == 12 ? "FAT12   " : "FAT16   ", 8);
+     bootsector->magic[0]=0x55; bootsector->magic[1]=0xaa;
++    /* FilmGate emulator setup: Canon card boot flag (FAT16; label EOS_DEVELOP comes from label=) */
++    memcpy((uint8_t *)bootsector + 0x40, "BOOTDISK", 8);
+ 
+     return 0;
+ }

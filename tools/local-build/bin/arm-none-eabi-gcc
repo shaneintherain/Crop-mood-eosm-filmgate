@@ -1,0 +1,13 @@
+#!/bin/sh
+# clang standing in for arm-none-eabi-gcc
+args=""
+for a in "$@"; do
+  case "$a" in
+    -fshort-double|-mlong-calls|-Wno-unused-but-set-variable|-fsingle-precision-constant|-Wno-format-truncation) ;;
+    *) args="$args '$a'" ;;
+  esac
+done
+case "$(pwd)" in */tcc) args="$args -O0 -fno-strict-aliasing" ;; esac
+if [ "$1" = "-print-libgcc-file-name" ]; then echo ${FG_LBUILD:-/home/claude/lbuild}/libgcc/libgcc.a; exit 0; fi
+if [ "$1" = "--version" ] || [ "$1" = "-dumpversion" ]; then echo "5.4.1"; exit 0; fi
+eval exec clang -isystem ${FG_LBUILD:-/home/claude/lbuild}/extra_inc -isystem ${FG_LBUILD:-/home/claude/lbuild}/newlib/newlib/libc/include -isystem ${FG_LBUILD:-/home/claude/lbuild}/newlib/newlib/libc/machine/arm --target=armv5te-none-eabi -fcommon -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-exceptions -fno-addrsig -fno-builtin-printf -fno-builtin-strchr -mcpu=arm946e-s -mfloat-abi=soft -Wno-unknown-warning-option -Wno-error -Wno-everything $args
