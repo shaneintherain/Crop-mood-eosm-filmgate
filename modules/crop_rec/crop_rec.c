@@ -2497,8 +2497,13 @@ static inline uint32_t reg_override_1X3(uint32_t reg, uint32_t old_val)
         {
             RAW_H         = 0x12E + reg_width;
             RAW_V         = 0x847 + reg_height;             /* 2090 + 29 */
-            TimerA        = 0x1FF;
-            TimerB        = Framerate_25 ? 0x9C3 : 0xA2E;   /* 512 x 2500 = 25.000; 512 x 2607 = 23.974 */
+            /* V10 TEST (sound sync): 23.976 at 1x3 Short's 524-clock line: 524 x 2547 = 23.9767
+             * (+29 ppm).  At 512 clocks the nearest was 512 x 2607 = 23.9739 (-88 ppm, a frame
+             * against sound about every 8 minutes).  Blanking 428 rows x 524 = 7.0 ms (1x3 Short
+             * keeps 10.4; the longer line failed in 1x3 2.35:1 Highest at 5 ms).  2.3 % more rolling
+             * shutter.  25 fps unchanged (512 x 2500, exact). */
+            TimerA        = Framerate_25 ? 0x1FF : 0x20B;
+            TimerB        = Framerate_25 ? 0x9C3 : 0x9F2;
         }
 
         Preview_H     = 1068;
@@ -5932,7 +5937,7 @@ static int slim_line_clocks(void)
             if (fps == 2) return 0x2CF + 1;
             return 0x2CB + 1;
         case FILM_RO_1X3:  return 0x207 + 1;                     /* 1x3 2.35:1 Highest (Timer B only) */
-        case FILM_RO_1X3N: return 0x1FF + 1;                     /* 1x3 Narrow: as the other narrower 1x3 */
+        case FILM_RO_1X3N: return (fps == 1) ? 0x1FF + 1 : 0x20B + 1;  /* 1x3 Narrow: 524 at 23.976 (V10 TEST, as 1x3 Short) */
         case FILM_RO_1X3S: return (fps == 1) ? 0x1FF + 1 : 0x20B + 1;  /* 1x3 Short: 524 at 23.976 (V10) */
         case FILM_RO_1620: return (fps == 1) ? 0x279 + 1 : 0x27D + 1;  /* 1:1 4:3 1620p: 638 at 23.976 (V10) */
         case FILM_RO_SMALL:                                      /* 1:1 Small 1104x1072: Narrow's line */

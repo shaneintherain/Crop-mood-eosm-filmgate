@@ -42,7 +42,7 @@ int main(void)
         { "1x3 2.35 Highest", 0x207, 0xA07, 0x8C3, 2397, 0, 1 },   /* tight: 2567 lines, as V8 */
         { "1x3 2.39 Highest", 0x207, 0xA05, 0x89F, 2397, 0, 1 },
         { "1x3 2.35 Medium",  0x1FF, 0xA2D, 0x773, 2398, 0, 1 },
-        { "1x3 Narrow 24",    0x1FF, 0xA2E, 0x847, 2397, 512, 1 },   /* FilmGate 1x3 Narrow (V10: 2090 rows) */
+        { "1x3 Narrow 24",    0x20B, 0x9F2, 0x847, 2398, 524, 1 },   /* FilmGate 1x3 Narrow (V10: 2090 rows; 524 x 2547, +29 ppm, as 1x3 Short) */
         { "1x3 Narrow 25",    0x1FF, 0x9C3, 0x847, 2500, 512, 1 },
         { "1x3 Short 24",     0x20B, 0x9F2, 0x775, 2398, 524, 1 },   /* V10: 524 x 2547, +29 ppm (was 512: snapped to 23.983) */
         { "1x3 Short 25",     0x1FF, 0x9C3, 0x775, 2500, 512, 1 },
