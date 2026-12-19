@@ -8,6 +8,8 @@ SRC="$LB/src_copy"
 rm -rf "$SRC"; git clone -q "$REPO" "$SRC"; (cd "$SRC" && git checkout -q "$REF")
 # also bring over uncommitted changes from the checkout, so work in progress can be tested
 (cd "$REPO" && git diff HEAD) | (cd "$SRC" && git apply --allow-empty 2>/dev/null || true)
+# optional: one more patch (e.g. the emulator-only Live View stand-in), FG_EXTRA_PATCH=file
+if [ -n "$FG_EXTRA_PATCH" ]; then (cd "$SRC" && git apply "$FG_EXTRA_PATCH"); fi
 cd "$SRC" && python3 "$HERE/clang_fixes.py" . > /dev/null
 PATH="$LB/bin:$PATH" make -C platform/EOSM.202 zip SHELL=/bin/bash PYTHON="$LB/bin/py2shim" -j"$(nproc)" > "$LB/build.log" 2>&1 \
   || { tail -20 "$LB/build.log"; exit 1; }

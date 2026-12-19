@@ -69,3 +69,58 @@ def menu_root_ptr(port, fn_addr):
         return lit + (w1 & 0xfff)
     finally:
         _cont(s)
+
+def peek(port, addrs):
+    """read one 32-bit word at each address"""
+    s = _halt(port)
+    vals = [_w32(s, a) for a in addrs]
+    _cont(s)
+    return vals
+
+def regs(port):
+    """halt, read r0-r15 and cpsr, resume"""
+    s = _halt(port)
+    r = _pkt(s, 'g')
+    h = r[r.index('$')+1:r.index('#')]
+    vals = [int.from_bytes(bytes.fromhex(h[i*8:i*8+8]), 'little') for i in range(16)]
+    _cont(s)
+    return vals
+
+def sample(port, n=20, gap=0.2):
+    """n samples of (pc, current DryOS task name) - EOS M: current task pointer at 0x3DE78"""
+    out = []
+    for _ in range(n):
+        s = _halt(port)
+        r = _pkt(s, 'g'); h = r[r.index('$')+1:r.index('#')]
+        pc = int.from_bytes(bytes.fromhex(h[15*8:16*8]), 'little')
+        cpsr = int.from_bytes(bytes.fromhex(h[25*8:26*8]), 'little') if len(h) >= 26*8 else 0
+        t = _w32(s, 0x3DE78)
+        name = '?'
+        for off in (0x24, 0x20, 0x28, 0x2C, 0x30, 0x18):
+            p = _w32(s, t + off)
+            if 0x1000 < p < 0x20000000 or p >= 0xFF000000:
+                nm = _str(s, p, 24)
+                if nm and all(32 <= ord(c) < 127 for c in nm) and len(nm) > 2:
+                    name = nm; break
+        _cont(s)
+        out.append((pc, cpsr & 0x1f, name))
+        time.sleep(gap)
+    return out
+
+def stack_strings(port, n=64):
+    """halt; read n stack words and any strings they point to (RAM or ROM)"""
+    s = _halt(port)
+    r = _pkt(s, 'g'); h = r[r.index('$')+1:r.index('#')]
+    sp = int.from_bytes(bytes.fromhex(h[13*8:14*8]), 'little')
+    out = []
+    for i in range(n):
+        w = _w32(s, sp + 4*i)
+        txt = ''
+        if 0x1000 < w < 0x10000000 or w >= 0xFF000000:
+            try:
+                t = _str(s, w, 64)
+                if len(t) > 3 and all(32 <= ord(c) < 127 for c in t): txt = t
+            except Exception: pass
+        out.append((sp + 4*i, w, txt))
+    _cont(s)
+    return out

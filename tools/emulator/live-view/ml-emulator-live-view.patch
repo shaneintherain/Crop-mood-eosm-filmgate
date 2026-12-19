@@ -1,0 +1,239 @@
+diff --git a/modules/mlv_lite/mlv_lite.c b/modules/mlv_lite/mlv_lite.c
+index 8d19a39..573c3c6 100644
+--- a/modules/mlv_lite/mlv_lite.c
++++ b/modules/mlv_lite/mlv_lite.c
+@@ -1644,7 +1644,9 @@ void refresh_raw_settings(int force)
+             /* update compression ratio once every 2 seconds */
+             if (OUTPUT_COMPRESSION && compress_mq && should_run_polling_action(2000, &aux2))
+             {
+-                measure_compression_ratio();
++                /* emulator-only build: Canon's lossless encoder is not emulated (the test copy
++                 * runs away and the virtual camera panics); keep the default ratio */
++                //measure_compression_ratio();
+             }
+         }
+     }
+diff --git a/src/bitrate.c b/src/bitrate.c
+index 1f9be56..c815b29 100644
+--- a/src/bitrate.c
++++ b/src/bitrate.c
+@@ -536,6 +536,7 @@ bitrate_task( void* unused )
+     }
+ }
+ 
+-TASK_CREATE("bitrate_task", bitrate_task, 0, 0x1d, 0x1000 );
++/* emulator-only build: the slot goes to the stand-in Live View task (state-object.c) */
++//TASK_CREATE("bitrate_task", bitrate_task, 0, 0x1d, 0x1000 );
+ 
+ #endif
+diff --git a/src/raw.c b/src/raw.c
+index d6d52a3..1744541 100644
+--- a/src/raw.c
++++ b/src/raw.c
+@@ -1714,7 +1714,10 @@ void FAST raw_lv_vsync()
+             int pitch = width * raw_info.bits_per_pixel / 8;
+             if (raw_lv_buffer_size >= pitch * height)
+             {
+-                edmac_raw_slurp(CACHEABLE(buf), pitch, height);
++                /* emulator-only build: the raw frame comes from ML/EMU/RAW16.BIN (state-object.c),
++                 * not from a copy off the (not emulated) sensor */
++                extern void emu_lv_raw_fill(void * buf, int pitch, int width, int height);
++                emu_lv_raw_fill(CACHEABLE(buf), pitch, width, height);
+             }
+         }
+     }
+@@ -2078,6 +2081,7 @@ int raw_lv_is_enabled()
+ }
+ 
+ static int raw_lv_request_count = 0;
++int emu_raw_lv_request_count(void) { return raw_lv_request_count; }   /* emulator-only build */
+ 
+ static REQUIRES(raw_sem)
+ void raw_lv_update()
+diff --git a/src/state-object.c b/src/state-object.c
+index 17f418b..9a8b488 100644
+--- a/src/state-object.c
++++ b/src/state-object.c
+@@ -73,17 +73,21 @@ int wait_lv_frames(int num_frames)
+ 
+ extern void digic_iso_step();
+ 
++extern volatile int emu_lv_stage;
+ static void FAST vsync_func() // called once per frame.. in theory :)
+ {
+     vsync_counter++;
++    emu_lv_stage = 20;
+ 
+     #if defined(CONFIG_MODULES)
+     module_exec_cbr(CBR_VSYNC);
+     #endif
+     
++    emu_lv_stage = 21;
+     #ifdef CONFIG_EDMAC_RAW_SLURP
+     raw_lv_vsync();
+     #endif
++    emu_lv_stage = 22;
+ 
+     #if !defined(CONFIG_EVF_STATE_SYNC)
+     // for those cameras, it's called from a different spot of the evf state object
+@@ -105,8 +109,10 @@ static void FAST vsync_func() // called once per frame.. in theory :)
+     digic_iso_step();
+     #endif
+     
++    emu_lv_stage = 23;
+     extern void image_effects_step();
+     image_effects_step();
++    emu_lv_stage = 24;
+ 
+     #ifdef FEATURE_DISPLAY_SHAKE
+     display_shake_step();
+@@ -253,3 +259,149 @@ void update_state_fps() {
+ #endif
+ 
+ #endif
++
++#define CONFIG_EMU_LV   /* emulator-only build */
++#ifdef CONFIG_EMU_LV
++/* EMULATOR ONLY (never a camera build): a stand-in Live View for the virtual EOS M.
++ * Canon's Live View image pipeline is not emulated, so no picture arrives and the per-frame hook
++ * never runs.  At start-up this loads ML/EMU/LV.UYV (720x480, Canon's UYVY); then a hardware timer
++ * (in a task that takes bitrate_task's slot: the EOS M has no slot to spare) puts it in Canon's three Live View picture
++ * buffers, points the display at it, and calls the per-frame hook 24 times a second.  The raw
++ * copy that hook starts is answered by the emulator itself, from its "sensor" file. */
++#include "fio-ml.h"
++#include "gui-common.h"
++#include "lens.h"
++#include "timer.h"
++extern int lv_paused;
++static volatile int emu_lv_frames = 0;
++volatile uint32_t emu_lv_status[4];
++volatile int emu_lv_stage = 0;
++volatile int emu_lv_ms[4];   /* last vsync ms, max vsync ms, last loop ms, last sleep ms (debugging) */    /* where the stand-in task is (debugging) */   /* read with the debugger: frames, display/gui, dialog handler, overlay checks */
++static uint8_t * emu_lv_img = 0;
++static int emu_lv_size = 0;
++static int emu_lv_last_fill = -100000;
++
++static void emu_lv_tick(void)
++{
++    if (!lv || lv_paused) { emu_lv_last_fill = -100000; return; }
++    int now = get_ms_clock();
++    emu_lv_stage = 1;
++    if (emu_lv_img && now - emu_lv_last_fill > 1000)
++    {
++        int n = MIN(emu_lv_size, 720 * 480 * 2);
++        memcpy((void*)YUV422_LV_BUFFER_1, emu_lv_img, n);
++        memcpy((void*)YUV422_LV_BUFFER_2, emu_lv_img, n);
++        memcpy((void*)YUV422_LV_BUFFER_3, emu_lv_img, n);
++        YUV422_LV_BUFFER_DISPLAY_ADDR = YUV422_LV_BUFFER_1;
++        *(volatile uint32_t *) 0xC0F140E0 = YUV422_LV_BUFFER_1;
++        emu_lv_last_fill = now;
++
++        /* the raw size registers: Canon sets them while starting the sensor, which the emulator
++         * does not get to.  Write Canon's x5 values through Canon's register writer, so crop_rec's
++         * hook puts in the size of the selected format (as on the camera). */
++        /* plus Canon's 23.976 fps sensor timers (A 528, B 2527 at 32 MHz; registers hold value-1),
++         * which crop_rec replaces with the selected format's */
++        static uint32_t regs[] = {
++            0xC0F06800, 0, 0xC0F06804, 0,
++            0xC0F06008, 0, 0xC0F0600C, 0, 0xC0F06010, 0, 0xC0F06014, 0,
++            0xFFFFFFFF };
++        regs[1] = 0x1C0011; regs[3] = 0x4540298;
++        regs[5] = regs[7] = 527 | (527 << 16); regs[9] = 527; regs[11] = 2526;
++        emu_lv_stage = 5;
++        _engio_write(regs);
++        emu_lv_stage = 6;
++    }
++    emu_lv_frames++;
++    emu_lv_stage = 2;
++    int t0 = get_ms_clock();
++    _lv_vsync_signal();     /* the display's frame signal (Canon's display state on the camera) */
++    vsync_func();
++    emu_lv_ms[0] = get_ms_clock() - t0;
++    if (emu_lv_ms[0] > emu_lv_ms[1]) emu_lv_ms[1] = emu_lv_ms[0];
++    emu_lv_stage = 3;
++    if ((emu_lv_frames % 24) == 0)
++    {
++        extern int liveview_display_idle(), zebra_should_run(), get_global_draw(), raw_lv_is_enabled();
++        extern int menu_active_and_not_hidden(), gui_menu_shown();
++        extern int boot_logo_is_active(void), emu_raw_lv_request_count(void);
++        struct gui_task * current = gui_task_list.current;
++        emu_lv_status[0] = emu_lv_frames;
++        emu_lv_status[1] = DISPLAY_IS_ON | (gui_state << 4) | (CURRENT_GUI_MODE << 8) | (menu_active_and_not_hidden() << 16) | (gui_menu_shown() << 17);
++        emu_lv_status[2] = current && current->priv ? (uint32_t) ((struct dialog *) current->priv)->handler : 0;
++        emu_lv_status[3] = liveview_display_idle() | (zebra_should_run() << 1) | (get_global_draw() << 2) | (raw_lv_is_enabled() << 3)
++                         | (is_movie_mode() << 4) | (boot_logo_is_active() << 5) | (emu_raw_lv_request_count() << 12) | (lv_dispsize << 8);
++    }
++}
++
++/* the raw frame: ML/EMU/RAW16.BIN (width, height, then 16-bit values), scaled to the size the
++ * selected format reads (2x2 Bayer cells kept) and packed to 14 bits, into the raw buffer.  Done
++ * again only when the buffer or the size changes: nothing else writes that buffer here. */
++static uint16_t * emu_raw16 = 0;
++static int emu_raw16_w = 0, emu_raw16_h = 0;
++void emu_lv_raw_fill(void * buf, int pitch, int width, int height)
++{
++    static void * last_buf = 0;
++    static int last_w = 0, last_h = 0;
++    if (!emu_raw16 || !buf || width < 16 || height < 16) return;
++    if (buf == last_buf && width == last_w && height == last_h) return;
++    emu_lv_stage = 10;
++    last_buf = buf; last_w = width; last_h = height;
++    int W = emu_raw16_w, H = emu_raw16_h;
++    static uint16_t xmap[8192];
++    if (width > 8192) return;
++    for (int x = 0; x < width; x++)
++    {
++        int xi = (x / 2) * (W / 2) / (width / 2) * 2 + (x & 1);
++        xmap[x] = xi < W ? xi : W - 1;
++    }
++    for (int y = 0; y < height; y++)
++    {
++        int yi = (y / 2) * (H / 2) / (height / 2) * 2 + (y & 1);
++        if (yi >= H) yi = H - 1;
++        const uint16_t * src = emu_raw16 + yi * W;
++        uint8_t * row = (uint8_t *) buf + y * pitch;
++        for (int x = 0; x + 7 < width; x += 8)
++        {
++            uint32_t v[8];
++            for (int k = 0; k < 8; k++)
++                v[k] = src[xmap[x + k]] & 0x3FFF;
++            /* Canon's 14-bit block: 8 pixels in 14 bytes (7 little-endian 16-bit words) */
++            uint16_t * o = (uint16_t *) (row + x / 8 * 14);
++            o[0] = (v[0] << 2) | (v[1] >> 12);
++            o[1] = (v[1] << 4) | (v[2] >> 10);
++            o[2] = (v[2] << 6) | (v[3] >> 8);
++            o[3] = (v[3] << 8) | (v[4] >> 6);
++            o[4] = (v[4] << 10) | (v[5] >> 4);
++            o[5] = (v[5] << 12) | (v[6] >> 2);
++            o[6] = (v[6] << 14) | v[7];
++        }
++    }
++    emu_lv_stage = 11;
++}
++
++/* a task, as Canon's Evf task runs the per-frame hook on the camera (the hook may wait);
++ * its slot is bitrate_task's (H.264 only), not created in this build */
++static void emu_lv_task()
++{
++    emu_lv_img = read_entire_file("ML/EMU/LV.UYV", &emu_lv_size);
++    int rsize = 0;
++    uint32_t * r = (uint32_t *) read_entire_file("ML/EMU/RAW16.BIN", &rsize);
++    if (r && rsize > 8 && (int)(8 + r[0] * r[1] * 2) <= rsize)
++    {
++        emu_raw16_w = r[0]; emu_raw16_h = r[1]; emu_raw16 = (uint16_t *) (r + 2);
++    }
++    int next = get_ms_clock();
++    TASK_LOOP
++    {
++        next += 42;
++        int d = next - get_ms_clock();
++        if (d < 10 || d > 100) { next = get_ms_clock() + 42; d = 42; }
++        int t1 = get_ms_clock();
++        msleep(d);
++        emu_lv_ms[3] = get_ms_clock() - t1;
++        emu_lv_tick();
++        emu_lv_ms[2] = get_ms_clock() - t1;
++    }
++}
++TASK_CREATE("emu_lv_task", emu_lv_task, 0, 0x13, 0x2000);   /* above ML's tasks, as Canon's Evf task */
++#endif

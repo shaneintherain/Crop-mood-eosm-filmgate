@@ -29,7 +29,7 @@ cmd = [EMU + '/qemu-eos-build/arm-softmmu/qemu-system-arm',
        '-display', 'none', '-serial', 'file:%s/serial.txt' % out, '-gdb', 'tcp::1234']
 if os.environ.get('DEBUGMSG'):
     cmd += ['-plugin', EMU + '/qemu-eos-build/arm-softmmu/plugins/libmagiclantern.so,arg=debugmsg_addr=' + os.environ['DEBUGMSG'],
-            '-d', 'debugmsg']
+            '-d', os.environ.get('QEMU_D', 'debugmsg')]
 log = open(out + '/qemu.log', 'w')
 p = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
 for _ in range(80):
@@ -74,6 +74,27 @@ for st in args:
         sys.path.insert(0, EMU); import gdbpoke
         a, v = val.split(',')
         print('poke', val, gdbpoke.poke(1234, [(int(a, 16), int(v, 16))]), flush=True)
+    elif kind == 'peek':
+        sys.path.insert(0, EMU); import gdbpoke
+        sym = dict((l.split()[1], int(l.split()[0], 16)) for l in open(card + '/ML/modules/EOSM_202.sym') if len(l.split()) == 2)
+        names = val.split(',')
+        addrs = [int(n, 16) if n.startswith('0x') else sym[n] for n in names]
+        print('peek', ' '.join('%s=%#x' % (n, v) for n, v in zip(names, gdbpoke.peek(1234, addrs))), flush=True)
+    elif kind == 'regs':
+        sys.path.insert(0, EMU); import gdbpoke
+        for _ in range(int(val or 1)):
+            r = gdbpoke.regs(1234)
+            print('regs pc=%#x lr=%#x sp=%#x r0-r6=%s' % (r[15], r[14], r[13], ' '.join(hex(x) for x in r[:7])), flush=True)
+            time.sleep(0.3)
+    elif kind == 'sample':
+        sys.path.insert(0, EMU); import gdbpoke, collections
+        smp = gdbpoke.sample(1234, int(val or 20))
+        c = collections.Counter((n, m) for _, m, n in smp)
+        print('sample', dict(c), [hex(pc) for pc, _, _ in smp[:12]], flush=True)
+    elif kind == 'stack':
+        sys.path.insert(0, EMU); import gdbpoke
+        for a, w, t in gdbpoke.stack_strings(1234, int(val or 64)):
+            print('stack %#x %#010x %s' % (a, w, t), flush=True)
     elif kind == 'shot':
         ppm = '%s/%s.ppm' % (out, val)
         mon('screendump ' + ppm)

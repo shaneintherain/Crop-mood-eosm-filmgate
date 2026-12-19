@@ -36,6 +36,10 @@ FG_EMU=/home/claude/emu $T/emulator/boottest.sh /tmp/bt /home/claude/emu/card   
 FG_EMU=/home/claude/emu $T/emulator/menu_tour.sh /tmp/tour /home/claude/emu/card           # /tmp/tour/tour.png
 ```
 
+## Shooting screen with a picture (`emulator/live-view/`)
+
+An emulator-only build shows FilmGate's shooting screen with one frame of an MLV clip as the stand-in Live View. `format_tour.py` captures every format and frame. Steps and limits are in `emulator/live-view/README.md`. **Never put that build on a camera.**
+
 ## More detail
 
 - `emulator/NOTES.md`: how it works, keys, memory addresses, known limits and findings.
