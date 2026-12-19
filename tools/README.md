@@ -4,7 +4,7 @@ These tools exist for development only. Nothing here goes onto the camera or int
 
 1. **Virtual EOS M (`emulator/`).** Magic Lantern's QEMU, patched for the EOS M. It runs Canon's firmware with FilmGate on a virtual SD card.
    - It can check that a build starts, walk every FilmGate menu page, change settings, and power-cycle.
-   - It has no image sensor, so there is no live picture, recording, HDMI or audio.
+   - It has no image sensor. A stand-in picture from an MLV clip can be fed in (see below); recording, HDMI and audio are not emulated.
 2. **Local builds (`local-build/`).** These build FilmGate with clang instead of GitHub's GCC 5.4, so changes can be tried in the emulator within minutes.
    - Floating-point edge cases can differ from the GCC build. Camera builds always come from GitHub.
 
