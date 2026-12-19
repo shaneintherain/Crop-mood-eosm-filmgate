@@ -2755,6 +2755,9 @@ static LVINFO_UPDATE_FUNC(fps_update)
     }
 }
 
+/* mlv_lite: minutes of recording left on the card + 1 (0: unknown, or the module is not loaded) */
+static int (*mlv_lite_card_minutes_left)() = MODULE_FUNCTION(mlv_lite_card_minutes_left);
+
 static LVINFO_UPDATE_FUNC(free_space_update)
 {
     LVINFO_BUFFER(16);
@@ -2762,6 +2765,15 @@ static LVINFO_UPDATE_FUNC(free_space_update)
     if (RECORDING)
     {
         /* leave space for the recording indicators */
+        return;
+    }
+
+    /* V10: recording time the card holds at the current format, frame rate and bit depth
+     * (like a film camera's footage counter); the free GB when that cannot be worked out */
+    int minutes_plus1 = mlv_lite_card_minutes_left ? mlv_lite_card_minutes_left() : 0;    /* 0: unknown */
+    if (minutes_plus1 > 0)
+    {
+        snprintf(buffer, sizeof(buffer), "%d" LVINFO_UNIT " MIN", minutes_plus1 - 1);
         return;
     }
 
@@ -2790,7 +2802,8 @@ static LVINFO_UPDATE_FUNC(mode_update)
 static LVINFO_UPDATE_FUNC(focal_len_update)
 {
     LVINFO_BUFFER(16);
-    if (lens_info.lens_exists)
+    /* V10: nothing when the lens reports no focal length (manual lenses on chipped adapters say 0) */
+    if (lens_info.lens_exists && lens_info.focal_len > 0)
     {
         snprintf(buffer, sizeof(buffer), "%d" LVINFO_UNIT " %s",
                crop_info ? (lens_info.focal_len * SENSORCROPFACTOR + 5) / 10 : lens_info.focal_len,

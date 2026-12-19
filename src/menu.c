@@ -3175,8 +3175,12 @@ skip_name:
     int slim_locked =
         info->warning_level == MENU_WARN_NOT_WORKING ||
         (info->enabled == 0 && !IS_BOOL(entry));
+    /* V10: the film formats' Recorded Size row is a readout, never adjustable: no arrows, and its
+     * readout time goes to the right edge (with the arrows it ran off the screen) */
+    int slim_readout_row = slim_locked && entry->name && streq(entry->name, "Preset") && info->rinfo[0];
     int draw_tri_arrows =
         slim_style &&
+        !slim_readout_row &&
         entry_is_inline_adjustable(entry) &&
         info->value[0] &&
         !menu_lv_transparent_mode &&

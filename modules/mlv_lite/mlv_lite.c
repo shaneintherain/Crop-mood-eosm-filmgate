@@ -3660,6 +3660,35 @@ static void edmac_stop_spy()
     edmac_spy_active = 0;
 }
 
+/* V10: minutes of recording the card holds at the current settings, for the top bar in standby
+ * (in place of the free GB).  Returns minutes + 1, and 0 when it cannot be worked out (raw video
+ * off, no size or rate yet): 0 is also what the core gets when this module is not loaded.
+ * Picture data only: sound adds about 0.2 MB/s, under 1 % of any format. */
+int mlv_lite_card_minutes_left(void)
+{
+    if (!raw_video_enabled || !is_movie_mode())
+        return 0;
+    int fps = fps_get_current_x1000();
+    int frame = frame_size_uncompressed;        /* read without the lock: one int, a display estimate */
+    if (fps <= 0 || frame <= 0)
+        return 0;
+    if (OUTPUT_COMPRESSION)
+    {
+        int ratio = pill_compression_ratio ? pill_compression_ratio : get_estimated_compression_ratio();
+        frame = frame / 100 * ratio;
+    }
+    else
+    {
+        frame = max_frame_size ? max_frame_size : frame;
+    }
+    int64_t bytes_per_s = (int64_t) (frame + 64) * fps / 1000;      /* + the frame's block header */
+    if (bytes_per_s <= 0)
+        return 0;
+    int64_t free_bytes = (int64_t) get_free_space_32k(get_shooting_card()) * 32768;
+    int64_t minutes = free_bytes / bytes_per_s / 60;
+    return (minutes > 9999 ? 9999 : (int) minutes) + 1;
+}
+
 /* Record only from a fully refreshed LiveView/RAW/EDMAC state. */
 static REQUIRES(RawRecTask)
 int raw_rec_start_ready(void)
@@ -5359,11 +5388,11 @@ static struct menu_entry slim_clip_names_menu[] =
         .name      = "Clip Names",
         .priv      = &clip_names,
         .max       = 8,
-        .choices   = CHOICES("Date (M01-1234)", "A001C001", "B001C001", "C001C001", "D001C001",
+        .choices   = CHOICES("M01-1234", "A001C001", "B001C001", "C001C001", "D001C001",
                              "E001C001", "F001C001", "G001C001", "H001C001"),
         .edit_mode = EM_INLINE_ADJUST,
         .icon_type = IT_DICE,
-        .help      = "Date: day and time. A001C001: camera letter, reel, clip.",
+        .help      = "M01-1234: named from the date and time. A001C001: camera letter, reel, clip.",
         .help2     = "The reel goes up by one on each new (empty) card.",
     },
 };
@@ -5371,7 +5400,7 @@ static struct menu_entry slim_clip_names_menu[] =
 static struct menu_entry slim_kill_gd_menu[] =
 {
     {
-        .name      = "Hide Overlays in REC",
+        .name      = "Hide in REC",
         .priv      = &kill_gd,
         .max       = 1,
         .choices   = CHOICES("OFF", "ON"),
@@ -5454,7 +5483,7 @@ static struct menu_entry raw_video_menu[] =
                 .shidden = 1,
             },
             {
-                .name = "Hide Overlays in REC",
+                .name = "Hide in REC",
                 .priv = &kill_gd,
                 .max = 1,
                 .choices = CHOICES("OFF", "ON"),
