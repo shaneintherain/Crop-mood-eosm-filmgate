@@ -5400,7 +5400,7 @@ static struct menu_entry slim_clip_names_menu[] =
 static struct menu_entry slim_kill_gd_menu[] =
 {
     {
-        .name      = "Hide in REC",
+        .name      = "Hide Overlays in REC",
         .priv      = &kill_gd,
         .max       = 1,
         .choices   = CHOICES("OFF", "ON"),
@@ -5483,7 +5483,7 @@ static struct menu_entry raw_video_menu[] =
                 .shidden = 1,
             },
             {
-                .name = "Hide in REC",
+                .name = "Hide Overlays in REC",
                 .priv = &kill_gd,
                 .max = 1,
                 .choices = CHOICES("OFF", "ON"),

@@ -2983,9 +2983,9 @@ static LVINFO_UPDATE_FUNC(iso_update)
         
         if (gain_mode)
         {
-            char gain[16];
-            iso_gain_text(gain, sizeof(gain), iso_equiv_raw, 0);
-            STR_APPEND(buffer, "%s", gain);
+            /* V10: the number, then "dB" small and grey like BIT and MIN */
+            int db = iso_gain_db(iso_equiv_raw);
+            STR_APPEND(buffer, "%s%d" LVINFO_UNIT " dB", db > 0 ? "+" : "", db);
         }
         else
             STR_APPEND(buffer, "%d", iso);
