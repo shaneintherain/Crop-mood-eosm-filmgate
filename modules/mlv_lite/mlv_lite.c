@@ -390,6 +390,7 @@ static volatile int raw_recording_state = RAW_IDLE;
 #ifdef CONFIG_EOSM
 static int eosm_slot_rewarm_pending = 0;
 #endif
+static int mem_kept_after_clip = 0;     /* V10: the last clip kept its memory; rebuild the slots when idle */
 
 #define RAW_IS_IDLE      (raw_recording_state == RAW_IDLE)
 #define RAW_IS_PREPARING (raw_recording_state == RAW_PREPARING)
@@ -2821,7 +2822,12 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
 
     if (current_state != prev_state)
     {
-        realloc = 1;
+        /* V10: when only the Live View bit changed (the pause at the end of every clip) and our
+         * memory is still held, it is still ours: no reallocation.  When Live View was left for
+         * real (playback, Canon's menu), the memory was freed below and is taken again. */
+        int only_lv = prev_state != -1 && ((current_state ^ prev_state) == 1);
+        if (!(only_lv && (shoot_mem_suite || srm_mem_suite)))
+            realloc = 1;
     }
     prev_state = current_state;
     
@@ -2879,6 +2885,14 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
         give_semaphore(settings_sem);
     }
 #endif
+
+    if (mem_kept_after_clip && RAW_IS_IDLE && lv && !gui_menu_shown() && !realloc)
+    {
+        mem_kept_after_clip = 0;
+        take_semaphore(settings_sem, 0);
+        mlv_rec_warm_buffers();     /* no-op when the memory was freed meanwhile (realloc takes over) */
+        give_semaphore(settings_sem);
+    }
 
     /* update settings when changing video modes (outside menu) */
     if (RAW_IS_IDLE && !gui_menu_shown())
@@ -3683,6 +3697,9 @@ int raw_rec_start_ready(void)
 }
 
 /* Event-only diagnostics for unstable LiveView transitions. */
+#ifndef FG_DIAG_LOGS
+#define FG_DIAG_LOGS 0      /* 1: write ML/LOGS/LVRECOV.LOG (Live View state changes) for diagnosing */
+#endif
 #define LVRECOV_LOG_FILE "ML/LOGS/LVRECOV.LOG"
 #define LVRECOV_OLD_FILE "ML/LOGS/LVRECOV.OLD"
 /* crop_rec_lv_transition_diag: declared in crop_rec.h (weak: returns 0 when crop_rec is not loaded).
@@ -3702,8 +3719,12 @@ static void lvrecov_log_state(void)
     static int last_raw_y = -1;
     static int last_guard_signature = INT_MIN;
 
-    /* Never touch the card from this diagnostic path while a clip is active. */
-    if (RAW_IS_RECORDING || RAW_IS_PREPARING)
+    /* V10: a diagnostic log (V9 Live View recovery); written only in a diagnostic build */
+    if (!FG_DIAG_LOGS)
+        return;
+
+    /* Never touch the card from this diagnostic path while a clip is active (or finishing). */
+    if (!RAW_IS_IDLE)
         return;
 
     int fps = fps_get_current_x1000();
@@ -5184,7 +5205,16 @@ cleanup:
         if (raw_info.bits_per_pixel != 14)
             restore_bit_depth();
 #else
-        free_buffers();
+        if (cam_eos_m && !use_h264_proxy())
+        {
+            /* V10: keep the memory from Canon for the next take: giving it back and taking it
+             * again (realloc_buffers) locked the buttons for 1-2 s after every clip.  Only the
+             * slot layout is dropped; it is rebuilt from the same memory when idle. */
+            reset_buffer_slots();
+            mem_kept_after_clip = 1;
+        }
+        else
+            free_buffers();
         restore_bit_depth();
 #endif
         give_semaphore(settings_sem);

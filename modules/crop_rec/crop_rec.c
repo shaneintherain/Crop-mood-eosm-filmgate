@@ -8361,6 +8361,10 @@ static int ratefix_ok(void)
     return lv && !gui_menu_shown() && !RECORDING && lv_dispsize == 5 && RATEFIX_RO;
 }
 
+#ifndef FG_DIAG_LOGS
+#define FG_DIAG_LOGS 0      /* 1: write ML/LOGS/RATEFIX.LOG (and mlv_lite's LVRECOV.LOG) for diagnosing */
+#endif
+
 static void ratefix_task(void * unused)
 {
     int fps10 = fps_get_current_x1000() / 100;
@@ -8393,7 +8397,8 @@ static void ratefix_task(void * unused)
         after = ratefix_ok() ? ratefix_measure(500) : after;
     }
 
-    if (tries && !RECORDING)
+    /* V10: the log is for diagnosing (FG_DIAG_LOGS); a normal build does not write to the card here */
+    if (FG_DIAG_LOGS && tries && !RECORDING)
     {
         char line[96];
         int len = snprintf(line, sizeof(line), "res %d  fps %d.%d  before %d.%d  after %d.%d  (%d AE/AWB cycle%s)\n",
