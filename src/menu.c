@@ -3399,7 +3399,16 @@ skip_name:
         /* Secondary text after ► (shutter angle ° ring, or Dual ISO primary/second combo). */
         if (info->rinfo[0])
         {
-            int rx = x_after_value + arrow_pad;
+            /* V10: the same gap after the chevron as between the value and the chevron.  The
+             * chevron is drawn smaller than its slot (slim_draw_chevron_sized), so the gap is
+             * measured from where it is actually drawn, not from the end of the slot. */
+            int depth = MAX((tri_h * 6) / 10, 2);
+            int h_full = SLIM_ARROW_SCALE(tri_h);
+            int d_full = MAX((h_full * 6) / 10, 2);
+            int chev_open = x_after_value - (depth - d_full + MIN(d_full, MAX(h_full / 2, 2)));
+            int chev_tip = chev_open + MIN(MAX((SLIM_ROW_CHEVRON_H * 6) / 10, 2), MAX(SLIM_ROW_CHEVRON_H / 2, 2));
+            int gap = chev_open - (x_value + val_width);
+            int rx = chev_tip + MAX(gap, 2);
             bmp_printf(
                 fnt,
                 rx, y + y_font_offset,
