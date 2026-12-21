@@ -21,12 +21,16 @@
 
 #define GAL_FLAG_LJ92   1
 #define GAL_FLAG_SOUND  2
+#define GAL_FLAG_TC     4       /* one sound channel carries timecode (LTC) */
+
+/* 2: timecode looked for (version 1 files are made again) */
+#define GAL_THM_VERSION 2
 
 /* .MTH file: this 64-byte header, then GAL_TW x GAL_TH UYVY (Canon's signed chroma) */
 typedef struct
 {
     char     magic[4];      /* "FGTH" */
-    uint16_t version;       /* 1 */
+    uint16_t version;       /* GAL_THM_VERSION */
     uint16_t hdr_size;      /* 64 */
     uint32_t mlv_size;      /* size and time of the .MLV it was made from: */
     uint32_t mlv_time;      /* a different clip of the same name gets a new thumbnail */

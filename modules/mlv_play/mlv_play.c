@@ -50,6 +50,7 @@
 #include "console.h"
 #include <film-formats.h>
 #include "gallery.h"
+#include <ltc-decode.h>
 #include <imgconv.h>
 
 /* uncomment for live debug messages */
@@ -877,16 +878,19 @@ static void mlv_play_osd_pause(char *msg, uint32_t msg_len, uint32_t selected)
     }
 }
 
+/* back to the gallery (V10; it used to leave the player: MENU or PLAY in the gallery do that now) */
 static void mlv_play_osd_quit(char *msg, uint32_t msg_len, uint32_t selected)
 {
     if(selected)
     {
-        mlv_play_render_abort = 1;
+        mlv_play_return_to_gallery = 1;
+        mlv_play_paused = 0;
+        mlv_play_stopfile = 1;
     }
     
     if(msg)
     {
-        snprintf(msg, msg_len, "Exit");
+        snprintf(msg, msg_len, "Back");
     }
 }
 
@@ -1155,7 +1159,7 @@ static void mlv_play_osd_task(void *priv)
             /* no matter which state - these are handled */
             switch(key)
             {
-                /* MENU goes back to the gallery (Exit on the control bar still leaves the player) */
+                /* MENU goes back to the gallery (as Back on the control bar) */
                 case MODULE_KEY_MENU:
                     mlv_play_return_to_gallery = 1;
                     mlv_play_paused = 0;
@@ -3212,6 +3216,36 @@ static int gal_decode(FILE *f, int64_t pos, uint32_t size, int lj92, mlv_rawi_hd
     return ok;
 }
 
+/* Timecode: the camera records it as one of the two sound channels and notes it nowhere else,
+ * so listen to the clip's first second of sound with the same decoder as the live readout
+ * (src/ltc-decode.h), on each channel.  A few good frames in a row = timecode. */
+#define GAL_TC_BLOCKS 6
+static int gal_has_timecode(FILE *f, mlv_wavi_hdr_t *w, int64_t *pos, uint32_t *size, int n,
+                            uint32_t fps_nom, uint32_t fps_denom)
+{
+    int ch = w->channels;
+    if (w->bitsPerSample != 16 || ch < 1 || ch > 2 || w->samplingRate < 8000) return 0;
+
+    const uint32_t max = 48000 * 4;         /* up to a second of 16-bit stereo per block */
+    int16_t *buf = fio_malloc(max);
+    if (!buf) return 0;
+
+    int fps1000 = fps_denom ? (int)((uint64_t)fps_nom * 1000 / fps_denom) : 24000;
+    ltc_t t[2];
+    for (int c = 0; c < 2; c++) ltc_init(&t[c], w->samplingRate, fps1000);
+
+    for (int i = 0; i < n; i++)
+    {
+        uint32_t bytes = MIN(size[i], max) & ~(uint32_t)(2 * ch - 1);
+        FIO_SeekSkipFile(f, pos[i], SEEK_SET);
+        if (FIO_ReadFile(f, buf, bytes) != (int)bytes) break;
+        for (int c = 0; c < ch; c++)
+            ltc_feed(&t[c], buf + c, bytes / (2 * ch), ch);
+    }
+    fio_free(buf);
+    return t[0].frames_ok >= 3 || (ch == 2 && t[1].frames_ok >= 3);
+}
+
 /* Reads a clip's headers into h; with thumb, also makes its thumbnail from a frame about a
  * second in.  Returns 1 if the headers were read; *pic = 1 if the thumbnail was made. */
 static int gal_scan(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb, int *pic)
@@ -3230,6 +3264,11 @@ static int gal_scan(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb, int *
     int64_t vidf_pos = -1;
     uint32_t vidf_size = 0, target = 24;
     int64_t pos = 0;
+    mlv_wavi_hdr_t wavi;
+    int have_wavi = 0;
+    int64_t audf_pos[GAL_TC_BLOCKS];
+    uint32_t audf_size[GAL_TC_BLOCKS];
+    int audf_n = 0;
 
     for (int n = 0; n < 600 && pos + 16 <= fsize; n++)
     {
@@ -3249,9 +3288,21 @@ static int gal_scan(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb, int *
         {
             have_rawc = gal_read(f, pos, &rawc, MIN(sizeof(rawc), b.blockSize));
         }
-        else if (!memcmp(b.blockType, "WAVI", 4) || !memcmp(b.blockType, "AUDF", 4))
+        else if (!memcmp(b.blockType, "WAVI", 4))
         {
             h->flags |= GAL_FLAG_SOUND;
+            have_wavi = gal_read(f, pos, &wavi, MIN(sizeof(wavi), b.blockSize));
+        }
+        else if (!memcmp(b.blockType, "AUDF", 4))
+        {
+            h->flags |= GAL_FLAG_SOUND;
+            mlv_audf_hdr_t a;
+            if (audf_n < GAL_TC_BLOCKS && gal_read(f, pos, &a, sizeof(a)) && b.blockSize > sizeof(a) + a.frameSpace)
+            {
+                audf_pos[audf_n] = pos + sizeof(a) + a.frameSpace;
+                audf_size[audf_n] = b.blockSize - sizeof(a) - a.frameSpace;
+                audf_n++;
+            }
         }
         else if (!memcmp(b.blockType, "VIDF", 4))
         {
@@ -3274,7 +3325,7 @@ static int gal_scan(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb, int *
     }
 
     memcpy(h->magic, "FGTH", 4);
-    h->version = 1;
+    h->version = GAL_THM_VERSION;
     h->hdr_size = sizeof(*h);
     h->mlv_size = e->fileSize;
     h->mlv_time = e->timestamp;
@@ -3301,6 +3352,10 @@ static int gal_scan(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb, int *
     {
         *pic = gal_decode(f, vidf_pos, vidf_size, h->flags & GAL_FLAG_LJ92, &rawi, h->xbin, h->ybin, thumb);
     }
+    if (thumb && have_wavi && audf_n && gal_has_timecode(f, &wavi, audf_pos, audf_size, audf_n, h->fps_nom, h->fps_denom))
+    {
+        h->flags |= GAL_FLAG_TC;
+    }
     FIO_CloseFile(f);
     return 1;
 }
@@ -3315,7 +3370,7 @@ static int gal_load(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb)
 
     gal_thm_hdr_t t;
     int ok = gal_read(f, 0, &t, sizeof(t)) &&
-             !memcmp(t.magic, "FGTH", 4) && t.version == 1 && t.hdr_size == sizeof(t) &&
+             !memcmp(t.magic, "FGTH", 4) && t.version == GAL_THM_VERSION && t.hdr_size == sizeof(t) &&
              t.thumb_w == GAL_TW && t.thumb_h == GAL_TH &&
              t.mlv_size == e->fileSize && t.mlv_time == e->timestamp;
     if (ok && thumb)
@@ -3446,7 +3501,7 @@ static void gal_draw_header(int sel)
     char s[48];
     int y = 8;
     bmp_fill(COLOR_BLACK, 0, 0, 720, gal_top - 8);
-    snprintf(s, sizeof(s), "%d %s", gal_n, gal_n == 1 ? "TAKE" : "TAKES");
+    snprintf(s, sizeof(s), "%d %s", gal_n, gal_n == 1 ? "CLIP" : "CLIPS");
     int x = 16 + bmp_printf(FONT(FONT_MED, COLOR_WHITE, COLOR_BLACK), 16, y, "%s", s) + 24;
 
     /* roll length, once every clip has been read */
@@ -3532,7 +3587,7 @@ static void gal_draw_details(int idx)
     snprintf(s[0], sizeof(s[0]), "%dx%d", h->xres, h->yres);
     snprintf(s[1], sizeof(s[1]), "%d BIT", h->bits);
     mlv_play_fps_text(s[2], sizeof(s[2]), h->fps_nom, h->fps_denom);
-    snprintf(s[3], sizeof(s[3]), "%s", (h->flags & GAL_FLAG_SOUND) ? "SOUND" : "NO SOUND");
+    snprintf(s[3], sizeof(s[3]), "%s", (h->flags & GAL_FLAG_TC) ? "TIMECODE" : (h->flags & GAL_FLAG_SOUND) ? "SOUND" : "NO SOUND");
     gal_size_text(s[4], sizeof(s[4]), ((uint64_t)h->bytes_hi << 32) | h->bytes_lo);
 
     int x = 16;
@@ -3720,8 +3775,25 @@ static int gal_confirm_delete(int idx)
     gal_text(360, y0 + 34 + font_large.height, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "The clip and its thumbnail will be removed.");
     gal_text(360, y0 + 38 + font_large.height + gal_fh, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "This cannot be undone.");
 
+    int next_check = get_ms_clock() + 100;
     while (1)
     {
+        /* Canon drew over the gallery and the dialog (holding TRASH on the camera did that):
+         * the page again, then the dialog */
+        if ((int)(get_ms_clock() - next_check) >= 0)
+        {
+            next_check = get_ms_clock() + 100;
+            if (!gal_intact())
+            {
+                gal_repaint(idx);
+                bmp_fill(UI_LINE, x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+                bmp_fill(COLOR_BLACK, x0, y0, x1 - x0, y1 - y0);
+                bmp_printf(FONT(FONT_LARGE, COLOR_WHITE, COLOR_BLACK) | FONT_ALIGN_CENTER, 360, y0 + 22, "%s", s);
+                gal_text(360, y0 + 34 + font_large.height, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "The clip and its thumbnail will be removed.");
+                gal_text(360, y0 + 38 + font_large.height + gal_fh, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "This cannot be undone.");
+            }
+        }
+
         /* buttons */
         int by = y1 - 30 - font_large.height;
         int bh = font_large.height + 14;
@@ -3736,7 +3808,7 @@ static int gal_confirm_delete(int idx)
 
         uint32_t key = 0;
         if (gal_should_leave()) return 0;
-        if (msg_queue_receive(mlv_play_queue_osd, &key, 200)) continue;
+        if (msg_queue_receive(mlv_play_queue_osd, &key, 50)) continue;
 
         switch (key)
         {
@@ -3830,14 +3902,14 @@ static int gal_run(int sel)
 
     int result = -1;
     int busy = 1;
-    int next_check = get_ms_clock() + 200;
+    int next_check = get_ms_clock() + 100;
     while (1)
     {
         if (gal_should_leave()) { result = -1; break; }
 
         if ((int)(get_ms_clock() - next_check) >= 0)
         {
-            next_check = get_ms_clock() + 200;
+            next_check = get_ms_clock() + 100;
             if (!gal_intact())
             {
                 gal_repaint(sel);
@@ -3845,7 +3917,7 @@ static int gal_run(int sel)
         }
 
         uint32_t key = 0;
-        if (msg_queue_receive(mlv_play_queue_osd, &key, busy ? 10 : 200))
+        if (msg_queue_receive(mlv_play_queue_osd, &key, busy ? 10 : 50))
         {
             if (busy) busy = gal_work(sel);
             continue;
