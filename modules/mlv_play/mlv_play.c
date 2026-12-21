@@ -49,6 +49,9 @@
 #include "../silent/lossless.h"
 #include "console.h"
 #include <film-formats.h>
+#include "gallery.h"
+#include <ltc-decode.h>
+#include <imgconv.h>
 
 /* uncomment for live debug messages */
 //~ #define trace_write(trace, fmt, ...) { printf(fmt, ## __VA_ARGS__); printf("\n"); msleep(500); }
@@ -82,6 +85,13 @@ static unsigned int fps1000 = 0; /* used for RAW playback */
 static volatile uint32_t mlv_play_render_abort = 0;
 static volatile uint32_t mlv_play_rendering = 0;
 static volatile uint32_t mlv_play_stopfile = 0;
+
+/* gallery (V10): while it is on screen the render and OSD tasks stand aside (they say so in the
+ * *_ack flags); MENU during playback asks to go back to it */
+static volatile uint32_t mlv_play_in_gallery = 0;
+static volatile uint32_t mlv_play_gal_osd_ack = 0;
+static volatile uint32_t mlv_play_gal_render_ack = 0;
+static volatile uint32_t mlv_play_return_to_gallery = 0;
 
 static CONFIG_INT("play.quality", mlv_play_quality, 0); /* range: 0-1, RAW_PREVIEW_* in raw.h  */
 static CONFIG_INT("play.exact_fps", mlv_play_exact_fps, 0);
@@ -656,12 +666,25 @@ static int mlv_play_delete_work(char *filename)
                 break;
                 
             case 2:
+                /* the gallery thumbnail (.MTH), if there is one */
+                if (is_mlv)
+                {
+                    strcpy(current_ext, "MTH");
+                }
+                else
+                {
+                    state++;
+                    continue;
+                }
+                break;
+
+            case 3:
                 /* try to delete chunk files */
                 snprintf(current_ext, 4, "X%02d", seq_number);
                 current_ext[0] = main_ext[0];
                 break;
                 
-            case 3:
+            case 4:
                 /* next chunk file */
                 if(seq_number >= 99)
                 {
@@ -676,7 +699,7 @@ static int mlv_play_delete_work(char *filename)
                 }
                 continue;
                 
-            case 4:
+            case 5:
                 /* we are done */
                 return 1;
         }
@@ -855,16 +878,19 @@ static void mlv_play_osd_pause(char *msg, uint32_t msg_len, uint32_t selected)
     }
 }
 
+/* back to the gallery (V10; it used to leave the player: MENU or PLAY in the gallery do that now) */
 static void mlv_play_osd_quit(char *msg, uint32_t msg_len, uint32_t selected)
 {
     if(selected)
     {
-        mlv_play_render_abort = 1;
+        mlv_play_return_to_gallery = 1;
+        mlv_play_paused = 0;
+        mlv_play_stopfile = 1;
     }
     
     if(msg)
     {
-        snprintf(msg, msg_len, "Exit");
+        snprintf(msg, msg_len, "Back");
     }
 }
 
@@ -1101,18 +1127,43 @@ static void mlv_play_osd_task(void *priv)
         uint32_t timeout = next_render_time - get_ms_clock();
         
         timeout = MIN(timeout, mlv_play_idle_timestep);
+
+        /* gallery on screen: it reads the keys itself; draw nothing */
+        if (mlv_play_in_gallery)
+        {
+            mlv_play_gal_osd_ack = 1;
+            if (mlv_play_render_abort)
+            {
+                break;
+            }
+            msleep(20);
+            continue;
+        }
+        mlv_play_gal_osd_ack = 0;
         
         if(!msg_queue_receive(mlv_play_queue_osd, &key, timeout))
         {
+            if (mlv_play_in_gallery)
+            {
+                /* the gallery opened while we waited: the key is its own */
+                if (key)
+                {
+                    msg_queue_post(mlv_play_queue_osd, key);
+                }
+                continue;
+            }
+
             /* there was a keypress */
             last_keypress_time = get_ms_clock();
             
             /* no matter which state - these are handled */
             switch(key)
             {
-                /* MENU leaves the player, like Exit (INFO still shows / hides the clip info) */
+                /* MENU goes back to the gallery (as Back on the control bar) */
                 case MODULE_KEY_MENU:
-                    mlv_play_render_abort = 1;
+                    mlv_play_return_to_gallery = 1;
+                    mlv_play_paused = 0;
+                    mlv_play_stopfile = 1;
                     break;
 
                 case MODULE_KEY_WHEEL_LEFT:
@@ -1847,6 +1898,20 @@ static void mlv_play_render_task(uint32_t priv)
         {
             break;
         }
+
+        /* gallery on screen: give back the paused frame, draw nothing */
+        if (mlv_play_in_gallery)
+        {
+            if (buffer_paused)
+            {
+                msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer_paused);
+                buffer_paused = NULL;
+            }
+            mlv_play_gal_render_ack = 1;
+            msleep(20);
+            continue;
+        }
+        mlv_play_gal_render_ack = 0;
         
         if(mlv_play_paused && !mlv_play_should_stop() && buffer_paused)
         {
@@ -1858,6 +1923,13 @@ static void mlv_play_render_task(uint32_t priv)
         /* is there something to render? */
         if(msg_queue_receive(mlv_play_queue_render, &buffer, 50))
         {
+            continue;
+        }
+
+        /* the gallery opened while we waited: hand the frame back unshown */
+        if (mlv_play_in_gallery)
+        {
+            msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer);
             continue;
         }
         
@@ -2995,6 +3067,959 @@ static void mlv_play_enter_playback()
     mlv_play_clear_screen();
 }
 
+/* ---------------------------------------------------------------------------------
+ * Gallery (V10): the card's clips six to a page, newest first, each with a thumbnail,
+ * its name, length and frame; a roll summary on top; the selected clip's details below.
+ * It runs in mlv_play_task itself (no extra task: with the player open the EOS M's task
+ * table is full), while the render and OSD tasks stand aside.  Thumbnails come from
+ * gallery.h and are kept in a .MTH file beside each clip (made once, then read).
+ * --------------------------------------------------------------------------------- */
+
+#define GAL_PER_PAGE  6
+#define GAL_CW        220     /* thumbnail cell on the 720 x 480 screen */
+#define GAL_CH        124
+#define GAL_X0        16
+#define GAL_GX        14
+#define GAL_IO_SIZE   512
+
+extern WEAK_FUNC(ret_0) int mlv_lite_card_minutes_left(void);   /* mlv_lite: minutes + 1, 0 = unknown */
+
+static gal_thm_hdr_t *gal_info = NULL;   /* per playlist entry */
+static uint8_t *gal_known = NULL;        /* 0 not read yet, 1 read, 2 unreadable */
+static uint8_t *gal_slot[GAL_PER_PAGE];  /* thumbnails of the page on screen */
+static uint8_t gal_slot_state[GAL_PER_PAGE];  /* 0 to load, 1 shown, 2 no picture */
+static uint8_t *gal_io = NULL;           /* small DMA buffer for header reads */
+static int gal_n = 0;
+static int gal_card_minutes = 0;          /* minutes + 1 left on the card, 0 = unknown */
+static uint32_t gal_free_32k_at_open = 0; /* card space when the player opened (in Live View) */
+static uint32_t gal_minutes_at_open = 0;
+static int gal_rec709 = 0;
+static int gal_summary_drawn = 0;
+static int gal_probe_y[GAL_PER_PAGE];   /* Y left at each cell's centre (-1: none), see gal_intact */
+
+/* layout, from the font height */
+static int gal_fh, gal_head_line, gal_top, gal_row_pitch, gal_detail_y;
+
+static void gal_layout(void)
+{
+    /* summary line on top, details line at the bottom, the two rows of clips centred between */
+    gal_fh = font_med.height;
+    gal_head_line = gal_fh + 11;
+    gal_detail_y = 480 - gal_fh - 12;
+    gal_row_pitch = GAL_CH + 2 * gal_fh + 18;
+    int grid = gal_row_pitch + GAL_CH + 2 * gal_fh + 12;    /* top of row 1 to bottom of row 2's labels */
+    int room = (gal_detail_y - 6) - (gal_head_line + 1);
+    gal_top = gal_head_line + 1 + (room - grid) / 2 + 2;
+}
+
+static void gal_cell_xy(int i, int *x, int *y)
+{
+    *x = GAL_X0 + (i % 3) * (GAL_CW + GAL_GX);
+    *y = gal_top + (i / 3) * gal_row_pitch;
+}
+
+/* ---- files ---- */
+
+static int gal_read(FILE *f, int64_t pos, void *dst, int size)
+{
+    if (size > GAL_IO_SIZE) return 0;
+    FIO_SeekSkipFile(f, pos, SEEK_SET);
+    if (FIO_ReadFile(f, gal_io, size) != size) return 0;
+    memcpy(dst, gal_io, size);
+    return 1;
+}
+
+static void gal_mth_path(const char *mlv, char *out, int len)
+{
+    snprintf(out, len, "%s", mlv);
+    int n = strlen(out);
+    if (n >= 3) strcpy(out + n - 3, "MTH");
+}
+
+/* .M00, .M01 ... : count them, add their frames and bytes */
+static void gal_add_chunks(const char *mlv, gal_thm_hdr_t *h, uint64_t *bytes)
+{
+    char p[MAX_PATH];
+    snprintf(p, sizeof(p), "%s", mlv);
+    int n = strlen(p);
+    if (n < 3) return;
+
+    for (int i = 0; i < 100; i++)
+    {
+        snprintf(p + n - 2, 3, "%02d", i);
+        uint32_t size32 = 0;
+        if (FIO_GetFileSize(p, &size32)) break;
+
+        FILE *f = FIO_OpenFile(p, O_RDONLY | O_SYNC);
+        if (!f) break;
+        *bytes += FIO_SeekSkipFile(f, 0, SEEK_END);
+        mlv_file_hdr_t m;
+        if (gal_read(f, 0, &m, sizeof(m)) && !memcmp(m.fileMagic, "MLVI", 4))
+        {
+            h->frames += m.videoFrameCount;
+        }
+        FIO_CloseFile(f);
+        h->chunks++;
+    }
+}
+
+/* one frame -> thumbnail.  data at pos, size bytes; 1 = done */
+static int gal_decode(FILE *f, int64_t pos, uint32_t size, int lj92, mlv_rawi_hdr_t *rawi,
+                      int xbin, int ybin, uint8_t *thumb)
+{
+    int w = rawi->xRes, h = rawi->yRes, bpp = rawi->raw_info.bits_per_pixel;
+    int black = rawi->raw_info.black_level, white = rawi->raw_info.white_level;
+
+    if (w < 16 || h < 16 || w > 6000 || h > 4000 || bpp < 10 || bpp > 16 || white <= black)
+    {
+        return 0;
+    }
+
+    uint32_t out_size = lj92 ? (uint32_t)w * h * 2 : (uint32_t)w * h * bpp / 8;
+    void *out_mem = fio_malloc(out_size + 0x1100);
+    if (!out_mem) return 0;
+    uint8_t *out = (uint8_t *)(((uint32_t)out_mem + 0xFFF) & ~0xFFF);
+    int ok = 0;
+
+    if (lj92)
+    {
+        int mem_size = (size + 0x1000) & ~0xFFF;
+        void *comp = fio_malloc(mem_size + 0x1000);
+        if (comp)
+        {
+            FIO_SeekSkipFile(f, pos, SEEK_SET);
+            if (FIO_ReadFile(f, comp, size) == (int)size)
+            {
+                struct memSuite *suite = CreateMemorySuite(comp, mem_size, 0);
+                if (suite)
+                {
+                    if (lossless_decompress_raw(suite, out, w, h, 16) >= 0)
+                    {
+                        int sh = 16 - bpp;
+                        gal_render(out, w, h, 16, black << sh, white << sh, xbin, ybin, thumb, GAL_TW, GAL_TH, gal_rec709);
+                        ok = 1;
+                    }
+                    DeleteMemorySuite(suite);
+                }
+            }
+            fio_free(comp);
+        }
+    }
+    else if (size >= out_size)
+    {
+        FIO_SeekSkipFile(f, pos, SEEK_SET);
+        if (FIO_ReadFile(f, out, out_size) == (int)out_size)
+        {
+            gal_render(out, w, h, bpp, black, white, xbin, ybin, thumb, GAL_TW, GAL_TH, gal_rec709);
+            ok = 1;
+        }
+    }
+
+    fio_free(out_mem);
+    return ok;
+}
+
+/* Timecode: the camera records it as one of the two sound channels and notes it nowhere else,
+ * so listen to the clip's first second of sound with the same decoder as the live readout
+ * (src/ltc-decode.h), on each channel.  A few good frames in a row = timecode. */
+#define GAL_TC_BLOCKS 6
+static int gal_has_timecode(FILE *f, mlv_wavi_hdr_t *w, int64_t *pos, uint32_t *size, int n,
+                            uint32_t fps_nom, uint32_t fps_denom)
+{
+    int ch = w->channels;
+    if (w->bitsPerSample != 16 || ch < 1 || ch > 2 || w->samplingRate < 8000) return 0;
+
+    const uint32_t max = 48000 * 4;         /* up to a second of 16-bit stereo per block */
+    int16_t *buf = fio_malloc(max);
+    if (!buf) return 0;
+
+    int fps1000 = fps_denom ? (int)((uint64_t)fps_nom * 1000 / fps_denom) : 24000;
+    ltc_t t[2];
+    for (int c = 0; c < 2; c++) ltc_init(&t[c], w->samplingRate, fps1000);
+
+    for (int i = 0; i < n; i++)
+    {
+        uint32_t bytes = MIN(size[i], max) & ~(uint32_t)(2 * ch - 1);
+        FIO_SeekSkipFile(f, pos[i], SEEK_SET);
+        if (FIO_ReadFile(f, buf, bytes) != (int)bytes) break;
+        for (int c = 0; c < ch; c++)
+            ltc_feed(&t[c], buf + c, bytes / (2 * ch), ch);
+    }
+    fio_free(buf);
+    return t[0].frames_ok >= 3 || (ch == 2 && t[1].frames_ok >= 3);
+}
+
+/* Reads a clip's headers into h; with thumb, also makes its thumbnail from a frame about a
+ * second in.  Returns 1 if the headers were read; *pic = 1 if the thumbnail was made. */
+static int gal_scan(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb, int *pic)
+{
+    memset(h, 0, sizeof(*h));
+    *pic = 0;
+
+    FILE *f = FIO_OpenFile(e->fullPath, O_RDONLY | O_SYNC);
+    if (!f) return 0;
+    int64_t fsize = FIO_SeekSkipFile(f, 0, SEEK_END);
+
+    mlv_file_hdr_t mlvi;
+    mlv_rawi_hdr_t rawi;
+    mlv_rawc_hdr_t rawc;
+    int have_mlvi = 0, have_rawi = 0, have_rawc = 0;
+    int64_t vidf_pos = -1;
+    uint32_t vidf_size = 0, target = 24;
+    int64_t pos = 0;
+    mlv_wavi_hdr_t wavi;
+    int have_wavi = 0;
+    int64_t audf_pos[GAL_TC_BLOCKS];
+    uint32_t audf_size[GAL_TC_BLOCKS];
+    int audf_n = 0;
+
+    for (int n = 0; n < 600 && pos + 16 <= fsize; n++)
+    {
+        mlv_hdr_t b;
+        if (!gal_read(f, pos, &b, sizeof(b)) || b.blockSize < sizeof(b)) break;
+
+        if (!memcmp(b.blockType, "MLVI", 4))
+        {
+            have_mlvi = gal_read(f, pos, &mlvi, MIN(sizeof(mlvi), b.blockSize));
+            if (have_mlvi) target = gal_thumb_frame(mlvi.videoFrameCount);
+        }
+        else if (!memcmp(b.blockType, "RAWI", 4))
+        {
+            have_rawi = gal_read(f, pos, &rawi, MIN(sizeof(rawi), b.blockSize));
+        }
+        else if (!memcmp(b.blockType, "RAWC", 4))
+        {
+            have_rawc = gal_read(f, pos, &rawc, MIN(sizeof(rawc), b.blockSize));
+        }
+        else if (!memcmp(b.blockType, "WAVI", 4))
+        {
+            h->flags |= GAL_FLAG_SOUND;
+            have_wavi = gal_read(f, pos, &wavi, MIN(sizeof(wavi), b.blockSize));
+        }
+        else if (!memcmp(b.blockType, "AUDF", 4))
+        {
+            h->flags |= GAL_FLAG_SOUND;
+            mlv_audf_hdr_t a;
+            if (audf_n < GAL_TC_BLOCKS && gal_read(f, pos, &a, sizeof(a)) && b.blockSize > sizeof(a) + a.frameSpace)
+            {
+                audf_pos[audf_n] = pos + sizeof(a) + a.frameSpace;
+                audf_size[audf_n] = b.blockSize - sizeof(a) - a.frameSpace;
+                audf_n++;
+            }
+        }
+        else if (!memcmp(b.blockType, "VIDF", 4))
+        {
+            mlv_vidf_hdr_t v;
+            if (!gal_read(f, pos, &v, sizeof(v))) break;
+            if (b.blockSize > sizeof(v) + v.frameSpace)
+            {
+                vidf_pos = pos + sizeof(v) + v.frameSpace;
+                vidf_size = b.blockSize - sizeof(v) - v.frameSpace;
+            }
+            if (!thumb || v.frameNumber >= target) break;
+        }
+        pos += b.blockSize;
+    }
+
+    if (!have_mlvi || !have_rawi)
+    {
+        FIO_CloseFile(f);
+        return 0;
+    }
+
+    memcpy(h->magic, "FGTH", 4);
+    h->version = GAL_THM_VERSION;
+    h->hdr_size = sizeof(*h);
+    h->mlv_size = e->fileSize;
+    h->mlv_time = e->timestamp;
+    h->thumb_w = GAL_TW;
+    h->thumb_h = GAL_TH;
+    h->xres = rawi.xRes;
+    h->yres = rawi.yRes;
+    h->xbin = have_rawc ? rawc.binning_x + rawc.skipping_x : 1;
+    h->ybin = have_rawc ? rawc.binning_y + rawc.skipping_y : 1;
+    h->bits = mlv_play_bit_depth(rawi.raw_info.bits_per_pixel, rawi.raw_info.white_level);
+    if (mlvi.videoClass & MLV_VIDEO_CLASS_FLAG_LJ92) h->flags |= GAL_FLAG_LJ92;
+    if (mlvi.audioClass) h->flags |= GAL_FLAG_SOUND;
+    h->fps_nom = mlvi.sourceFpsNom;
+    h->fps_denom = mlvi.sourceFpsDenom;
+    h->frames = mlvi.videoFrameCount;
+    h->chunks = 1;
+
+    uint64_t bytes = fsize;
+    gal_add_chunks(e->fullPath, h, &bytes);
+    h->bytes_lo = (uint32_t)bytes;
+    h->bytes_hi = (uint32_t)(bytes >> 32);
+
+    if (thumb && vidf_pos >= 0)
+    {
+        *pic = gal_decode(f, vidf_pos, vidf_size, h->flags & GAL_FLAG_LJ92, &rawi, h->xbin, h->ybin, thumb);
+    }
+    if (thumb && have_wavi && audf_n && gal_has_timecode(f, &wavi, audf_pos, audf_size, audf_n, h->fps_nom, h->fps_denom))
+    {
+        h->flags |= GAL_FLAG_TC;
+    }
+    FIO_CloseFile(f);
+    return 1;
+}
+
+/* the saved thumbnail of a clip, if it is still the same clip.  thumb = NULL: header only */
+static int gal_load(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb)
+{
+    char path[MAX_PATH];
+    gal_mth_path(e->fullPath, path, sizeof(path));
+    FILE *f = FIO_OpenFile(path, O_RDONLY | O_SYNC);
+    if (!f) return 0;
+
+    gal_thm_hdr_t t;
+    int ok = gal_read(f, 0, &t, sizeof(t)) &&
+             !memcmp(t.magic, "FGTH", 4) && t.version == GAL_THM_VERSION && t.hdr_size == sizeof(t) &&
+             t.thumb_w == GAL_TW && t.thumb_h == GAL_TH &&
+             t.mlv_size == e->fileSize && t.mlv_time == e->timestamp;
+    if (ok && thumb)
+    {
+        FIO_SeekSkipFile(f, sizeof(t), SEEK_SET);
+        ok = FIO_ReadFile(f, thumb, GAL_THM_BYTES) == GAL_THM_BYTES;
+    }
+    FIO_CloseFile(f);
+    if (ok) *h = t;
+    return ok;
+}
+
+static void gal_save(playlist_entry_t *e, gal_thm_hdr_t *h, uint8_t *thumb)
+{
+    char path[MAX_PATH];
+    gal_mth_path(e->fullPath, path, sizeof(path));
+    FILE *f = FIO_CreateFile(path);
+    if (!f) return;
+    memcpy(gal_io, h, sizeof(*h));
+    int ok = FIO_WriteFile(f, gal_io, sizeof(*h)) == sizeof(*h) &&
+             FIO_WriteFile(f, thumb, GAL_THM_BYTES) == GAL_THM_BYTES;
+    FIO_CloseFile(f);
+    if (!ok) FIO_RemoveFile(path);       /* card full: no half file left behind */
+}
+
+/* ---- screen ---- */
+
+/* thumbnail (GAL_TW x GAL_TH) into a cell of the YUV picture; src NULL = dark grey */
+static void gal_blit(const uint8_t *src, int bx, int by)
+{
+    struct vram_info *vr = get_yuv422_vram();
+    if (!vr || !vr->vram) return;
+    uint8_t *lv = vr->vram;
+
+    int x0 = BM2LV_X(bx) & ~1, x1 = BM2LV_X(bx + GAL_CW) & ~1;
+    int y0 = BM2LV_Y(by), y1 = BM2LV_Y(by + GAL_CH);
+    int dw = x1 - x0, dh = y1 - y0;
+    if (dw < 2 || dh < 2) return;
+    int half = (dw * 2 <= GAL_TW + 2);       /* LCD: 2 source pixels per screen pixel, average */
+    int probe = (bx - GAL_X0) / (GAL_CW + GAL_GX) + 3 * ((by - gal_top) / gal_row_pitch);
+
+    for (int y = 0; y < dh; y++)
+    {
+        uint8_t *d = lv + LV(x0, y0 + y);
+        if (!src)
+        {
+            for (int x = 0; x < dw; x += 2)
+            {
+                d[x * 2] = 0; d[x * 2 + 1] = 22; d[x * 2 + 2] = 0; d[x * 2 + 3] = 22;
+            }
+            continue;
+        }
+        int sy = (2 * y + 1) * GAL_TH / (2 * dh);
+        int sy2 = half ? MIN(sy + 1, GAL_TH - 1) : sy;
+        const uint8_t *r1 = src + sy * GAL_TW * 2;
+        const uint8_t *r2 = src + sy2 * GAL_TW * 2;
+
+        for (int x = 0; x < dw; x += 2)
+        {
+            int sx = ((2 * x + 1) * GAL_TW / (2 * dw)) & ~1;
+            if (half)
+            {
+                int sb = MIN(sx + 2, GAL_TW - 2);
+                const uint8_t *a = r1 + sx * 2, *b = r1 + sb * 2, *c = r2 + sx * 2, *e = r2 + sb * 2;
+                d[x * 2 + 0] = (uint8_t)(((int8_t)a[0] + (int8_t)b[0] + (int8_t)c[0] + (int8_t)e[0]) / 4);
+                d[x * 2 + 1] = (a[1] + a[3] + c[1] + c[3]) / 4;
+                d[x * 2 + 2] = (uint8_t)(((int8_t)a[2] + (int8_t)b[2] + (int8_t)c[2] + (int8_t)e[2]) / 4);
+                d[x * 2 + 3] = (b[1] + b[3] + e[1] + e[3]) / 4;
+            }
+            else
+            {
+                /* HDMI: each screen pixel takes the nearest thumbnail pixel; chroma from the
+                 * pair the first one is in */
+                int p0 = MIN((2 * x + 1) * GAL_TW / (2 * dw), GAL_TW - 1);
+                int p1 = MIN((2 * x + 3) * GAL_TW / (2 * dw), GAL_TW - 1);
+                const uint8_t *a = r1 + (p0 & ~1) * 2;
+                d[x * 2 + 0] = a[0];
+                d[x * 2 + 1] = r1[p0 * 2 + 1];
+                d[x * 2 + 2] = a[2];
+                d[x * 2 + 3] = r1[p1 * 2 + 1];
+            }
+        }
+    }
+
+    if (probe >= 0 && probe < GAL_PER_PAGE)
+    {
+        gal_probe_y[probe] = lv[LV(x0 + dw / 2, y0 + dh / 2) + 1];
+    }
+}
+
+/* Canon's playback screen ("No image": the card holds no photos) can redraw itself over the
+ * gallery; seen in the emulator after an arrow key.  The player's moving picture hides that at
+ * once, but the gallery stands still, so it checks a few of its own pixels (the header line
+ * and each thumbnail's centre) and repaints the page if they are gone. */
+static int gal_intact(void)
+{
+    if (bmp_getpixel(360, gal_head_line) != UI_LINE) return 0;
+
+    struct vram_info *vr = get_yuv422_vram();
+    if (!vr || !vr->vram) return 1;
+    for (int i = 0; i < GAL_PER_PAGE; i++)
+    {
+        if (gal_probe_y[i] < 0) continue;
+        int x, y;
+        gal_cell_xy(i, &x, &y);
+        int x0 = BM2LV_X(x) & ~1, x1 = BM2LV_X(x + GAL_CW) & ~1;
+        int y0 = BM2LV_Y(y), y1 = BM2LV_Y(y + GAL_CH);
+        if (vr->vram[LV(x0 + (x1 - x0) / 2, y0 + (y1 - y0) / 2) + 1] != gal_probe_y[i]) return 0;
+    }
+    return 1;
+}
+
+static void gal_text(int x, int y, int fg, int bg, int align, const char *s)
+{
+    bmp_printf(FONT(FONT_MED, fg, bg) | align, x, y, "%s", s);
+}
+
+/* clip name without folder and extension */
+static void gal_clip_name(int idx, char *out, int len)
+{
+    snprintf(out, len, "%s", mlv_play_short_name(mlv_playlist[idx].fullPath));
+    char *dot = strrchr(out, '.');
+    if (dot) *dot = 0;
+}
+
+/* a line of items, centred on the screen, each in its own colour */
+static void gal_centred(int y, char (*items)[32], const int *colors, int n, int gap)
+{
+    int w = 0, k;
+    for (k = 0; k < n; k++)
+        if (items[k][0]) w += bmp_string_width(FONT_MED, items[k]) + gap;
+    int x = (720 - (w - gap)) / 2;
+    for (k = 0; k < n; k++)
+    {
+        if (!items[k][0]) continue;
+        x += bmp_printf(FONT(FONT_MED, colors[k], COLOR_BLACK), x, y, "%s", items[k]) + gap;
+    }
+}
+
+static void gal_draw_header(int sel)
+{
+    char it[3][32] = { "", "", "" };
+    const int col[3] = { COLOR_WHITE, PB_GREY, PB_GREY };      /* PB_GREY differs on LCD and HDMI */
+    int y = 8;
+    bmp_fill(COLOR_BLACK, 0, 0, 720, gal_head_line);
+    snprintf(it[0], sizeof(it[0]), "%d %s", gal_n, gal_n == 1 ? "CLIP" : "CLIPS");
+
+    /* roll length, once every clip has been read */
+    uint32_t total = 0;
+    int all = 1;
+    for (int i = 0; i < gal_n; i++)
+    {
+        if (!gal_known[i]) { all = 0; break; }
+        if (gal_known[i] == 1)
+            total += gal_seconds(gal_info[i].frames, gal_info[i].fps_nom, gal_info[i].fps_denom);
+    }
+    if (all)
+    {
+        char t[24];
+        gal_total_text(t, sizeof(t), total);
+        snprintf(it[1], sizeof(it[1]), "%s RECORDED", t);
+        gal_summary_drawn = 1;
+    }
+
+    if (gal_card_minutes > 0)
+    {
+        snprintf(it[2], sizeof(it[2]), "%d MIN LEFT", gal_card_minutes - 1);
+    }
+    gal_centred(y, it, col, 3, 26);
+
+    int pages = (gal_n + GAL_PER_PAGE - 1) / GAL_PER_PAGE;
+    if (pages > 1)
+    {
+        char s[16];
+        snprintf(s, sizeof(s), "%d / %d", sel / GAL_PER_PAGE + 1, pages);
+        gal_text(720 - 16, y, PB_GREY, COLOR_BLACK, FONT_ALIGN_RIGHT, s);
+    }
+    bmp_fill(UI_LINE, 0, gal_head_line, 720, 1);
+}
+
+/* labels and the selection frame of one cell */
+static void gal_draw_cell(int i, int idx, int selected)
+{
+    int x, y;
+    gal_cell_xy(i, &x, &y);
+    int lab_y = y + GAL_CH + 3;
+    int lab_h = 2 * gal_fh + 9;
+    int bg = selected ? PB_SEL : COLOR_BLACK;
+    int fg = selected ? PB_SEL_TEXT : COLOR_WHITE;
+    int fg2 = selected ? PB_SEL_TEXT : PB_GREY;
+
+    /* frame around the thumbnail (or its absence), and the label panel */
+    int edge = selected ? PB_SEL : COLOR_EMPTY;
+    bmp_fill(edge, x - 3, y - 3, GAL_CW + 6, 3);
+    bmp_fill(edge, x - 3, y, 3, GAL_CH);
+    bmp_fill(edge, x + GAL_CW, y, 3, GAL_CH);
+    bmp_fill(selected ? PB_SEL : COLOR_EMPTY, x - 3, y + GAL_CH, GAL_CW + 6, 3);
+    bmp_fill(bg, x - 3, lab_y, GAL_CW + 6, lab_h);
+
+    if (idx < 0 || idx >= gal_n) return;
+
+    char name[40];
+    gal_clip_name(idx, name, sizeof(name));
+    gal_text(x + 4, lab_y + 3, fg, bg, 0, name);
+
+    if (gal_known[idx] == 1)
+    {
+        gal_thm_hdr_t *h = &gal_info[idx];
+        char s[40];
+        uint32_t sec = gal_seconds(h->frames, h->fps_nom, h->fps_denom);
+        if (!sec && h->frames) sec = 1;     /* under a second: 0:01, not 0:00 */
+        if (sec)
+        {
+            gal_duration_text(s, sizeof(s), sec);
+            gal_text(x + GAL_CW - 4, lab_y + 3, fg, bg, FONT_ALIGN_RIGHT, s);
+        }
+        mlv_play_format_text(s, sizeof(s), h->xres, h->yres);
+        /* never wider than the cell */
+        int len = strlen(s);
+        while (len > 3 && bmp_string_width(FONT_MED, s) > GAL_CW - 8) s[--len] = 0;
+        gal_text(x + 4, lab_y + gal_fh + 5, fg2, bg, 0, s);
+    }
+}
+
+static void gal_draw_details(int idx)
+{
+    bmp_fill(COLOR_BLACK, 0, gal_detail_y - 5, 720, 480 - (gal_detail_y - 5));
+    bmp_fill(UI_LINE, 0, gal_detail_y - 6, 720, 1);
+    if (idx < 0 || idx >= gal_n || gal_known[idx] != 1) return;
+
+    gal_thm_hdr_t *h = &gal_info[idx];
+    char s[5][32];
+    const int col[5] = { COLOR_WHITE, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE };
+    snprintf(s[0], sizeof(s[0]), "%dx%d", h->xres, h->yres);
+    snprintf(s[1], sizeof(s[1]), "%d BIT", h->bits);
+    mlv_play_fps_text(s[2], sizeof(s[2]), h->fps_nom, h->fps_denom);
+    snprintf(s[3], sizeof(s[3]), "%s", (h->flags & GAL_FLAG_TC) ? "TIMECODE" : (h->flags & GAL_FLAG_SOUND) ? "SOUND" : "NO SOUND");
+    gal_size_text(s[4], sizeof(s[4]), ((uint64_t)h->bytes_hi << 32) | h->bytes_lo);
+
+    gal_centred(gal_detail_y, s, col, 5, 26);
+}
+
+/* the whole page: picture area cleared, cells marked for loading */
+static void gal_draw_page(int sel)
+{
+    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+    vram_clear_lv();
+    clrscr();
+    gal_draw_header(sel);
+    for (int i = 0; i < GAL_PER_PAGE; i++)
+    {
+        int idx = first + i;
+        gal_probe_y[i] = -1;
+        gal_slot_state[i] = (idx < gal_n) ? 0 : 1;
+        if (idx < gal_n)
+        {
+            int x, y;
+            gal_cell_xy(i, &x, &y);
+            gal_blit(NULL, x, y);
+        }
+        gal_draw_cell(i, idx < gal_n ? idx : -1, idx == sel);
+    }
+    gal_draw_details(sel);
+}
+
+/* labels only (after a dialog covered them); the thumbnails are still in the YUV picture */
+static void gal_redraw_labels(int sel)
+{
+    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+    clrscr();
+    gal_draw_header(sel);
+    for (int i = 0; i < GAL_PER_PAGE; i++)
+    {
+        int idx = first + i;
+        gal_draw_cell(i, idx < gal_n ? idx : -1, idx == sel);
+        if (idx < gal_n && gal_slot_state[i] == 2)
+        {
+            int x, y;
+            gal_cell_xy(i, &x, &y);
+            gal_text(x + GAL_CW / 2, y + GAL_CH / 2 - gal_fh / 2, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "NO PREVIEW");
+        }
+    }
+    gal_draw_details(sel);
+}
+
+/* the page again from memory, after Canon drew over it */
+static void gal_repaint(int sel)
+{
+    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+    vram_clear_lv();
+    for (int i = 0; i < GAL_PER_PAGE; i++)
+    {
+        int idx = first + i;
+        if (idx >= gal_n) continue;
+        int x, y;
+        gal_cell_xy(i, &x, &y);
+        gal_blit(gal_slot_state[i] == 1 ? gal_slot[i] : NULL, x, y);
+    }
+    gal_redraw_labels(sel);
+}
+
+/* one piece of background work; returns 0 when there is nothing left */
+static int gal_work(int sel)
+{
+    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+
+    /* the thumbnails on screen first */
+    for (int i = 0; i < GAL_PER_PAGE; i++)
+    {
+        int idx = first + i;
+        if (idx >= gal_n || gal_slot_state[i]) continue;
+
+        playlist_entry_t *e = &mlv_playlist[idx];
+        int pic = 0;
+        if (gal_load(e, &gal_info[idx], gal_slot[i]))
+        {
+            pic = 1;
+            gal_known[idx] = 1;
+        }
+        else if (gal_scan(e, &gal_info[idx], gal_slot[i], &pic))
+        {
+            gal_known[idx] = 1;
+            if (pic) gal_save(e, &gal_info[idx], gal_slot[i]);
+        }
+        else
+        {
+            gal_known[idx] = 2;
+        }
+
+        int x, y;
+        gal_cell_xy(i, &x, &y);
+        gal_slot_state[i] = pic ? 1 : 2;
+        if (pic)
+        {
+            gal_blit(gal_slot[i], x, y);
+        }
+        else
+        {
+            gal_text(x + GAL_CW / 2, y + GAL_CH / 2 - gal_fh / 2, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "NO PREVIEW");
+        }
+        gal_draw_cell(i, idx, idx == sel);
+        if (idx == sel) gal_draw_details(sel);
+        return 1;
+    }
+
+    /* then the rest of the card, for the roll length */
+    for (int idx = 0; idx < gal_n; idx++)
+    {
+        if (gal_known[idx]) continue;
+        int pic;
+        playlist_entry_t *e = &mlv_playlist[idx];
+        gal_known[idx] = (gal_load(e, &gal_info[idx], NULL) || gal_scan(e, &gal_info[idx], NULL, &pic)) ? 1 : 2;
+        return 1;
+    }
+
+    if (!gal_summary_drawn)
+    {
+        gal_draw_header(sel);
+    }
+    return 0;
+}
+
+/* Minutes left: mlv_lite works it out only in Live View (it needs the running frame rate), so
+ * the player asks it on opening (gal_note_card); here it is scaled to the space free now,
+ * which changes when clips are deleted. */
+static void gal_note_card(void)
+{
+    gal_minutes_at_open = mlv_lite_card_minutes_left();
+    gal_free_32k_at_open = get_free_space_32k(get_shooting_card());
+}
+
+static int gal_minutes_now(void)
+{
+    if (gal_minutes_at_open <= 1 || !gal_free_32k_at_open)
+    {
+        return gal_minutes_at_open;
+    }
+    uint32_t now = get_free_space_32k(get_shooting_card());
+    uint64_t m = (uint64_t)(gal_minutes_at_open - 1) * now / gal_free_32k_at_open;
+    return (int)MIN(m, 9999) + 1;
+}
+
+static int gal_should_leave(void)
+{
+    return ml_shutdown_requested || sensor_cleaning || gui_state != GUISTATE_PLAYMENU ||
+           mlv_play_render_abort || !mlv_play_rendering;
+}
+
+/* Delete confirmation, starting on Cancel.  1 = delete */
+static int gal_confirm_delete(int idx)
+{
+    char name[40], s[64];
+    gal_clip_name(idx, name, sizeof(name));
+    int x0 = 100, x1 = 620, y0 = 130, y1 = 350;
+    int choice = 0;
+
+    bmp_fill(UI_LINE, x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+    bmp_fill(COLOR_BLACK, x0, y0, x1 - x0, y1 - y0);
+    snprintf(s, sizeof(s), "Delete %s?", name);
+    bmp_printf(FONT(FONT_LARGE, COLOR_WHITE, COLOR_BLACK) | FONT_ALIGN_CENTER, 360, y0 + 22, "%s", s);
+    gal_text(360, y0 + 34 + font_large.height, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "The clip and its thumbnail will be removed.");
+    gal_text(360, y0 + 38 + font_large.height + gal_fh, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "This cannot be undone.");
+
+    int next_check = get_ms_clock() + 100;
+    while (1)
+    {
+        /* Canon drew over the gallery and the dialog (holding TRASH on the camera did that):
+         * the page again, then the dialog */
+        if ((int)(get_ms_clock() - next_check) >= 0)
+        {
+            next_check = get_ms_clock() + 100;
+            if (!gal_intact())
+            {
+                gal_repaint(idx);
+                bmp_fill(UI_LINE, x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+                bmp_fill(COLOR_BLACK, x0, y0, x1 - x0, y1 - y0);
+                bmp_printf(FONT(FONT_LARGE, COLOR_WHITE, COLOR_BLACK) | FONT_ALIGN_CENTER, 360, y0 + 22, "%s", s);
+                gal_text(360, y0 + 34 + font_large.height, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "The clip and its thumbnail will be removed.");
+                gal_text(360, y0 + 38 + font_large.height + gal_fh, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "This cannot be undone.");
+            }
+        }
+
+        /* buttons */
+        int by = y1 - 30 - font_large.height;
+        int bh = font_large.height + 14;
+        for (int k = 0; k < 2; k++)
+        {
+            int bx = k ? 380 : 170;
+            int on = (choice == k);
+            bmp_fill(on ? PB_SEL : COLOR_BLACK, bx, by, 170, bh);
+            bmp_printf(FONT(FONT_LARGE, on ? PB_SEL_TEXT : COLOR_WHITE, on ? PB_SEL : COLOR_BLACK) | FONT_ALIGN_CENTER,
+                       bx + 85, by + 7, "%s", k ? "Delete" : "Cancel");
+        }
+
+        uint32_t key = 0;
+        if (gal_should_leave()) return 0;
+        if (msg_queue_receive(mlv_play_queue_osd, &key, 50)) continue;
+
+        switch (key)
+        {
+            case MODULE_KEY_PRESS_LEFT: case MODULE_KEY_PRESS_RIGHT:
+            case MODULE_KEY_WHEEL_LEFT: case MODULE_KEY_WHEEL_RIGHT:
+            case MODULE_KEY_WHEEL_UP:   case MODULE_KEY_WHEEL_DOWN:
+                choice = !choice;
+                break;
+            case MODULE_KEY_PRESS_SET: case MODULE_KEY_JOY_CENTER:
+                return choice;
+            case MODULE_KEY_MENU: case MODULE_KEY_TRASH: case MODULE_KEY_PLAY:
+                return 0;
+        }
+    }
+}
+
+/* removes clip idx (files and playlist entry); 1 = done */
+static int gal_delete(int idx)
+{
+    playlist_entry_t e = mlv_playlist[idx];
+    int ok = mlv_play_delete_work(e.fullPath);
+    if (!ok)
+    {
+        uint32_t size;
+        if (!FIO_GetFileSize(e.fullPath, &size)) return 0;    /* still there: nothing changed */
+    }
+    mlv_playlist_delete(e);
+    int rest = gal_n - idx - 1;
+    memmove(&gal_info[idx], &gal_info[idx + 1], rest * sizeof(gal_info[0]));
+    memmove(&gal_known[idx], &gal_known[idx + 1], rest);
+    gal_n--;
+    return ok;
+}
+
+static void gal_free(void)
+{
+    for (int i = 0; i < GAL_PER_PAGE; i++)
+    {
+        if (gal_slot[i]) fio_free(gal_slot[i]);
+        gal_slot[i] = NULL;
+    }
+    if (gal_io) fio_free(gal_io);
+    if (gal_info) free(gal_info);
+    if (gal_known) free(gal_known);
+    gal_io = NULL; gal_info = NULL; gal_known = NULL;
+}
+
+/* The gallery.  Returns the playlist index to play, or -1 to leave the player. */
+static int gal_run(int sel)
+{
+    gal_n = mlv_playlist_entries;
+    if (gal_n <= 0) return -1;
+    sel = COERCE(sel, 0, gal_n - 1);
+
+    gal_info = malloc(gal_n * sizeof(gal_info[0]));
+    gal_known = malloc(gal_n);
+    gal_io = fio_malloc(GAL_IO_SIZE);
+    int ok = gal_info && gal_known && gal_io;
+    for (int i = 0; i < GAL_PER_PAGE; i++)
+    {
+        gal_slot[i] = ok ? fio_malloc(GAL_THM_BYTES) : NULL;
+        if (!gal_slot[i]) ok = 0;
+    }
+    if (!ok)
+    {
+        /* not enough memory: play the clip, as the player did before the gallery */
+        gal_free();
+        return sel;
+    }
+    memset(gal_known, 0, gal_n);
+    memset(gal_info, 0, gal_n * sizeof(gal_info[0]));
+
+    /* the render and OSD tasks stand aside (each within a second) */
+    mlv_play_gal_osd_ack = mlv_play_gal_render_ack = 0;
+    mlv_play_in_gallery = 1;
+    msg_queue_post(mlv_play_queue_osd, 0);
+    for (int i = 0; i < 75; i++)
+    {
+        if ((mlv_play_gal_osd_ack || !mlv_play_osd_running) && (mlv_play_gal_render_ack || !mlv_play_rendering)) break;
+        msleep(20);
+    }
+
+    {
+        uint32_t t = rgb2yuv422(0, 255, 0);      /* BT.601 Y 149, BT.709 Y 182 */
+        gal_rec709 = ((t >> 8) & 0xFF) > 165;
+    }
+    gal_card_minutes = gal_minutes_now();
+    gal_summary_drawn = 0;
+    gal_layout();
+    gal_draw_page(sel);
+
+    int result = -1;
+    int busy = 1;
+    int next_check = get_ms_clock() + 100;
+    while (1)
+    {
+        if (gal_should_leave()) { result = -1; break; }
+
+        if ((int)(get_ms_clock() - next_check) >= 0)
+        {
+            next_check = get_ms_clock() + 100;
+            if (!gal_intact())
+            {
+                gal_repaint(sel);
+            }
+        }
+
+        uint32_t key = 0;
+        if (msg_queue_receive(mlv_play_queue_osd, &key, busy ? 10 : 50))
+        {
+            if (busy) busy = gal_work(sel);
+            continue;
+        }
+
+        int old = sel;
+        switch (key)
+        {
+            case MODULE_KEY_PRESS_RIGHT: case MODULE_KEY_WHEEL_RIGHT: case MODULE_KEY_WHEEL_DOWN:
+                if (sel + 1 < gal_n) sel++;
+                break;
+            case MODULE_KEY_PRESS_LEFT: case MODULE_KEY_WHEEL_LEFT: case MODULE_KEY_WHEEL_UP:
+                if (sel > 0) sel--;
+                break;
+            case MODULE_KEY_PRESS_DOWN:
+                if (sel + 3 < gal_n) sel += 3;
+                else if (sel / 3 < (gal_n - 1) / 3) sel = gal_n - 1;
+                break;
+            case MODULE_KEY_PRESS_UP:
+                if (sel >= 3) sel -= 3;
+                break;
+            case MODULE_KEY_PRESS_SET: case MODULE_KEY_JOY_CENTER:
+                result = sel;
+                goto done;
+            case MODULE_KEY_MENU: case MODULE_KEY_PLAY:
+                result = -1;
+                goto done;
+            case MODULE_KEY_TRASH:
+                if (gal_confirm_delete(sel))
+                {
+                    bmp_fill(COLOR_BLACK, 100, 130, 520, 220);
+                    gal_text(360, 230, COLOR_WHITE, COLOR_BLACK, FONT_ALIGN_CENTER, "Deleting...");
+                    int done_ok = gal_delete(sel);
+                    if (gal_n <= 0) { result = -1; goto done; }
+                    if (!done_ok)
+                    {
+                        mlv_play_show_dlg(2000, "Delete failed.");
+                    }
+                    sel = MIN(sel, gal_n - 1);
+                    gal_summary_drawn = 0;
+                    gal_card_minutes = gal_minutes_now();
+                    gal_draw_page(sel);
+                    busy = 1;
+                }
+                else
+                {
+                    gal_redraw_labels(sel);
+                }
+                continue;
+        }
+
+        if (sel != old)
+        {
+            if (sel / GAL_PER_PAGE != old / GAL_PER_PAGE)
+            {
+                gal_draw_page(sel);
+                busy = 1;
+            }
+            else
+            {
+                int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+                gal_draw_cell(old - first, old, 0);
+                gal_draw_cell(sel - first, sel, 1);
+                gal_draw_details(sel);
+            }
+        }
+    }
+
+done:
+    gal_free();
+    vram_clear_lv();
+    clrscr();
+    mlv_play_in_gallery = 0;
+    return result;
+}
+
+/* newest clip first (file time, then name), the order of the gallery and of << >> */
+static void gal_sort_playlist(void)
+{
+    for (uint32_t i = 1; i < mlv_playlist_entries; i++)
+    {
+        playlist_entry_t t = mlv_playlist[i];
+        int j = i - 1;
+        while (j >= 0 && (mlv_playlist[j].timestamp < t.timestamp ||
+               (mlv_playlist[j].timestamp == t.timestamp && strcmp(mlv_playlist[j].fullPath, t.fullPath) < 0)))
+        {
+            mlv_playlist[j + 1] = mlv_playlist[j];
+            j--;
+        }
+        mlv_playlist[j + 1] = t;
+    }
+}
+
+static int gal_find(const char *path)
+{
+    for (uint32_t i = 0; i < mlv_playlist_entries; i++)
+        if (!strcmp(mlv_playlist[i].fullPath, path)) return i;
+    return -1;
+}
+
 static struct semaphore * mlv_play_sem = 0;
 
 static void mlv_play_task(void *priv)
@@ -3014,6 +4039,12 @@ static void mlv_play_task(void *priv)
     FILE **chunk_files = NULL;
     uint32_t chunk_count = 0;
     char *filename = (char *)priv;
+
+    /* opened with PLAY: the gallery first (the newest clip selected).  Opened on a file from
+     * the file manager: that file plays, and MENU then shows the gallery. */
+    int show_gallery = (filename == NULL);
+    int gal_sel = 0;
+    mlv_play_return_to_gallery = 0;
     
     /* playback at last recorded file */
     if(!filename)
@@ -3028,12 +4059,16 @@ static void mlv_play_task(void *priv)
         }
     }
 
+    /* still in Live View: how many minutes the card holds at the current settings */
+    gal_note_card();
+
     /* get into Canon's PLAY mode */
     mlv_play_enter_playback();
 
     /* create playlist */
     mlv_play_show_dlg(0, "Building playlist...");
     mlv_playlist_build(0);
+    gal_sort_playlist();
     mlv_play_show_dlg(0, 0);
     
     if (filename)
@@ -3041,7 +4076,13 @@ static void mlv_play_task(void *priv)
         uint32_t size = 0;
         /* is this file still available? if not, show dialog and return */
         
-        if(FIO_GetFileSize(filename, &size))
+        if (show_gallery)
+        {
+            /* the last clip recorded, selected in the gallery (if it is still there) */
+            gal_sel = MAX(gal_find(filename), 0);
+            filename = 0;
+        }
+        else if(FIO_GetFileSize(filename, &size))
         {
             char msg[50];
             snprintf(msg, sizeof(msg), "%s\nnot found", strrchr(filename, '/')+1);
@@ -3056,7 +4097,7 @@ static void mlv_play_task(void *priv)
         }
     }
 
-    /* if called with NULL, or the requested file was not found, play last file found when building playlist */
+    /* if called with NULL, or the requested file was not found: the gallery */
     if(!filename)
     {
         if(mlv_playlist_entries <= 0)
@@ -3064,12 +4105,23 @@ static void mlv_play_task(void *priv)
             mlv_play_show_dlg(2000, "No videos found");
             goto cleanup;
         }
-        
-        strncpy(mlv_play_current_filename, mlv_playlist[mlv_playlist_entries-1].fullPath, sizeof(mlv_play_current_filename));
+        show_gallery = 1;
     }
     
     do
     {
+        if (show_gallery)
+        {
+            int pick = gal_run(gal_sel);
+            if (pick < 0)
+            {
+                goto cleanup;
+            }
+            gal_sel = pick;
+            strncpy(mlv_play_current_filename, mlv_playlist[pick].fullPath, sizeof(mlv_play_current_filename));
+            show_gallery = 0;
+        }
+
         if(!strlen(mlv_play_current_filename))
         {
             goto cleanup;
@@ -3099,13 +4151,30 @@ static void mlv_play_task(void *priv)
         mlv_play_delete_if_requested();
         
         /* playback finished. wait until... hmm.. something happens */
-        while(!strlen(mlv_play_next_filename) && !mlv_play_should_stop())
+        while(!strlen(mlv_play_next_filename) && !mlv_play_should_stop() && !mlv_play_return_to_gallery)
         {
             msleep(100);
         }
 
         /* anything more to delete? */
         mlv_play_delete_if_requested();
+
+        /* MENU: back to the gallery, on the clip just played (or the next one, if it was deleted) */
+        if (mlv_play_return_to_gallery)
+        {
+            mlv_play_return_to_gallery = 0;
+            mlv_play_stopfile = 0;
+            int at = gal_find(mlv_play_current_filename);
+            if (at < 0) at = gal_find(mlv_play_next_filename);
+            gal_sel = MAX(at, 0);
+            strcpy(mlv_play_next_filename, "");
+            if (mlv_playlist_entries <= 0)
+            {
+                break;
+            }
+            show_gallery = 1;
+            continue;
+        }
 
         strncpy(mlv_play_current_filename, mlv_play_next_filename, sizeof(mlv_play_next_filename));
 
