@@ -2672,6 +2672,98 @@ static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0,
     *score_out = (n >= FB_N_MIN && sum_all) ? (int) (sum_big * 100 / sum_all) : 0;
 }
 
+/* FOCUS TEST BUILD ONLY (not for main): records what Focus Boxes see, so they can be tuned on a
+ * computer with the camera's real picture and noise.  With Focus Boxes on, on the LCD, in standby:
+ * 3 s after Live View settles, every pass for 20 s is saved to ML/LOGS/FBCAPnn.BIN (one capture
+ * per start-up): a 64-byte header, the cells' raw scores, smoothed scores and drawn box sizes
+ * (14 x 16 each), then the Live View luma (Y) plane. */
+#define FB_CAPTURE 1
+#ifdef FB_CAPTURE
+#define FBCAP_MS 20000
+static uint8_t * fbcap_buf = 0;
+static volatile int fbcap_len = 0;      /* bytes ready for the task to write */
+static int fbcap_state = 0;             /* 0 waiting, 1 recording, 2 done */
+static int fbcap_start = 0, fbcap_end = 0;
+
+static void fbcap_take(uint8_t * lvb, int pitch, int lw, int lh, int field, int family, int moving,
+                       int gx0, int gy0, int cell, int cols, int rows, int t0,
+                       uint8_t (*rat)[FB_MAXC], uint8_t (*sc)[FB_MAXC], uint8_t (*dl)[FB_MAXC])
+{
+    if (fbcap_state == 2 || RECORDING || field || lw > 1000 || lh > 600) return;
+    if (fbcap_state == 0)
+    {
+        if (!fbcap_start) { fbcap_start = t0 + 3000; return; }
+        if (t0 < fbcap_start) return;
+        int size = 64 + 3 * FB_MAXR * FB_MAXC + lw * lh;
+        fbcap_buf = fio_malloc(size);
+        if (!fbcap_buf) { fbcap_state = 2; return; }
+        fbcap_state = 1;
+        fbcap_end = t0 + FBCAP_MS;
+        NotifyBox(2000, "Focus test: recording 20 s");
+    }
+    if (fbcap_len) return;                  /* the last pass is still being written: skip this one */
+
+    uint8_t * b = fbcap_buf;
+    memset(b, 0, 64);
+    memcpy(b, "FBC1", 4);
+    *(uint32_t *)(b + 4) = t0;
+    *(uint16_t *)(b + 8) = lw;   *(uint16_t *)(b + 10) = lh;
+    b[12] = family; b[13] = moving; b[14] = FB_MAXR; b[15] = FB_MAXC;
+    *(uint16_t *)(b + 16) = gx0; *(uint16_t *)(b + 18) = gy0;
+    *(uint16_t *)(b + 20) = cell; *(uint16_t *)(b + 22) = cols; *(uint16_t *)(b + 24) = rows;
+    *(int16_t *)(b + 26) = BM2LV_X(0);   *(int16_t *)(b + 28) = BM2LV_X(720);
+    *(int16_t *)(b + 30) = BM2LV_Y(0);   *(int16_t *)(b + 32) = BM2LV_Y(480);
+    b[34] = fb_tunings[family].edge; b[35] = fb_tunings[family].on; b[36] = fb_tunings[family].off;
+    b[37] = fb_tunings[family].mid;  b[38] = fb_tunings[family].big;
+    *(uint16_t *)(b + 40) = lens_info.raw_iso;
+    uint8_t * q = b + 64;
+    memcpy(q, rat, FB_MAXR * FB_MAXC); q += FB_MAXR * FB_MAXC;
+    memcpy(q, sc,  FB_MAXR * FB_MAXC); q += FB_MAXR * FB_MAXC;
+    memcpy(q, dl,  FB_MAXR * FB_MAXC); q += FB_MAXR * FB_MAXC;
+    for (int y = 0; y < lh; y++)
+    {
+        uint32_t * src = (uint32_t *) (lvb + y * pitch);
+        for (int i = 0; i < lw / 2; i++)
+        {
+            uint32_t w = src[i];
+            q[2 * i] = (w >> 8) & 0xFF;
+            q[2 * i + 1] = w >> 24;
+        }
+        q += lw;
+    }
+    fbcap_len = q - fbcap_buf;
+}
+
+/* from the Focus Boxes task, outside the BMP lock */
+static void fbcap_write(void)
+{
+    static FILE * f = 0;
+    static char name[32];
+    if (fbcap_state == 0) return;
+    if (fbcap_len)
+    {
+        if (!f)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                snprintf(name, sizeof(name), "ML/LOGS/FBCAP%02d.BIN", i);
+                uint32_t sz;
+                if (FIO_GetFileSize(name, &sz)) break;
+            }
+            f = FIO_CreateFile(name);
+            if (!f) { fbcap_state = 2; fbcap_len = 0; return; }
+        }
+        FIO_WriteFile(f, fbcap_buf, fbcap_len);
+        fbcap_len = 0;
+    }
+    if (fbcap_state == 1 && get_ms_clock() > fbcap_end)
+    {
+        fbcap_state = 2;
+        if (f) { FIO_CloseFile(f); f = 0; NotifyBox(4000, "Focus test saved: %s", name + 8); }
+    }
+}
+#endif
+
 static void __attribute__((noinline)) focus_boxes_step(void)
 {
     int t0 = get_ms_clock();
@@ -2960,6 +3052,9 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                 fb_box(c, r, L, fb_color);          /* repaint: other drawing may have covered it (and a new color) */
         }
     }
+    #ifdef FB_CAPTURE
+    fbcap_take(lvb, pitch, lw, lh, field, family, moving, gx0, gy0, cell, cols, rows, t0, rat, sc, dl);
+    #endif
     fb_valid = 1;
 }
 #endif
@@ -5826,6 +5921,9 @@ static void focus_boxes_task(void * unused)
         if (now < settle_until) continue;
         if (WF_FULL_ACTIVE) { fb_valid = 0; continue; }   /* under the full-screen waveform */
         BMP_LOCK( focus_boxes_step(); )
+        #ifdef FB_CAPTURE
+        fbcap_write();
+        #endif
     }
 }
 TASK_CREATE( "fbox_task", focus_boxes_task, 0, 0x1e, 0x2000 );
