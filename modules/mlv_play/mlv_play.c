@@ -3098,15 +3098,18 @@ static int gal_summary_drawn = 0;
 static int gal_probe_y[GAL_PER_PAGE];   /* Y left at each cell's centre (-1: none), see gal_intact */
 
 /* layout, from the font height */
-static int gal_fh, gal_top, gal_row_pitch, gal_detail_y, gal_hint_y;
+static int gal_fh, gal_head_line, gal_top, gal_row_pitch, gal_detail_y;
 
 static void gal_layout(void)
 {
+    /* summary line on top, details line at the bottom, the two rows of clips centred between */
     gal_fh = font_med.height;
-    gal_top = gal_fh + 20;                                  /* first thumbnail row */
+    gal_head_line = gal_fh + 11;
+    gal_detail_y = 480 - gal_fh - 12;
     gal_row_pitch = GAL_CH + 2 * gal_fh + 18;
-    gal_detail_y = gal_top + gal_row_pitch + GAL_CH + 2 * gal_fh + 18;
-    gal_hint_y = gal_detail_y + gal_fh + 10;
+    int grid = gal_row_pitch + GAL_CH + 2 * gal_fh + 12;    /* top of row 1 to bottom of row 2's labels */
+    int room = (gal_detail_y - 6) - (gal_head_line + 1);
+    gal_top = gal_head_line + 1 + (room - grid) / 2 + 2;
 }
 
 static void gal_cell_xy(int i, int *x, int *y)
@@ -3467,7 +3470,7 @@ static void gal_blit(const uint8_t *src, int bx, int by)
  * and each thumbnail's centre) and repaints the page if they are gone. */
 static int gal_intact(void)
 {
-    if (bmp_getpixel(360, gal_top - 9) != UI_LINE) return 0;
+    if (bmp_getpixel(360, gal_head_line) != UI_LINE) return 0;
 
     struct vram_info *vr = get_yuv422_vram();
     if (!vr || !vr->vram) return 1;
@@ -3496,13 +3499,27 @@ static void gal_clip_name(int idx, char *out, int len)
     if (dot) *dot = 0;
 }
 
+/* a line of items, centred on the screen, each in its own colour */
+static void gal_centred(int y, char (*items)[32], const int *colors, int n, int gap)
+{
+    int w = 0, k;
+    for (k = 0; k < n; k++)
+        if (items[k][0]) w += bmp_string_width(FONT_MED, items[k]) + gap;
+    int x = (720 - (w - gap)) / 2;
+    for (k = 0; k < n; k++)
+    {
+        if (!items[k][0]) continue;
+        x += bmp_printf(FONT(FONT_MED, colors[k], COLOR_BLACK), x, y, "%s", items[k]) + gap;
+    }
+}
+
 static void gal_draw_header(int sel)
 {
-    char s[48];
+    char it[3][32] = { "", "", "" };
+    const int col[3] = { COLOR_WHITE, PB_GREY, PB_GREY };      /* PB_GREY differs on LCD and HDMI */
     int y = 8;
-    bmp_fill(COLOR_BLACK, 0, 0, 720, gal_top - 8);
-    snprintf(s, sizeof(s), "%d %s", gal_n, gal_n == 1 ? "CLIP" : "CLIPS");
-    int x = 16 + bmp_printf(FONT(FONT_MED, COLOR_WHITE, COLOR_BLACK), 16, y, "%s", s) + 24;
+    bmp_fill(COLOR_BLACK, 0, 0, 720, gal_head_line);
+    snprintf(it[0], sizeof(it[0]), "%d %s", gal_n, gal_n == 1 ? "CLIP" : "CLIPS");
 
     /* roll length, once every clip has been read */
     uint32_t total = 0;
@@ -3515,21 +3532,26 @@ static void gal_draw_header(int sel)
     }
     if (all)
     {
-        gal_total_text(s, sizeof(s), total);
-        x += bmp_printf(FONT(FONT_MED, PB_GREY, COLOR_BLACK), x, y, "%s", s) + 24;
+        char t[24];
+        gal_total_text(t, sizeof(t), total);
+        snprintf(it[1], sizeof(it[1]), "%s RECORDED", t);
         gal_summary_drawn = 1;
     }
 
     if (gal_card_minutes > 0)
     {
-        snprintf(s, sizeof(s), "%d MIN LEFT", gal_card_minutes - 1);
-        bmp_printf(FONT(FONT_MED, PB_GREY, COLOR_BLACK), x, y, "%s", s);
+        snprintf(it[2], sizeof(it[2]), "%d MIN LEFT", gal_card_minutes - 1);
     }
+    gal_centred(y, it, col, 3, 26);
 
     int pages = (gal_n + GAL_PER_PAGE - 1) / GAL_PER_PAGE;
-    snprintf(s, sizeof(s), "%d / %d", sel / GAL_PER_PAGE + 1, pages);
-    gal_text(720 - 16, y, PB_GREY, COLOR_BLACK, FONT_ALIGN_RIGHT, s);
-    bmp_fill(UI_LINE, 0, gal_top - 9, 720, 1);
+    if (pages > 1)
+    {
+        char s[16];
+        snprintf(s, sizeof(s), "%d / %d", sel / GAL_PER_PAGE + 1, pages);
+        gal_text(720 - 16, y, PB_GREY, COLOR_BLACK, FONT_ALIGN_RIGHT, s);
+    }
+    bmp_fill(UI_LINE, 0, gal_head_line, 720, 1);
 }
 
 /* labels and the selection frame of one cell */
@@ -3578,38 +3600,20 @@ static void gal_draw_cell(int i, int idx, int selected)
 
 static void gal_draw_details(int idx)
 {
-    bmp_fill(COLOR_BLACK, 0, gal_detail_y - 5, 720, gal_fh + 8);
+    bmp_fill(COLOR_BLACK, 0, gal_detail_y - 5, 720, 480 - (gal_detail_y - 5));
     bmp_fill(UI_LINE, 0, gal_detail_y - 6, 720, 1);
     if (idx < 0 || idx >= gal_n || gal_known[idx] != 1) return;
 
     gal_thm_hdr_t *h = &gal_info[idx];
-    char s[5][24];
+    char s[5][32];
+    const int col[5] = { COLOR_WHITE, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE };
     snprintf(s[0], sizeof(s[0]), "%dx%d", h->xres, h->yres);
     snprintf(s[1], sizeof(s[1]), "%d BIT", h->bits);
     mlv_play_fps_text(s[2], sizeof(s[2]), h->fps_nom, h->fps_denom);
     snprintf(s[3], sizeof(s[3]), "%s", (h->flags & GAL_FLAG_TC) ? "TIMECODE" : (h->flags & GAL_FLAG_SOUND) ? "SOUND" : "NO SOUND");
     gal_size_text(s[4], sizeof(s[4]), ((uint64_t)h->bytes_hi << 32) | h->bytes_lo);
 
-    int x = 16;
-    for (int k = 0; k < 5; k++)
-    {
-        if (!s[k][0]) continue;
-        x += bmp_printf(FONT(FONT_MED, COLOR_WHITE, COLOR_BLACK), x, gal_detail_y, "%s", s[k]) + 26;
-    }
-}
-
-static void gal_draw_hints(void)
-{
-    static const char *keys[3] = { "SET", "TRASH", "MENU" };
-    static const char *what[3] = { "PLAY", "DELETE", "EXIT" };
-    bmp_fill(COLOR_BLACK, 0, gal_hint_y - 5, 720, 480 - (gal_hint_y - 5));
-    bmp_fill(UI_LINE, 0, gal_hint_y - 6, 720, 1);
-    int x = 16;
-    for (int k = 0; k < 3; k++)
-    {
-        x += bmp_printf(FONT(FONT_MED, COLOR_WHITE, COLOR_BLACK), x, gal_hint_y, "%s", keys[k]) + 8;
-        x += bmp_printf(FONT(FONT_MED, PB_GREY, COLOR_BLACK), x, gal_hint_y, "%s", what[k]) + 34;
-    }
+    gal_centred(gal_detail_y, s, col, 5, 26);
 }
 
 /* the whole page: picture area cleared, cells marked for loading */
@@ -3633,7 +3637,6 @@ static void gal_draw_page(int sel)
         gal_draw_cell(i, idx < gal_n ? idx : -1, idx == sel);
     }
     gal_draw_details(sel);
-    gal_draw_hints();
 }
 
 /* labels only (after a dialog covered them); the thumbnails are still in the YUV picture */
@@ -3654,7 +3657,6 @@ static void gal_redraw_labels(int sel)
         }
     }
     gal_draw_details(sel);
-    gal_draw_hints();
 }
 
 /* the page again from memory, after Canon drew over it */
