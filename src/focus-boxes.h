@@ -1,0 +1,335 @@
+/** \file
+ * Focus Boxes (V10): the decisions, kept apart from the camera so tests/fbox_tests.c and a replay of
+ * recorded Live View can run this very code on a computer.  zebra.c measures each cell's sharpness
+ * score (fb_cell_measure), samples the brightness profiles below, and draws the boxes.
+ *
+ * V10 test 16 (recorded on the camera, replayed): handheld, the old "camera moving" mode (made for
+ * pans) was on almost all the time; it dropped the smoothing, so every small shift and every bit of
+ * shake blur blinked boxes.  And about 57 cells were above the line to keep a box on a steady frame,
+ * against 13 truly sharp ones, so the weakest kept trading places under the 30-box limit.  Now:
+ * - the picture's shift is measured from brightness profiles and the boxes move with it, a cell at a
+ *   time; while the picture is smeared they hold; when it cannot be followed (a fast pan) they hold,
+ *   then hide until it settles
+ * - 1x3: a stricter line (the recording: soft areas up to ~61, sharp detail 70-89)
+ * - a box shown keeps its place against a newcomer with almost the same score
+ * - a cell that briefly has too little detail to judge keeps its score for a moment
+ */
+#ifndef _FOCUS_BOXES_H_
+#define _FOCUS_BOXES_H_
+
+#include <stdint.h>
+
+#define FB_MAXC 16      /* V10 test 12: 16 across (was 20), like the Varicam's ~15: bigger cells, steadier scores */
+#define FB_MAXR 14
+#define FB_MAXBOX 30
+
+#define FB_HYST     3       /* a box changes size only 3 points past the step */
+#define FB_SURE     70      /* sure enough on its own; below this a cell also needs a neighbour still in focus */
+#ifndef FB_KEEP
+#define FB_KEEP 8       /* ranking: a box already shown counts 8 points more (was 3: swapped with near-equals) */
+#endif
+#define FB_ON_MS    100     /* a cell must be in focus this long before its box appears */
+#ifndef FB_OFF_MS
+#define FB_OFF_MS 500     /* and out of focus this long before it goes (was 300) */
+#endif
+#ifndef FB_ZERO_MS
+#define FB_ZERO_MS 400     /* a cell with too little detail to judge keeps its score this long */
+#endif
+
+/* motion */
+#define FB_PROF_STEP 4      /* the picture is sampled every 4 px across and down (2 pixels at each point) */
+#define FB_PROF_MAX 240     /* profile points */
+#define FB_SEARCH   12      /* shifts searched: +-12 points = +-48 px */
+#ifndef FB_DEAD
+#define FB_DEAD     4       /* a shift this small (px) is taken as none: within the measurement's precision */
+#endif
+#ifndef FB_Q_MIN
+#define FB_Q_MIN 80      /* match quality (0..100) below this: the picture cannot be followed */
+#endif
+#ifndef FB_BLUR
+#define FB_BLUR 12      /* px per 100 ms: faster than this, the picture is smeared: hold */
+#endif
+#ifndef FB_LOST_MS
+#define FB_LOST_MS 300     /* cannot follow for this long: hide until it settles */
+#endif
+
+struct fb_tuning { uint8_t edge, on, off, mid, big; };
+
+enum { FB_STEADY = 0, FB_BLURRED, FB_LOST, FB_HIDDEN };
+
+struct fb_state
+{
+    /* decisions */
+    int valid;
+    uint16_t sm[FB_MAXR][FB_MAXC];      /* smoothed score, 1/8 points */
+    uint8_t  lvl[FB_MAXR][FB_MAXC];     /* box size level shown (0 none, 1..3) */
+    int      since[FB_MAXR][FB_MAXC];   /* when the cell last switched between in and out of focus */
+    int      zero[FB_MAXR][FB_MAXC];    /* since when the cell has had too little detail (-1: it has enough) */
+    uint8_t  sc[FB_MAXR][FB_MAXC];      /* smoothed score, points (for the caller) */
+    /* motion */
+    int prof_ok, ncol, nrow, last_t;
+    int colp[FB_PROF_MAX], rowp[FB_PROF_MAX];
+    int acc_x, acc_y;                   /* picture shift not yet passed on to the cells, px */
+    int lost_since, lost, hidden;
+    int last_dx, last_dy, last_q;       /* for the curious */
+};
+
+static inline int fb_abs(int v) { return v < 0 ? -v : v; }
+
+static void fb_reset(struct fb_state * s)
+{
+    s->valid = 0; s->prof_ok = 0; s->acc_x = s->acc_y = 0;
+    s->lost = 0; s->hidden = 0; s->lost_since = 0;
+    for (int r = 0; r < FB_MAXR; r++)
+        for (int c = 0; c < FB_MAXC; c++)
+        {
+            s->sm[r][c] = 0; s->lvl[r][c] = 0; s->since[r][c] = 0; s->zero[r][c] = -1; s->sc[r][c] = 0;
+        }
+}
+
+/* Brightness profiles of the grid area (screen coordinates x0, y0, w, h), from one grid of samples
+ * every FB_PROF_STEP px across and down, so neither direction is favoured: the column profile (one
+ * point per 4 px across, summed down) and the row profile (one per 4 px down, summed across).
+ * pair(ctx, x, y) returns the luma of screen pixels x and x+1 at row y, added. */
+static void fb_profiles(int (*pair)(void * ctx, int x, int y), void * ctx, int x0, int y0, int w, int h,
+                        int * colp, int * ncol, int * rowp, int * nrow)
+{
+    int nc = w / FB_PROF_STEP, nr = h / FB_PROF_STEP;
+    if (nc > FB_PROF_MAX) nc = FB_PROF_MAX;
+    if (nr > FB_PROF_MAX) nr = FB_PROF_MAX;
+    for (int i = 0; i < nc; i++) colp[i] = 0;
+    for (int j = 0; j < nr; j++)
+    {
+        int v = 0;
+        for (int i = 0; i < nc; i++)
+        {
+            int p = pair(ctx, x0 + FB_PROF_STEP * i, y0 + FB_PROF_STEP * j);
+            colp[i] += p; v += p;
+        }
+        rowp[j] = v;
+    }
+    *ncol = nc; *nrow = nr;
+}
+
+/* b[i] ~ a[i - s]: the best s (profile points), and how well it matches (0..100).  Each shift is
+ * compared on the overlap only, with the overlap's own average brightness taken out of both (new
+ * picture coming in at the edge changes the whole profile's average, not the match). */
+static void fb_match(const int * a, const int * b, int n, int * best_s, int * q100)
+{
+    int64_t best = -1; int bs = 0;
+    for (int s = -FB_SEARCH; s <= FB_SEARCH; s++)
+    {
+        int lo = s > 0 ? s : 0, hi = s < 0 ? n + s : n;
+        int m = hi - lo;
+        if (m < n / 2) continue;
+        int64_t sa = 0, sb = 0;
+        for (int i = lo; i < hi; i++) { sa += a[i - s]; sb += b[i]; }
+        int ma = (int)(sa / m), mb = (int)(sb / m);
+        int64_t e = 0;
+        for (int i = lo; i < hi; i++) e += fb_abs((b[i] - mb) - (a[i - s] - ma));
+        e = e * 1000 / m;
+        if (best < 0 || e < best) { best = e; bs = s; }
+    }
+    int64_t sa = 0;
+    for (int i = 0; i < n; i++) sa += a[i];
+    int ma = (int)(sa / n);
+    int64_t flat = 0;
+    for (int i = 0; i < n; i++) flat += fb_abs(a[i] - ma);
+    flat = flat * 1000 / n;
+    *best_s = bs;
+    *q100 = (flat > 0 && best >= 0) ? (int)(100 - best * 100 / flat) : 0;
+}
+
+/* moves every cell's state by (cx, cy) cells; the cells left behind start empty */
+static void fb_shift_cells(struct fb_state * s, int cx, int cy, int rows, int cols)
+{
+    #define FB_SHIFT(arr, empty) do {                                                       \
+        for (int r = (cy > 0 ? rows - 1 : 0); cy > 0 ? r >= 0 : r < rows; r += (cy > 0 ? -1 : 1)) \
+            for (int c = (cx > 0 ? cols - 1 : 0); cx > 0 ? c >= 0 : c < cols; c += (cx > 0 ? -1 : 1)) \
+            {                                                                               \
+                int sr = r - cy, scc = c - cx;                                              \
+                s->arr[r][c] = (sr >= 0 && sr < rows && scc >= 0 && scc < cols) ? s->arr[sr][scc] : (empty); \
+            }                                                                               \
+    } while (0)
+    FB_SHIFT(sm, 0); FB_SHIFT(lvl, 0); FB_SHIFT(since, 0); FB_SHIFT(zero, 0);
+    #undef FB_SHIFT
+}
+
+/* The picture's movement since the last pass, from this pass's profiles: shifts the cells' state
+ * with it and says what to do now (FB_STEADY: judge the cells; FB_BLURRED, FB_LOST: keep the boxes
+ * as they are; FB_HIDDEN: no boxes). */
+static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int * rowp, int nrow,
+                     int t0, int cell, int rows, int cols)
+{
+    int mode = FB_STEADY;
+    if (s->prof_ok && ncol == s->ncol && nrow == s->nrow)
+    {
+        int sx, qx, sy, qy;
+        fb_match(s->colp, colp, ncol, &sx, &qx);
+        fb_match(s->rowp, rowp, nrow, &sy, &qy);
+        int dx = FB_PROF_STEP * sx, dy = FB_PROF_STEP * sy, q = qx < qy ? qx : qy;
+        s->last_dx = dx; s->last_dy = dy; s->last_q = q;
+        int big = fb_abs(dx) > fb_abs(dy) ? fb_abs(dx) : fb_abs(dy);
+        int dt = t0 - s->last_t; if (dt < 1) dt = 1;
+        if (q < FB_Q_MIN || big >= FB_PROF_STEP * FB_SEARCH - FB_PROF_STEP)
+        {
+            mode = FB_LOST;
+        }
+        else
+        {
+            s->lost = 0;
+            if (fb_abs(dx) <= FB_DEAD && fb_abs(dy) <= FB_DEAD) dx = dy = 0;   /* within the measurement's precision */
+            s->acc_x += dx; s->acc_y += dy;
+            /* a cell's move once the picture has moved 3/4 of one: no back and forth */
+            int cx = 0, cy = 0;
+            if (4 * fb_abs(s->acc_x) >= 3 * cell)
+            {
+                int n = (2 * fb_abs(s->acc_x) + cell) / (2 * cell); if (n < 1) n = 1;
+                cx = s->acc_x > 0 ? n : -n;
+            }
+            if (4 * fb_abs(s->acc_y) >= 3 * cell)
+            {
+                int n = (2 * fb_abs(s->acc_y) + cell) / (2 * cell); if (n < 1) n = 1;
+                cy = s->acc_y > 0 ? n : -n;
+            }
+            if (cx || cy)
+            {
+                fb_shift_cells(s, cx, cy, rows, cols);
+                s->acc_x -= cx * cell; s->acc_y -= cy * cell;
+            }
+            mode = (big * 100 > FB_BLUR * dt) ? FB_BLURRED : FB_STEADY;
+        }
+    }
+    for (int k = 0; k < ncol; k++) s->colp[k] = colp[k];
+    for (int k = 0; k < nrow; k++) s->rowp[k] = rowp[k];
+    s->ncol = ncol; s->nrow = nrow; s->prof_ok = 1; s->last_t = t0;
+
+    if (mode == FB_LOST)
+    {
+        if (!s->lost) { s->lost = 1; s->lost_since = t0; }
+        if (t0 - s->lost_since >= FB_LOST_MS) s->hidden = 1;
+        if (s->hidden)
+        {
+            for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++) s->lvl[r][c] = 0;
+            s->valid = 0;
+            return FB_HIDDEN;
+        }
+        return FB_LOST;
+    }
+    if (s->hidden && mode == FB_STEADY) s->hidden = 0;
+    if (s->hidden) return FB_HIDDEN;
+    return mode;
+}
+
+/* A steady pass: the cells' raw scores (0 = too little detail to judge) -> the boxes, in s->lvl */
+static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], int rows, int cols, int t0,
+                      const struct fb_tuning * tu)
+{
+    /* Steadier scores.  Each cell's score is averaged over the last few passes; a change of 10 points
+     * or more is taken at once only when at least two neighbours changed the same way (turning the
+     * focus ring moves an area; noise is one cell at a time).  sm[] keeps 1/8 points. */
+    static int8_t jmp[FB_MAXR][FB_MAXC];
+    static uint8_t agreed[FB_MAXR][FB_MAXC];
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+        {
+            int d8 = rat[r][c] * 8 - (int) s->sm[r][c];
+            jmp[r][c] = (rat[r][c] && d8 >= 80) ? 1 : (d8 <= -80) ? -1 : 0;
+        }
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            if (rat[r][c] == 0 && s->valid)
+            {
+                if (s->zero[r][c] < 0) s->zero[r][c] = t0;
+                if (t0 - s->zero[r][c] < FB_ZERO_MS)
+                {
+                    agreed[r][c] = 0;
+                    s->sc[r][c] = (s->sm[r][c] + 4) / 8;
+                    continue;                           /* keep it a moment */
+                }
+            }
+            else
+            {
+                s->zero[r][c] = -1;
+            }
+            int v8 = rat[r][c] * 8;
+            int d8 = v8 - (int) s->sm[r][c];
+            int same = 0;
+            if (jmp[r][c])
+                for (int rr = (r > 0 ? r - 1 : 0); rr <= (r < rows - 1 ? r + 1 : rows - 1); rr++)
+                    for (int cc = (c > 0 ? c - 1 : 0); cc <= (c < cols - 1 ? c + 1 : cols - 1); cc++)
+                        if ((rr != r || cc != c) && jmp[rr][cc] == jmp[r][c]) same++;
+            agreed[r][c] = (jmp[r][c] && same >= 2);
+            if (!s->valid || agreed[r][c])
+                s->sm[r][c] = v8;
+            else
+                s->sm[r][c] = (int) s->sm[r][c] + d8 / 4;
+            s->sc[r][c] = (s->sm[r][c] + 4) / 8;
+        }
+    }
+
+    /* each cell's size level: on (3 sizes) for a new box, kept down to off, a little hysteresis */
+    const int steps[3] = { tu->on, tu->mid, tu->big };
+    if (!s->valid)
+        for (int r = 0; r < FB_MAXR; r++)
+            for (int c = 0; c < FB_MAXC; c++) { s->lvl[r][c] = 0; s->since[r][c] = 0; }
+    static uint8_t lvl[FB_MAXR][FB_MAXC];
+    for (int r = 0; r < rows; r++)
+    {
+        for (int c = 0; c < cols; c++)
+        {
+            int v = s->sc[r][c], old = s->lvl[r][c], L = 0;
+            while (L < 3 && v >= steps[L]) L++;
+            if (old && L == 0 && v >= tu->off) L = 1;
+            if (old && L == old - 1 && v >= steps[old - 1] - FB_HYST) L = old;
+            if (L == old + 1 && old && v < steps[old] + FB_HYST) L = old;
+            if (L && v < FB_SURE)
+            {
+                /* a neighbour must agree (one sharp cell alone is often noise or a glint) */
+                int ok = 0;
+                for (int rr = (r > 0 ? r - 1 : 0); rr <= (r < rows - 1 ? r + 1 : rows - 1) && !ok; rr++)
+                    for (int cc = (c > 0 ? c - 1 : 0); cc <= (c < cols - 1 ? c + 1 : cols - 1); cc++)
+                        if ((rr != r || cc != c) && s->sc[rr][cc] >= tu->off) { ok = 1; break; }
+                if (!ok) L = 0;
+            }
+            lvl[r][c] = L;
+        }
+    }
+
+    /* timing: appear after FB_ON_MS in focus, go after FB_OFF_MS out (a size change at once);
+     * a change agreed by the neighbours (focus ring) is taken at once */
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+        {
+            int shown = s->lvl[r][c] != 0, in = lvl[r][c] != 0;
+            if (in == shown) { s->since[r][c] = t0; continue; }
+            if (!s->valid || agreed[r][c]) continue;
+            if (t0 - s->since[r][c] < (in ? FB_ON_MS : FB_OFF_MS))
+                lvl[r][c] = shown ? s->lvl[r][c] : 0;
+        }
+
+    /* at most FB_MAXBOX, the sharpest first; a box already shown counts FB_KEEP more */
+    static uint8_t want[FB_MAXR][FB_MAXC];
+    for (int r = 0; r < FB_MAXR; r++) for (int c = 0; c < FB_MAXC; c++) want[r][c] = 0;
+    for (int k = 0; k < FB_MAXBOX; k++)
+    {
+        int pr = -1, pc = -1, pv = 0;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                if (want[r][c] || !lvl[r][c]) continue;
+                int rank = s->sc[r][c] + (s->lvl[r][c] ? FB_KEEP : 0) + 1;
+                if (rank > pv) { pv = rank; pr = r; pc = c; }
+            }
+        if (pr < 0) break;
+        want[pr][pc] = 1;
+    }
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+            s->lvl[r][c] = want[r][c] ? lvl[r][c] : 0;
+    s->valid = 1;
+}
+
+#endif

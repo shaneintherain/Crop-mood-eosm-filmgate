@@ -1,0 +1,184 @@
+/* Focus Boxes decisions (src/focus-boxes.h): following the picture's shift, holding while smeared,
+ * hiding during a fast pan, and which cells get boxes.   Run by tests/run.sh
+ * (V10 test 16 was checked against a replay of a handheld recording from the camera.) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/focus-boxes.h"
+
+static int fails = 0;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+/* a test picture: a textured scene, seen through a window moved by (ox, oy) */
+#define SW 900
+#define SH 700
+static uint8_t scene[SH][SW];
+struct view { int ox, oy; int smear; };
+static int pair_of(void * ctx, int x, int y)
+{
+    struct view * v = ctx;
+    int sx = x + 100 - v->ox, sy = y + 100 - v->oy;
+    if (v->smear)                       /* motion blur: a wide box blur, edges gone */
+    {
+        int t = 0;
+        for (int k = -12; k <= 12; k++) t += scene[sy][sx + k] + scene[sy][sx + 1 + k];
+        return t / 25;
+    }
+    return scene[sy][sx] + scene[sy][sx + 1];
+}
+/* an irregular scene (smooth blotches 24 px across, plus fine texture), like a real picture:
+ * a regular pattern would make any shift look like another */
+static void make_scene(void)
+{
+    static int coarse[SH / 24 + 2][SW / 24 + 2];
+    unsigned r = 12345;
+    for (int j = 0; j < SH / 24 + 2; j++)
+        for (int i = 0; i < SW / 24 + 2; i++)
+        {
+            r = r * 1103515245 + 12345;
+            coarse[j][i] = 40 + (int)((r >> 16) % 170);
+        }
+    for (int y = 0; y < SH; y++)
+        for (int x = 0; x < SW; x++)
+        {
+            int i = x / 24, j = y / 24, fx = x % 24, fy = y % 24;
+            int top = coarse[j][i] * (24 - fx) + coarse[j][i + 1] * fx;
+            int bot = coarse[j + 1][i] * (24 - fx) + coarse[j + 1][i + 1] * fx;
+            r = r * 1103515245 + 12345;
+            int v = (top * (24 - fy) + bot * fy) / 576 + (int)((r >> 16) % 9) - 4;
+            scene[y][x] = v < 0 ? 0 : v > 255 ? 255 : v;
+        }
+}
+
+#define GX 55
+#define GY 68
+#define CELL 38
+#define ROWS 9
+#define COLS 16
+
+static int step(struct fb_state * s, struct view * v, int t)
+{
+    static int colp[FB_PROF_MAX], rowp[FB_PROF_MAX];
+    int nc, nr;
+    fb_profiles(pair_of, v, GX, GY, COLS * CELL, ROWS * CELL, colp, &nc, rowp, &nr);
+    return fb_motion(s, colp, nc, rowp, nr, t, CELL, ROWS, COLS);
+}
+
+static void test_match(void)
+{
+    int a[300], b[300], s, q;
+    for (int i = 0; i < 300; i++) a[i] = 1000 + ((i * 37) % 91) * 10 + (i / 17) * 30;
+    for (int i = 0; i < 300; i++) b[i] = (i - 7 >= 0) ? a[i - 7] : a[0];
+    fb_match(a, b, 300, &s, &q);
+    CHECK(s == 7 && q > 90, "shift 7: got %d, quality %d", s, q);
+    for (int i = 0; i < 300; i++) b[i] = (i + 5 < 300) ? a[i + 5] : a[299];
+    fb_match(a, b, 300, &s, &q);
+    CHECK(s == -5 && q > 90, "shift -5: got %d, quality %d", s, q);
+    for (int i = 0; i < 300; i++) b[i] = 1000 + (int)((i * 2654435761u) >> 22) % 900;   /* unrelated */
+    fb_match(a, b, 300, &s, &q);
+    CHECK(q < FB_Q_MIN, "unrelated profiles matched with quality %d", q);
+}
+
+static void test_follow(void)
+{
+    static struct fb_state s;
+    fb_reset(&s);
+    struct view v = { 0, 0, 0 };
+    int t = 0;
+    CHECK(step(&s, &v, t) == FB_STEADY, "first pass");
+    s.lvl[4][8] = 2;                                         /* a box in the middle */
+    s.sm[4][8] = 70 * 8;
+
+    /* the picture moves right 10 px a pass (75 px/s at 133 ms): the box follows a cell at a time */
+    int moved_at = -1;
+    for (int k = 1; k <= 4; k++)
+    {
+        v.ox += 10; t += 133;
+        int m = step(&s, &v, t);
+        CHECK(m == FB_STEADY, "pass %d: slow move judged %d", k, m);
+        if (s.lvl[4][9] == 2 && moved_at < 0) moved_at = k;
+    }
+    CHECK(moved_at == 3, "box moved one cell after 30 px (3/4 of 38): at pass %d", moved_at);
+    CHECK(s.lvl[4][8] == 0 && s.lvl[4][9] == 2, "box now one cell right");
+
+    /* small wobble back and forth (+-2 px) for a while: no moves */
+    for (int k = 0; k < 20; k++)
+    {
+        v.ox += (k & 1) ? 2 : -2; t += 133;
+        step(&s, &v, t);
+        CHECK(s.lvl[4][9] == 2, "wobble %d moved the box", k);
+    }
+}
+
+static void test_blur_lost_hidden(void)
+{
+    static struct fb_state s;
+    fb_reset(&s);
+    struct view v = { 0, 0, 0 };
+    int t = 0;
+    step(&s, &v, t);
+    s.lvl[3][3] = 1;
+
+    /* fast but followable (20 px in 70 ms): smeared, the box holds */
+    v.ox += 20; t += 70;
+    int mb = step(&s, &v, t);
+    CHECK(mb == FB_BLURRED || mb == FB_LOST, "20 px in 70 ms: the boxes hold (%d)", mb);
+
+    /* a whip pan: the picture cannot be followed; hold, then hide after FB_LOST_MS */
+    v.smear = 1;
+    int m1 = (v.ox += 60, t += 70, step(&s, &v, t));
+    CHECK(m1 == FB_LOST, "fast pan: lost (%d)", m1);
+    CHECK(s.lvl[3][3] == 1 || s.lvl[3][4] == 1 || s.lvl[3][2] == 1, "held while lost");
+    int m = 0;
+    for (int k = 0; k < 6; k++) { v.ox += 60; t += 70; m = step(&s, &v, t); }
+    CHECK(m == FB_HIDDEN, "hidden after %d ms lost (%d)", FB_LOST_MS, m);
+
+    /* settles: steady again, decisions start over (boxes appear at once) */
+    v.smear = 0;
+    step(&s, &v, t += 70);
+    m = step(&s, &v, t += 70);
+    CHECK(m == FB_STEADY && !s.hidden, "back to steady (%d)", m);
+    CHECK(s.valid == 0, "decisions start again after hiding");
+}
+
+static void test_decide(void)
+{
+    static struct fb_state s;
+    fb_reset(&s);
+    struct fb_tuning tu = { 16, 64, 58, 72, 80 };
+    uint8_t rat[FB_MAXR][FB_MAXC];
+    memset(rat, 0, sizeof(rat));
+    /* a sharp patch of 2 x 3 cells, a soft area at 55-60, one lone 66 */
+    for (int r = 2; r < 4; r++) for (int c = 4; c < 7; c++) rat[r][c] = 82;
+    for (int c = 10; c < 15; c++) rat[6][c] = 55 + c % 6;
+    rat[8][1] = 66;
+    int t = 0;
+    for (int k = 0; k < 5; k++, t += 80) fb_decide(&s, rat, ROWS, COLS, t, &tu);
+    int sharp = 0, soft = 0;
+    for (int r = 2; r < 4; r++) for (int c = 4; c < 7; c++) sharp += s.lvl[r][c] != 0;
+    for (int c = 10; c < 15; c++) soft += s.lvl[6][c] != 0;
+    CHECK(sharp == 6, "sharp patch: %d of 6 boxes", sharp);
+    CHECK(soft == 0, "soft area: %d boxes", soft);
+    CHECK(s.lvl[8][1] == 0, "a lone 66 (no neighbour) gets no box");
+    CHECK(s.lvl[2][4] == 3, "82 is the big box (%d)", s.lvl[2][4]);
+
+    /* one cell briefly too detailless to judge: keeps its box */
+    rat[2][4] = 0;
+    fb_decide(&s, rat, ROWS, COLS, t += 80, &tu);
+    fb_decide(&s, rat, ROWS, COLS, t += 80, &tu);
+    CHECK(s.lvl[2][4] != 0, "kept through %d ms without detail", 160);
+    for (int k = 0; k < 12; k++) fb_decide(&s, rat, ROWS, COLS, t += 80, &tu);
+    CHECK(s.lvl[2][4] == 0, "gone after a second without detail");
+}
+
+int main(void)
+{
+    make_scene();
+    test_match();
+    test_follow();
+    test_blur_lost_hidden();
+    test_decide();
+    if (fails) { printf("%d focus box test(s) failed\n", fails); return 1; }
+    printf("focus box tests passed\n");
+    return 0;
+}
