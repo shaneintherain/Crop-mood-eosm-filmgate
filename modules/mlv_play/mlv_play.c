@@ -94,7 +94,7 @@ static volatile uint32_t mlv_play_gal_render_ack = 0;
 static volatile uint32_t mlv_play_return_to_gallery = 0;
 
 static CONFIG_INT("play.quality", mlv_play_quality, 0); /* range: 0-1, RAW_PREVIEW_* in raw.h  */
-static CONFIG_INT("play.exact_fps", mlv_play_exact_fps, 0);
+static CONFIG_INT("play.exact_fps", mlv_play_exact_fps, 1);   /* V10: always 1 (no button) */
 
 static int mlv_play_zoom = 0;
 static int mlv_play_zoom_x_pct = 0;
@@ -829,27 +829,6 @@ static void mlv_play_osd_quality(char *msg, uint32_t msg_len, uint32_t selected)
     }
 }
 
-static void mlv_play_osd_exact(char *msg, uint32_t msg_len, uint32_t selected)
-{
-    if(selected)
-    {
-        mlv_play_exact_fps = MOD(mlv_play_exact_fps + 1, 2);
-    }
-    
-    if(msg)
-    {
-        /* any idea for a meaningful text here? feature description in long: 
-                if enabled: 
-                  play at exact fps with dropping if necessary
-                  grayscale might keep up with video rate, but color requires dropping for sure
-                if disabled:
-                  play frame by frame as fast as possible
-       */
-        snprintf(msg, msg_len, mlv_play_exact_fps?"exact":"all");
-    }
-}
-
-
 /* V10: one click of the dial back (-1) or forward (+1).  Paused: one
  * frame a click, so a frame can be picked exactly; turned quickly it speeds up to a second, then
  * five seconds a click.  Playing: two seconds a click (five when turned quickly), and it plays on
@@ -971,7 +950,7 @@ static void mlv_play_osd_delete(char *msg, uint32_t msg_len, uint32_t selected)
     }
 }
 
-static void(*mlv_play_osd_items[])(char *, uint32_t,  uint32_t) = { &mlv_play_osd_prev, &mlv_play_osd_pause, &mlv_play_osd_next, &mlv_play_osd_quality, &mlv_play_osd_exact, &mlv_play_osd_delete, &mlv_play_osd_quit };
+static void(*mlv_play_osd_items[])(char *, uint32_t,  uint32_t) = { &mlv_play_osd_prev, &mlv_play_osd_pause, &mlv_play_osd_next, &mlv_play_osd_quality, &mlv_play_osd_delete, &mlv_play_osd_quit };
 
 static uint32_t mlv_play_osd_handle(uint32_t msg)
 {
@@ -1240,7 +1219,8 @@ static void mlv_play_osd_task(void *priv)
  
     mlv_play_osd_state = MLV_PLAY_MENU_IDLE;
     mlv_play_osd_item = 1;
-    mlv_play_paused = 0;   
+    mlv_play_paused = 0;
+    mlv_play_exact_fps = 1;     /* V10: always real time (frame by frame: pause and turn the dial) */   
     
     uint32_t last_keypress_time = get_ms_clock();
     TASK_LOOP
@@ -2323,6 +2303,8 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
     /* index building would print on screen */
     mlv_play_clear_screen();
 
+    mlv_play_exact_fps = 1;                         /* V10: always real time */
+
     /* V10: the frames of the clip, for the timeline and scrubbing */
     {
         int32_t n = 0;
@@ -2817,6 +2799,8 @@ static void mlv_play_raw(char *filename, FILE **chunk_files, uint32_t chunk_coun
 {
     uint32_t fps_timer_started = 0;
     uint32_t chunk_num = 0;
+
+    mlv_play_exact_fps = 1;                         /* V10: always real time */
 
     /* V10: no timeline or scrubbing for the old .RAW files */
     mlv_play_pos_total = 0;
