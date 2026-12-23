@@ -3763,11 +3763,11 @@ static void gal_draw_header(int sel)
     }
     gal_centred(y, it, col, 3, 26);
 
-    int pages = (gal_n + GAL_PER_PAGE - 1) / GAL_PER_PAGE;
+    int pages = gal_pages(gal_n, GAL_PER_PAGE);
     if (pages > 1)
     {
         char s[16];
-        snprintf(s, sizeof(s), "%d / %d", sel / GAL_PER_PAGE + 1, pages);
+        snprintf(s, sizeof(s), "%d / %d", gal_page_of(sel, gal_n, GAL_PER_PAGE) + 1, pages);
         gal_text(720 - 16, y, PB_GREY, COLOR_BLACK, FONT_ALIGN_RIGHT, s);
     }
     bmp_fill(UI_LINE, 0, gal_head_line, 720, 1);
@@ -3838,7 +3838,8 @@ static void gal_draw_details(int idx)
 /* the whole page: picture area cleared, cells marked for loading */
 static void gal_draw_page(int sel)
 {
-    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+    int first = gal_page_start(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
+    int end = gal_page_end(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
     vram_clear_lv();
     clrscr();
     gal_draw_header(sel);
@@ -3846,14 +3847,14 @@ static void gal_draw_page(int sel)
     {
         int idx = first + i;
         gal_probe_y[i] = -1;
-        gal_slot_state[i] = (idx < gal_n) ? 0 : 1;
-        if (idx < gal_n)
+        gal_slot_state[i] = (idx < end) ? 0 : 1;
+        if (idx < end)
         {
             int x, y;
             gal_cell_xy(i, &x, &y);
             gal_blit(NULL, x, y);
         }
-        gal_draw_cell(i, idx < gal_n ? idx : -1, idx == sel);
+        gal_draw_cell(i, idx < end ? idx : -1, idx == sel);
     }
     gal_draw_details(sel);
 }
@@ -3861,14 +3862,15 @@ static void gal_draw_page(int sel)
 /* labels only (after a dialog covered them); the thumbnails are still in the YUV picture */
 static void gal_redraw_labels(int sel)
 {
-    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+    int first = gal_page_start(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
+    int end = gal_page_end(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
     clrscr();
     gal_draw_header(sel);
     for (int i = 0; i < GAL_PER_PAGE; i++)
     {
         int idx = first + i;
-        gal_draw_cell(i, idx < gal_n ? idx : -1, idx == sel);
-        if (idx < gal_n && gal_slot_state[i] == 2)
+        gal_draw_cell(i, idx < end ? idx : -1, idx == sel);
+        if (idx < end && gal_slot_state[i] == 2)
         {
             int x, y;
             gal_cell_xy(i, &x, &y);
@@ -3881,12 +3883,13 @@ static void gal_redraw_labels(int sel)
 /* the page again from memory, after Canon drew over it */
 static void gal_repaint(int sel)
 {
-    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+    int first = gal_page_start(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
+    int end = gal_page_end(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
     vram_clear_lv();
     for (int i = 0; i < GAL_PER_PAGE; i++)
     {
         int idx = first + i;
-        if (idx >= gal_n) continue;
+        if (idx >= end) continue;
         int x, y;
         gal_cell_xy(i, &x, &y);
         gal_blit(gal_slot_state[i] == 1 ? gal_slot[i] : NULL, x, y);
@@ -3897,13 +3900,14 @@ static void gal_repaint(int sel)
 /* one piece of background work; returns 0 when there is nothing left */
 static int gal_work(int sel)
 {
-    int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+    int first = gal_page_start(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
+    int end = gal_page_end(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
 
     /* the thumbnails on screen first */
     for (int i = 0; i < GAL_PER_PAGE; i++)
     {
         int idx = first + i;
-        if (idx >= gal_n || gal_slot_state[i]) continue;
+        if (idx >= end || gal_slot_state[i]) continue;
 
         playlist_entry_t *e = &mlv_playlist[idx];
         int pic = 0;
@@ -4148,17 +4152,16 @@ static int gal_run(int sel)
         switch (key)
         {
             case MODULE_KEY_PRESS_RIGHT: case MODULE_KEY_WHEEL_RIGHT: case MODULE_KEY_WHEEL_DOWN:
-                if (sel + 1 < gal_n) sel++;
+                sel = gal_step(sel, gal_n, GAL_PER_PAGE, 3, 1, 0);
                 break;
             case MODULE_KEY_PRESS_LEFT: case MODULE_KEY_WHEEL_LEFT: case MODULE_KEY_WHEEL_UP:
-                if (sel > 0) sel--;
+                sel = gal_step(sel, gal_n, GAL_PER_PAGE, 3, -1, 0);
                 break;
             case MODULE_KEY_PRESS_DOWN:
-                if (sel + 3 < gal_n) sel += 3;
-                else if (sel / 3 < (gal_n - 1) / 3) sel = gal_n - 1;
+                sel = gal_step(sel, gal_n, GAL_PER_PAGE, 3, 0, 1);
                 break;
             case MODULE_KEY_PRESS_UP:
-                if (sel >= 3) sel -= 3;
+                sel = gal_step(sel, gal_n, GAL_PER_PAGE, 3, 0, -1);
                 break;
             case MODULE_KEY_PRESS_SET: case MODULE_KEY_JOY_CENTER:
                 result = sel;
@@ -4192,14 +4195,14 @@ static int gal_run(int sel)
 
         if (sel != old)
         {
-            if (sel / GAL_PER_PAGE != old / GAL_PER_PAGE)
+            if (gal_page_of(sel, gal_n, GAL_PER_PAGE) != gal_page_of(old, gal_n, GAL_PER_PAGE))
             {
                 gal_draw_page(sel);
                 busy = 1;
             }
             else
             {
-                int first = sel / GAL_PER_PAGE * GAL_PER_PAGE;
+                int first = gal_page_start(gal_page_of(sel, gal_n, GAL_PER_PAGE), gal_n, GAL_PER_PAGE);
                 gal_draw_cell(old - first, old, 0);
                 gal_draw_cell(sel - first, sel, 1);
                 gal_draw_details(sel);
@@ -4215,15 +4218,16 @@ done:
     return result;
 }
 
-/* newest clip first (file time, then name), the order of the gallery and of << >> */
+/* oldest clip first, the newest last (file time, then name): the order of the gallery (whose
+ * last page ends on the newest clip) and of << >> (>> = the next clip recorded) */
 static void gal_sort_playlist(void)
 {
     for (uint32_t i = 1; i < mlv_playlist_entries; i++)
     {
         playlist_entry_t t = mlv_playlist[i];
         int j = i - 1;
-        while (j >= 0 && (mlv_playlist[j].timestamp < t.timestamp ||
-               (mlv_playlist[j].timestamp == t.timestamp && strcmp(mlv_playlist[j].fullPath, t.fullPath) < 0)))
+        while (j >= 0 && (mlv_playlist[j].timestamp > t.timestamp ||
+               (mlv_playlist[j].timestamp == t.timestamp && strcmp(mlv_playlist[j].fullPath, t.fullPath) > 0)))
         {
             mlv_playlist[j + 1] = mlv_playlist[j];
             j--;
@@ -4262,7 +4266,7 @@ static void mlv_play_task(void *priv)
     /* opened with PLAY: the gallery first (the newest clip selected).  Opened on a file from
      * the file manager: that file plays, and MENU then shows the gallery. */
     int show_gallery = (filename == NULL);
-    int gal_sel = 0;
+    int gal_sel = -1;
     mlv_play_return_to_gallery = 0;
     
     /* playback at last recorded file */
@@ -4297,8 +4301,9 @@ static void mlv_play_task(void *priv)
         
         if (show_gallery)
         {
-            /* the last clip recorded, selected in the gallery (if it is still there) */
-            gal_sel = MAX(gal_find(filename), 0);
+            /* the last clip recorded, selected in the gallery (if it is still there; else the newest) */
+            gal_sel = gal_find(filename);
+            if (gal_sel < 0) gal_sel = MAX((int) mlv_playlist_entries - 1, 0);
             filename = 0;
         }
         else if(FIO_GetFileSize(filename, &size))
@@ -4325,6 +4330,7 @@ static void mlv_play_task(void *priv)
             goto cleanup;
         }
         show_gallery = 1;
+        if (gal_sel < 0) gal_sel = mlv_playlist_entries - 1;    /* the newest */
     }
     
     do
@@ -4385,6 +4391,7 @@ static void mlv_play_task(void *priv)
             mlv_play_stopfile = 0;
             int at = gal_find(mlv_play_current_filename);
             if (at < 0) at = gal_find(mlv_play_next_filename);
+            if (at < 0) at = (int) mlv_playlist_entries - 1;    /* the newest */
             gal_sel = MAX(at, 0);
             strcpy(mlv_play_next_filename, "");
             if (mlv_playlist_entries <= 0)
