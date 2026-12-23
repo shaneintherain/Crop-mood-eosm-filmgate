@@ -2073,6 +2073,10 @@ static void mlv_play_render_task(uint32_t priv)
         /* if in pause mode, fetch a buffer for pause display and keep it */
         if(mlv_play_paused)
         {
+            if (buffer_paused && buffer_paused != buffer)
+            {
+                msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer_paused);   /* V10: was lost */
+            }
             buffer_paused = buffer;
             /* V10: shown at once (a scrubbed-to frame), with its frame number */
             mlv_play_render_frame(buffer_paused);
@@ -2304,6 +2308,23 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
     mlv_play_clear_screen();
 
     mlv_play_exact_fps = 1;                         /* V10: always real time */
+
+    /* V10: frames still queued from the last clip go back unshown, and the renderer lets go of
+     * the frame it held while paused (it kept showing the deleted clip's frame over the next one) */
+    {
+        uint32_t queued = 0;
+        msg_queue_count(mlv_play_queue_render, &queued);
+        while (queued > 0)
+        {
+            uint32_t stale = 0;
+            if (!msg_queue_receive(mlv_play_queue_render, &stale, 10) && stale)
+            {
+                msg_queue_post(mlv_play_queue_empty, stale);
+            }
+            msg_queue_count(mlv_play_queue_render, &queued);
+        }
+        mlv_play_seek_gen++;
+    }
 
     /* V10: the frames of the clip, for the timeline and scrubbing */
     {
@@ -3749,7 +3770,7 @@ static void gal_draw_header(int sel)
         if (gal_known[i] == 1)
             total += gal_seconds(gal_info[i].frames, gal_info[i].fps_nom, gal_info[i].fps_denom);
     }
-    if (all)
+    if (all && gal_n > 0)
     {
         char t[24];
         gal_total_text(t, sizeof(t), total);
@@ -4082,6 +4103,59 @@ static void gal_free(void)
 }
 
 /* The gallery.  Returns the playlist index to play, or -1 to leave the player. */
+/* the render and OSD tasks stand aside (each within a second) */
+static void gal_take_over(void)
+{
+    mlv_play_gal_osd_ack = mlv_play_gal_render_ack = 0;
+    mlv_play_in_gallery = 1;
+    msg_queue_post(mlv_play_queue_osd, 0);
+    for (int i = 0; i < 75; i++)
+    {
+        if ((mlv_play_gal_osd_ack || !mlv_play_osd_running) && (mlv_play_gal_render_ack || !mlv_play_rendering)) break;
+        msleep(20);
+    }
+}
+
+/* V10: no clips on the card: the gallery with NO CLIPS in the middle (it used to flash a message
+ * and go straight back).  MENU, PLAY or SET leave. */
+static void gal_draw_empty(void)
+{
+    vram_clear_lv();
+    clrscr();
+    gal_draw_header(0);
+    gal_text(360, 200, COLOR_WHITE, COLOR_BLACK, FONT_ALIGN_CENTER, "NO CLIPS");
+    gal_text(360, 200 + gal_fh + 10, PB_GREY, COLOR_BLACK, FONT_ALIGN_CENTER, "RECORDED CLIPS SHOW UP HERE");
+    gal_draw_details(-1);
+}
+
+static void gal_run_empty(void)
+{
+    gal_n = 0;
+    gal_take_over();
+    gal_card_minutes = gal_minutes_now();
+    gal_layout();
+    for (int i = 0; i < GAL_PER_PAGE; i++) gal_probe_y[i] = -1;
+    gal_draw_empty();
+
+    int next_check = get_ms_clock() + 100;
+    while (!gal_should_leave())
+    {
+        if ((int)(get_ms_clock() - next_check) >= 0)
+        {
+            next_check = get_ms_clock() + 100;
+            if (!gal_intact()) gal_draw_empty();       /* Canon drew over it */
+        }
+        uint32_t key = 0;
+        if (msg_queue_receive(mlv_play_queue_osd, &key, 50)) continue;
+        if (key == MODULE_KEY_MENU || key == MODULE_KEY_PLAY ||
+            key == MODULE_KEY_PRESS_SET || key == MODULE_KEY_JOY_CENTER) break;
+    }
+
+    vram_clear_lv();
+    clrscr();
+    mlv_play_in_gallery = 0;
+}
+
 static int gal_run(int sel)
 {
     gal_n = mlv_playlist_entries;
@@ -4106,15 +4180,7 @@ static int gal_run(int sel)
     memset(gal_known, 0, gal_n);
     memset(gal_info, 0, gal_n * sizeof(gal_info[0]));
 
-    /* the render and OSD tasks stand aside (each within a second) */
-    mlv_play_gal_osd_ack = mlv_play_gal_render_ack = 0;
-    mlv_play_in_gallery = 1;
-    msg_queue_post(mlv_play_queue_osd, 0);
-    for (int i = 0; i < 75; i++)
-    {
-        if ((mlv_play_gal_osd_ack || !mlv_play_osd_running) && (mlv_play_gal_render_ack || !mlv_play_rendering)) break;
-        msleep(20);
-    }
+    gal_take_over();
 
     {
         uint32_t t = rgb2yuv422(0, 255, 0);      /* BT.601 Y 149, BT.709 Y 182 */
@@ -4326,7 +4392,7 @@ static void mlv_play_task(void *priv)
     {
         if(mlv_playlist_entries <= 0)
         {
-            mlv_play_show_dlg(2000, "No videos found");
+            gal_run_empty();
             goto cleanup;
         }
         show_gallery = 1;
@@ -4340,6 +4406,11 @@ static void mlv_play_task(void *priv)
             int pick = gal_run(gal_sel);
             if (pick < 0)
             {
+                /* V10: the last clip was just deleted in the gallery: the empty gallery */
+                if (mlv_playlist_entries <= 0 && !gal_should_leave())
+                {
+                    gal_run_empty();
+                }
                 goto cleanup;
             }
             gal_sel = pick;
