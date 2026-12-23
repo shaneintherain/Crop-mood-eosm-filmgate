@@ -2350,10 +2350,17 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
                 }
                 if (k < block_xref->entryCount)
                 {
-                    uint32_t stale = 0;
-                    while (!msg_queue_receive(mlv_play_queue_render, &stale, 0))
+                    /* count first: on the camera, waiting 0 ms on an empty queue waits for ever */
+                    uint32_t queued = 0;
+                    msg_queue_count(mlv_play_queue_render, &queued);
+                    while (queued > 0)
                     {
-                        msg_queue_post(mlv_play_queue_empty, stale);
+                        uint32_t stale = 0;
+                        if (!msg_queue_receive(mlv_play_queue_render, &stale, 10) && stale)
+                        {
+                            msg_queue_post(mlv_play_queue_empty, stale);
+                        }
+                        msg_queue_count(mlv_play_queue_render, &queued);
                     }
                     mlv_play_flush_queue(mlv_play_queue_fps);
                     block_xref_pos = k;
