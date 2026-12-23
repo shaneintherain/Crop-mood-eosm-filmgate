@@ -123,6 +123,16 @@ static uint32_t mlv_play_info = 1;
 static uint32_t mlv_play_timer_stop = 1;
 static uint32_t mlv_play_frames_skipped = 0;
 
+/* V10: scrubbing.  The dial (and the << >> buttons) ask for a frame; the reader jumps there. */
+static volatile int32_t mlv_play_seek_target = 0;     /* the frame asked for */
+static volatile uint32_t mlv_play_seek_req = 0;       /* counts requests ... */
+static volatile uint32_t mlv_play_seek_done = 0;      /* ... and the ones the reader has carried out */
+static volatile uint32_t mlv_play_seek_gen = 0;       /* changes on every jump: frames queued before it are stale */
+static volatile int32_t mlv_play_pos_frame = -1;      /* the frame on screen (0 = first), -1 = none yet */
+static volatile int32_t mlv_play_pos_total = 0;       /* frames in the clip */
+static volatile uint32_t mlv_play_pos_fps1000 = 0;    /* its frame rate x 1000 */
+#define mlv_play_seek_pending() (mlv_play_seek_req != mlv_play_seek_done)
+
 /* this structure is used to build the mlv_xref_t table */
 typedef struct 
 {
@@ -464,6 +474,7 @@ typedef struct
     uint16_t bitDepth;
     uint16_t blackLevel;
     uint16_t whiteLevel;
+    int32_t  frameIndex;    /* V10: which frame of the clip (0 = first), for the timeline */
 } frame_buf_t;
 
 /* set up two queues - one with empty buffers and one with buffers to render */
@@ -506,39 +517,7 @@ static void mlv_play_flush_queue(struct msg_queue *queue)
     }
 }
 
-static void mlv_play_next()
-{
-    playlist_entry_t current;
-    playlist_entry_t next;
-    
-    strncpy(current.fullPath, mlv_play_current_filename, sizeof(current.fullPath));
-    
-    next = mlv_playlist_next(current);
-    
-    if(strlen(next.fullPath))
-    {
-        strncpy(mlv_play_next_filename, next.fullPath, sizeof(mlv_play_next_filename));
-        mlv_play_stopfile = 1;
-        mlv_play_paused = 0;
-    }
-}
-
-static void mlv_play_prev()
-{
-    playlist_entry_t current;
-    playlist_entry_t next;
-    
-    strncpy(current.fullPath, mlv_play_current_filename, sizeof(current.fullPath));
-    
-    next = mlv_playlist_prev(current);
-    
-    if(strlen(next.fullPath))
-    {
-        strncpy(mlv_play_next_filename, next.fullPath, sizeof(mlv_play_next_filename));
-        mlv_play_stopfile = 1;
-        mlv_play_paused = 0;
-    }
-}
+/* V10: switching clips from playback is gone (the dial scrubs now); the gallery does that */
 
 static void mlv_play_progressbar(int pct, char *msg)
 {
@@ -839,11 +818,38 @@ static void mlv_play_osd_exact(char *msg, uint32_t msg_len, uint32_t selected)
 }
 
 
+/* V10: one click of the dial (or a press of << / >>) back (-1) or forward (+1).  Paused: one
+ * frame a click, so a frame can be picked exactly; turned quickly it speeds up to a second, then
+ * five seconds a click.  Playing: two seconds a click (five when turned quickly), and it plays on
+ * from there. */
+static void mlv_play_scrub(int dir)
+{
+    static int last_ms = 0, last_dir = 0, streak = 0;
+    int now = get_ms_clock();
+    int recent = (dir == last_dir && now - last_ms < 300);
+    streak = recent ? streak + 1 : 0;
+    last_ms = now; last_dir = dir;
+
+    int total = mlv_play_pos_total;
+    if (total <= 0 || mlv_play_pos_frame < 0) return;          /* nothing on screen yet */
+    int fps = mlv_play_pos_fps1000 ? (int)((mlv_play_pos_fps1000 + 500) / 1000) : 24;
+    if (fps < 1) fps = 1;
+
+    int step;
+    if (mlv_play_paused) step = (streak < 6) ? 1 : (streak < 16) ? fps : 5 * fps;
+    else                 step = (streak < 6) ? 2 * fps : 5 * fps;
+
+    /* from the frame asked for last, while that jump may still be on its way */
+    int base = (recent || mlv_play_seek_pending()) ? mlv_play_seek_target : mlv_play_pos_frame;
+    mlv_play_seek_target = COERCE(base + dir * step, 0, total - 1);
+    mlv_play_seek_req++;
+}
+
 static void mlv_play_osd_prev(char *msg, uint32_t msg_len, uint32_t selected)
 {
     if(selected)
     {
-        mlv_play_prev();
+        mlv_play_scrub(-1);
     }
     
     if(msg)
@@ -856,7 +862,7 @@ static void mlv_play_osd_next(char *msg, uint32_t msg_len, uint32_t selected)
 {
     if(selected)
     {
-        mlv_play_next();
+        mlv_play_scrub(1);
     }
     
     if(msg)
@@ -973,6 +979,79 @@ static uint32_t mlv_play_osd_handle(uint32_t msg)
     return 0;
 }
 
+/* V10: the timeline above the control bar - where the frame on screen is in the clip, with the
+ * time so far on the left and the clip's length on the right.  Drawn with the bar; while the bar
+ * is up, only what changed is painted over in place (no clearing: no flicker). */
+static int tl_x = 0, tl_y = 0, tl_w = 0, tl_h = 0;     /* where it is, 0 = not drawn */
+static int tl_last_px = -1, tl_last_sec = -1, tl_last_total = -1;
+
+static void mlv_play_time_text(char *out, int len, int sec)
+{
+    if (sec >= 3600) snprintf(out, len, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
+    else             snprintf(out, len, "%d:%02d", sec / 60, sec % 60);
+}
+
+static int mlv_play_frame_sec(int frame)
+{
+    uint32_t f1000 = mlv_play_pos_fps1000;
+    if (!f1000) return 0;
+    return (int)((uint64_t) frame * 1000 / f1000);
+}
+
+static void mlv_play_timeline_paint(int full)
+{
+    if (tl_w <= 0) return;
+    int total = mlv_play_pos_total, frame = mlv_play_pos_frame;
+    if (total <= 0 || frame < 0) return;
+    int fh = font_med.height;
+
+    char tot[16], cur[16], widest[16];
+    int total_sec = mlv_play_frame_sec(total);
+    int sec = mlv_play_frame_sec(frame);
+    mlv_play_time_text(tot, sizeof(tot), total_sec);
+    mlv_play_time_text(cur, sizeof(cur), sec);
+    /* room for the widest time this clip can show: every digit as wide as an 8 */
+    snprintf(widest, sizeof(widest), "%s", tot);
+    for (char *c = widest; *c; c++) if (*c != ':') *c = '8';
+    int tw = pb_text_width(widest);
+
+    int pad = 18, gap = 14;
+    int tx0 = tl_x + pad + tw + gap, tx1 = tl_x + tl_w - pad - tw - gap;
+    if (tx1 - tx0 < 40) return;
+    int cy = tl_y + tl_h / 2;
+    int px = tx0 + (int)((int64_t)(tx1 - tx0) * frame / MAX(total - 1, 1));
+
+    if (full || sec != tl_last_sec || total != tl_last_total)
+    {
+        if (!full)
+            bmp_fill(PB_NAVY, tl_x + pad, tl_y + (tl_h - fh) / 2, tw + 2, fh);    /* the old time */
+        pb_text(tl_x + pad + tw - pb_text_width(cur), tl_y + (tl_h - fh) / 2, cur, PB_TEXT, PB_NAVY);
+        if (full || total != tl_last_total)
+            pb_text(tl_x + tl_w - pad - tw, tl_y + (tl_h - fh) / 2, tot, PB_GREY, PB_NAVY);
+        tl_last_sec = sec;
+    }
+    if (full || px != tl_last_px || total != tl_last_total)
+    {
+        /* the track: played part orange, the rest grey, a white mark for the frame on screen */
+        int ph = fh - 4;
+        bmp_fill(PB_NAVY, tx0 - 3, cy - ph / 2, tx1 - tx0 + 7, ph + 1);
+        bmp_fill(PB_SEL,  tx0, cy - 2, px - tx0, 5);
+        bmp_fill(PB_GREY, px, cy - 2, tx1 - px, 5);
+        bmp_fill(PB_TEXT, px - 2, cy - ph / 2, 5, ph + 1);
+        tl_last_px = px;
+    }
+    tl_last_total = total;
+}
+
+/* while the bar is up: paint over what moved */
+static void mlv_play_timeline_update()
+{
+    if (mlv_play_osd_state == MLV_PLAY_MENU_SHOWN)
+    {
+        mlv_play_timeline_paint(0);
+    }
+}
+
 static uint32_t mlv_play_osd_draw()
 {
     uint32_t redraw = 0;
@@ -1063,6 +1142,17 @@ static uint32_t mlv_play_osd_draw()
 
     pb_round_rect(x, y, total, bar_h, bar_h / 2, PB_NAVY);
     last_x = x; last_y = y; last_w = total; last_h = bar_h;
+    tl_w = 0;
+
+    /* V10: the timeline, once the bar is fully up */
+    if (y + bar_h <= os.y_max && mlv_play_pos_total > 0 && mlv_play_pos_frame >= 0)
+    {
+        tl_h = fh + 14;
+        tl_x = x; tl_w = total; tl_y = y - tl_h - 8;
+        pb_round_rect(tl_x, tl_y, tl_w, tl_h, tl_h / 2, PB_NAVY);
+        mlv_play_timeline_paint(1);
+        last_y = tl_y; last_h = y + bar_h - tl_y;
+    }
 
     /* the content is drawn only once the bar is fully on screen */
     if (y + bar_h <= os.y_max)
@@ -1127,6 +1217,9 @@ static void mlv_play_osd_task(void *priv)
         uint32_t timeout = next_render_time - get_ms_clock();
         
         timeout = MIN(timeout, mlv_play_idle_timestep);
+        /* V10: the timeline follows the picture while the bar is up */
+        if (mlv_play_osd_state == MLV_PLAY_MENU_SHOWN) timeout = MIN(timeout, 50);
+        int timeline_only = 0;
 
         /* gallery on screen: it reads the keys itself; draw nothing */
         if (mlv_play_in_gallery)
@@ -1141,7 +1234,15 @@ static void mlv_play_osd_task(void *priv)
         }
         mlv_play_gal_osd_ack = 0;
         
-        if(!msg_queue_receive(mlv_play_queue_osd, &key, timeout))
+        if(msg_queue_receive(mlv_play_queue_osd, &key, timeout))
+        {
+            /* no key: between full redraws, only the timeline */
+            if ((int)(next_render_time - get_ms_clock()) > 0 && mlv_play_osd_state == MLV_PLAY_MENU_SHOWN)
+            {
+                timeline_only = 1;
+            }
+        }
+        else
         {
             if (mlv_play_in_gallery)
             {
@@ -1166,8 +1267,11 @@ static void mlv_play_osd_task(void *priv)
                     mlv_play_stopfile = 1;
                     break;
 
+                /* V10: the dial scrubs through the clip (other clips: in the gallery); with the bar
+                 * up, only the timeline is repainted */
                 case MODULE_KEY_WHEEL_LEFT:
-                    mlv_play_prev();
+                    mlv_play_scrub(-1);
+                    timeline_only = (mlv_play_osd_state == MLV_PLAY_MENU_SHOWN);
                     if(mlv_play_osd_state != MLV_PLAY_MENU_SHOWN)
                     {
                         mlv_play_osd_state = MLV_PLAY_MENU_FADEIN;
@@ -1175,7 +1279,8 @@ static void mlv_play_osd_task(void *priv)
                     break;
                     
                 case MODULE_KEY_WHEEL_RIGHT:
-                    mlv_play_next();
+                    mlv_play_scrub(1);
+                    timeline_only = (mlv_play_osd_state == MLV_PLAY_MENU_SHOWN);
                     if(mlv_play_osd_state != MLV_PLAY_MENU_SHOWN)
                     {
                         mlv_play_osd_state = MLV_PLAY_MENU_FADEIN;
@@ -1273,6 +1378,12 @@ static void mlv_play_osd_task(void *priv)
         if(mlv_play_render_abort)
         {
             break;
+        }
+
+        if (timeline_only)
+        {
+            mlv_play_timeline_update();
+            continue;
         }
         
         if(mlv_play_osd_draw())
@@ -1851,6 +1962,7 @@ static int binning_skipping_x = 0;
 
 static void mlv_play_render_frame(frame_buf_t *buffer)
 {
+    mlv_play_pos_frame = buffer->frameIndex;
     raw_info.buffer = buffer->frameBufferAligned;
     raw_info.bits_per_pixel = buffer->bitDepth;
     raw_info.black_level = buffer->blackLevel;
@@ -1882,10 +1994,23 @@ static void mlv_play_render_task(uint32_t priv)
     uint32_t redraw_loop = 0;
     
     frame_buf_t *buffer_paused = NULL;
+    uint32_t seen_gen = mlv_play_seek_gen;
     
     TASK_LOOP
     {
         frame_buf_t *buffer;
+
+        /* V10: a jump: the frame held while paused is from the old place - let it go, the next
+         * one to arrive is the frame jumped to */
+        if (seen_gen != mlv_play_seek_gen)
+        {
+            seen_gen = mlv_play_seek_gen;
+            if (buffer_paused)
+            {
+                msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer_paused);
+                buffer_paused = NULL;
+            }
+        }
         
         /* signal to stop rendering */
         if(mlv_play_render_abort)
@@ -1937,6 +2062,12 @@ static void mlv_play_render_task(uint32_t priv)
         if(mlv_play_paused)
         {
             buffer_paused = buffer;
+            /* V10: shown at once (a scrubbed-to frame), with its frame number */
+            mlv_play_render_frame(buffer_paused);
+            if (mlv_play_info)
+            {
+                mlv_play_draw_info(&buffer_paused->messages, 0);
+            }
             continue;
         }
         else if(buffer_paused)
@@ -2159,6 +2290,18 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
     
     /* index building would print on screen */
     mlv_play_clear_screen();
+
+    /* V10: the frames of the clip, for the timeline and scrubbing */
+    {
+        int32_t n = 0;
+        for (uint32_t k = 0; k < block_xref->entryCount; k++)
+            if (xrefs[k].frameType == MLV_FRAME_VIDF) n++;
+        mlv_play_pos_total = n;
+        mlv_play_pos_frame = -1;
+        mlv_play_pos_fps1000 = 0;
+        mlv_play_seek_done = mlv_play_seek_req;     /* a jump asked for in the last clip does not count */
+    }
+    int32_t vidf_ord = 0;                           /* which frame the next VIDF is */
     
     uint32_t block_xref_pos = 0;
     while(1)
@@ -2168,6 +2311,7 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
         {
             /* reset counter */
             block_xref_pos = 0;
+            vidf_ord = 0;
 
             /* miscellaneous cleanup */
             mlv_play_flush_queue(mlv_play_queue_fps);
@@ -2188,6 +2332,37 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
             break;
         }
 
+        /* V10: scrubbing - jump to the frame asked for.  The frames already queued for the old
+         * place go back unshown, and the renderer lets go of the frame it holds while paused. */
+        if (mlv_play_seek_pending())
+        {
+            mlv_play_seek_done = mlv_play_seek_req;
+            int32_t target = mlv_play_seek_target;
+            if (mlv_play_pos_frame >= 0 && target >= 0 && target < mlv_play_pos_total)
+            {
+                int32_t n = 0;
+                uint32_t k;
+                for (k = 0; k < block_xref->entryCount; k++)
+                {
+                    if (xrefs[k].frameType != MLV_FRAME_VIDF) continue;
+                    if (n == target) break;
+                    n++;
+                }
+                if (k < block_xref->entryCount)
+                {
+                    uint32_t stale = 0;
+                    while (!msg_queue_receive(mlv_play_queue_render, &stale, 0))
+                    {
+                        msg_queue_post(mlv_play_queue_empty, stale);
+                    }
+                    mlv_play_flush_queue(mlv_play_queue_fps);
+                    block_xref_pos = k;
+                    vidf_ord = target;
+                    mlv_play_seek_gen++;
+                }
+            }
+        }
+
         /* if in exact playback and this is a skippable VIDF frame */
         if(mlv_play_exact_fps)
         {
@@ -2204,6 +2379,7 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
 
                     mlv_play_frames_skipped++;
                     block_xref_pos++;
+                    vidf_ord++;
                     continue;
                 }
             }
@@ -2261,6 +2437,8 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
             if(file_hdr.fileNum == 0)
             {
                 memcpy(&main_header, &file_hdr, sizeof(mlv_file_hdr_t));
+                if (file_hdr.sourceFpsDenom)
+                    mlv_play_pos_fps1000 = (uint32_t)((uint64_t) file_hdr.sourceFpsNom * 1000 / file_hdr.sourceFpsDenom);
             }
             else
             {
@@ -2347,8 +2525,13 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
         
             frame_buf_t *buffer = NULL;
             
-            /* now get a buffer from the queue */
-            while (msg_queue_receive(mlv_play_queue_empty, &buffer, 100) && !mlv_play_should_stop());
+            /* now get a buffer from the queue (paused, none may come back until a jump frees them) */
+            while (msg_queue_receive(mlv_play_queue_empty, &buffer, 100) && !mlv_play_should_stop() && !mlv_play_seek_pending());
+
+            if (!buffer && !mlv_play_should_stop())
+            {
+                continue;       /* a jump was asked for: carry it out first (this block is read again later) */
+            }
 
             if (mlv_play_should_stop())
             {
@@ -2359,6 +2542,7 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
                 }
                 break;
             }
+            buffer->frameIndex = vidf_ord++;
             
             /* check if the queued buffer has the correct size */
             if(buffer->frameSize != frame_size)
@@ -2530,7 +2714,7 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
                         uint32_t temp = 0;
                         while(msg_queue_receive(mlv_play_queue_fps, &temp, 50))
                         {
-                            if(mlv_play_should_stop())
+                            if(mlv_play_should_stop() || mlv_play_seek_pending())
                             {
                                 break;
                             }
@@ -2541,12 +2725,19 @@ static void mlv_play_mlv(char *filename, FILE **chunk_files, uint32_t chunk_coun
                 /* queue frame buffer for rendering, retry if queue is full (happens in pause or for slow rendering) */
                 while(1)
                 {
+                    /* V10: a jump was asked for: this frame is from the old place */
+                    if (mlv_play_seek_pending())
+                    {
+                        msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer);
+                        break;
+                    }
                     if(msg_queue_post(mlv_play_queue_render, (uint32_t) buffer))
                     {
                         /* in case we could not pass the buffer and stop is requested, gibe back buffer here also */
                         if(mlv_play_should_stop())
                         {
                             msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer);
+                            break;      /* V10: given back once (it used to loop, handing it back again and again) */
                         }
                         else
                         {
@@ -2587,6 +2778,10 @@ static void mlv_play_raw(char *filename, FILE **chunk_files, uint32_t chunk_coun
 {
     uint32_t fps_timer_started = 0;
     uint32_t chunk_num = 0;
+
+    /* V10: no timeline or scrubbing for the old .RAW files */
+    mlv_play_pos_total = 0;
+    mlv_play_pos_frame = -1;
     
     /* read footer information and update global variables, will seek automatically */
     if(chunk_count < 1 || !mlv_play_is_raw(chunk_files[chunk_count-1]))
@@ -3058,6 +3253,7 @@ static void mlv_play_enter_playback()
         {
             buffer->frameSize = 0;
             buffer->frameBuffer = NULL;
+            buffer->frameIndex = -1;
             
             msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer);
         }
