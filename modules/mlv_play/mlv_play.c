@@ -517,7 +517,39 @@ static void mlv_play_flush_queue(struct msg_queue *queue)
     }
 }
 
-/* V10: switching clips from playback is gone (the dial scrubs now); the gallery does that */
+static void mlv_play_next()
+{
+    playlist_entry_t current;
+    playlist_entry_t next;
+    
+    strncpy(current.fullPath, mlv_play_current_filename, sizeof(current.fullPath));
+    
+    next = mlv_playlist_next(current);
+    
+    if(strlen(next.fullPath))
+    {
+        strncpy(mlv_play_next_filename, next.fullPath, sizeof(mlv_play_next_filename));
+        mlv_play_stopfile = 1;
+        mlv_play_paused = 0;
+    }
+}
+
+static void mlv_play_prev()
+{
+    playlist_entry_t current;
+    playlist_entry_t next;
+    
+    strncpy(current.fullPath, mlv_play_current_filename, sizeof(current.fullPath));
+    
+    next = mlv_playlist_prev(current);
+    
+    if(strlen(next.fullPath))
+    {
+        strncpy(mlv_play_next_filename, next.fullPath, sizeof(mlv_play_next_filename));
+        mlv_play_stopfile = 1;
+        mlv_play_paused = 0;
+    }
+}
 
 static void mlv_play_progressbar(int pct, char *msg)
 {
@@ -818,7 +850,7 @@ static void mlv_play_osd_exact(char *msg, uint32_t msg_len, uint32_t selected)
 }
 
 
-/* V10: one click of the dial (or a press of << / >>) back (-1) or forward (+1).  Paused: one
+/* V10: one click of the dial back (-1) or forward (+1).  Paused: one
  * frame a click, so a frame can be picked exactly; turned quickly it speeds up to a second, then
  * five seconds a click.  Playing: two seconds a click (five when turned quickly), and it plays on
  * from there. */
@@ -849,7 +881,7 @@ static void mlv_play_osd_prev(char *msg, uint32_t msg_len, uint32_t selected)
 {
     if(selected)
     {
-        mlv_play_scrub(-1);
+        mlv_play_prev();
     }
     
     if(msg)
@@ -862,7 +894,7 @@ static void mlv_play_osd_next(char *msg, uint32_t msg_len, uint32_t selected)
 {
     if(selected)
     {
-        mlv_play_scrub(1);
+        mlv_play_next();
     }
     
     if(msg)
@@ -4452,6 +4484,16 @@ static unsigned int mlv_play_keypress_cbr(unsigned int key)
         switch(key)
         {
             case MODULE_KEY_UNPRESS_SET:
+            {
+                return 0;
+            }
+
+            /* V10: touching the screen does nothing here (it used to leave playback: people
+             * reach for the timeline's playhead) */
+            case MODULE_KEY_TOUCH_1_FINGER:
+            case MODULE_KEY_UNTOUCH_1_FINGER:
+            case MODULE_KEY_TOUCH_2_FINGER:
+            case MODULE_KEY_UNTOUCH_2_FINGER:
             {
                 return 0;
             }
