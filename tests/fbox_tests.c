@@ -1,6 +1,6 @@
 /* Focus Boxes decisions (src/focus-boxes.h): following the picture's shift, holding while smeared,
  * hiding during a fast pan, and which cells get boxes.   Run by tests/run.sh
- * (V10 test 16 was checked against a replay of a handheld recording from the camera.) */
+ * (V10 tests 16-17 were checked against a replay of a handheld recording from the camera.) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,13 +70,20 @@ static void test_match(void)
     for (int i = 0; i < 300; i++) a[i] = 1000 + ((i * 37) % 91) * 10 + (i / 17) * 30;
     for (int i = 0; i < 300; i++) b[i] = (i - 7 >= 0) ? a[i - 7] : a[0];
     fb_match(a, b, 300, &s, &q);
-    CHECK(s == 7 && q > 90, "shift 7: got %d, quality %d", s, q);
+    CHECK(s == 7 * FB_PROF_STEP && q > 90, "shift 7 points: got %d, quality %d", s, q);
     for (int i = 0; i < 300; i++) b[i] = (i + 5 < 300) ? a[i + 5] : a[299];
     fb_match(a, b, 300, &s, &q);
-    CHECK(s == -5 && q > 90, "shift -5: got %d, quality %d", s, q);
+    CHECK(s == -5 * FB_PROF_STEP && q > 90, "shift -5 points: got %d, quality %d", s, q);
     for (int i = 0; i < 300; i++) b[i] = 1000 + (int)((i * 2654435761u) >> 22) % 900;   /* unrelated */
     fb_match(a, b, 300, &s, &q);
     CHECK(q < FB_Q_MIN, "unrelated profiles matched with quality %d", q);
+}
+
+/* where the box in row 4 is drawn (px from the grid's left), or -1 */
+static int box_x(struct fb_state * s)
+{
+    for (int c = 0; c < COLS; c++) if (s->lvl[4][c] == 2) return c * CELL + s->acc_x;
+    return -1;
 }
 
 static void test_follow(void)
@@ -88,26 +95,38 @@ static void test_follow(void)
     CHECK(step(&s, &v, t) == FB_STEADY, "first pass");
     s.lvl[4][8] = 2;                                         /* a box in the middle */
     s.sm[4][8] = 70 * 8;
+    int x0 = box_x(&s);
 
-    /* the picture moves right 10 px a pass (75 px/s at 133 ms): the box follows a cell at a time */
-    int moved_at = -1;
+    /* the picture moves right 10 px a pass (75 px/s at 133 ms): the box glides with it */
     for (int k = 1; k <= 4; k++)
     {
         v.ox += 10; t += 133;
         int m = step(&s, &v, t);
         CHECK(m == FB_STEADY, "pass %d: slow move judged %d", k, m);
-        if (s.lvl[4][9] == 2 && moved_at < 0) moved_at = k;
+        int x = box_x(&s);
+        CHECK(x >= 0 && abs(x - (x0 + v.ox)) <= 4, "pass %d: box at %d, picture at %d", k, x, x0 + v.ox);
+        CHECK(2 * abs(s.acc_x) <= CELL, "pass %d: float %d is over half a cell", k, s.acc_x);
     }
-    CHECK(moved_at == 3, "box moved one cell after 30 px (3/4 of 38): at pass %d", moved_at);
-    CHECK(s.lvl[4][8] == 0 && s.lvl[4][9] == 2, "box now one cell right");
+    CHECK(s.lvl[4][8] == 0 && s.lvl[4][9] == 2 && s.lvl[4][10] == 0, "box now in the next cell");
 
-    /* small wobble back and forth (+-2 px) for a while: no moves */
+    /* a small wobble (+-2 px) right at the half-cell point: the cell may change, the drawn box must not jump */
+    for (int k = 0; k < 4; k++) { v.ox += (k < 3) ? 5 : 2; t += 133; step(&s, &v, t); }   /* to 38 + 19 */
     for (int k = 0; k < 20; k++)
     {
         v.ox += (k & 1) ? 2 : -2; t += 133;
         step(&s, &v, t);
-        CHECK(s.lvl[4][9] == 2, "wobble %d moved the box", k);
+        int x = box_x(&s);
+        CHECK(x >= 0 && abs(x - (x0 + v.ox)) <= 4, "wobble %d: box at %d, picture at %d", k, x, x0 + v.ox);
     }
+
+    /* slow drifts of 1, 2 and 3 px a pass (smaller than the profile's 4 px points) are followed */
+    for (int sp = 1; sp <= 3; sp++)
+        for (int k = 0; k < 20; k++)
+        {
+            v.ox += sp; t += 133; step(&s, &v, t);
+            CHECK(abs(box_x(&s) - (x0 + v.ox)) <= 4, "drift %d px a pass, pass %d: box at %d, picture at %d",
+                  sp, k, box_x(&s), x0 + v.ox);
+        }
 }
 
 static void test_blur_lost_hidden(void)
@@ -169,6 +188,17 @@ static void test_decide(void)
     CHECK(s.lvl[2][4] != 0, "kept through %d ms without detail", 160);
     for (int k = 0; k < 12; k++) fb_decide(&s, rat, ROWS, COLS, t += 80, &tu);
     CHECK(s.lvl[2][4] == 0, "gone after a second without detail");
+
+    /* after a move (snap), the boxes go where the sharp detail is now at once, not over half a second */
+    memset(rat, 0, sizeof(rat));
+    for (int r = 5; r < 7; r++) for (int c = 1; c < 4; c++) rat[r][c] = 82;
+    s.snap = 1;
+    fb_decide(&s, rat, ROWS, COLS, t += 80, &tu);
+    int now = 0, old = 0;
+    for (int r = 5; r < 7; r++) for (int c = 1; c < 4; c++) now += s.lvl[r][c] != 0;
+    for (int r = 2; r < 4; r++) for (int c = 4; c < 7; c++) old += s.lvl[r][c] != 0;
+    CHECK(now == 6 && old == 0, "settled after a move: %d of 6 new boxes, %d old left", now, old);
+    CHECK(s.snap == 0, "snap is used once");
 }
 
 int main(void)

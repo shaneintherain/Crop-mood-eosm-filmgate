@@ -2541,6 +2541,7 @@ draw_zebra_and_focus( int Z, int F );
 static uint8_t fb_lvl[FB_MAXR][FB_MAXC];  /* box size level drawn in each cell (0 = none, 1 = small .. 3 = big) */
 static int fb_valid = 0;
 static int fb_x0, fb_y0, fb_cell, fb_cols, fb_rows;   /* the drawing grid */
+static int fb_ox, fb_oy;                               /* V10 test 17: how far it floats with the picture */
 
 static int fb_half_of(int lvl)
 {
@@ -2555,8 +2556,8 @@ static int fb_half_of(int lvl)
 
 static void fb_box(int col, int row, int lvl, int color)
 {
-    int cx = fb_x0 + col * fb_cell + fb_cell / 2;
-    int cy = fb_y0 + row * fb_cell + fb_cell / 2;
+    int cx = fb_x0 + fb_ox + col * fb_cell + fb_cell / 2;
+    int cy = fb_y0 + fb_oy + row * fb_cell + fb_cell / 2;
     int half = fb_half_of(lvl);
     bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
 }
@@ -2797,6 +2798,15 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         mode = fb_motion(&fbs, colp, nc, rowp, nr, t0, cell, rows, cols);
     }
 
+    /* V10 test 17: the grid floats with the picture (under half a cell); the boxes move with it,
+     * so those drawn at the old place go first */
+    int ox = (mode == FB_HIDDEN) ? 0 : fbs.acc_x, oy = (mode == FB_HIDDEN) ? 0 : fbs.acc_y;
+    if (fb_valid && (ox != fb_ox || oy != fb_oy))
+        for (int r = 0; r < fb_rows; r++)
+            for (int c = 0; c < fb_cols; c++)
+                if (fb_lvl[r][c]) { fb_box(c, r, fb_lvl[r][c], COLOR_EMPTY); fb_lvl[r][c] = 0; }
+    fb_ox = ox; fb_oy = oy;
+
     if (mode == FB_STEADY)
     {
         static uint8_t rat[FB_MAXR][FB_MAXC];
@@ -2804,8 +2814,10 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         {
             for (int c = 0; c < cols; c++)
             {
-                int score, n;
-                FB_MEASURE(gx0 + c * cell, gy0 + r * cell, cell, cell, RECORDING ? 2 : 4, score, n);
+                int score = 0, n = 0;
+                int bx = gx0 + c * cell + ox, by = gy0 + r * cell + oy;
+                if (bx >= x1 && by >= y1 && bx + cell <= x2 && by + cell <= y2)     /* floated out of the frame: 0 */
+                    FB_MEASURE(bx, by, cell, cell, RECORDING ? 2 : 4, score, n);
                 rat[r][c] = MIN(score, 99);
             }
         }
@@ -2817,7 +2829,17 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     static uint8_t dl[FB_MAXR][FB_MAXC];
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++)
-            dl[r][c] = (mode == FB_HIDDEN) ? 0 : fbs.lvl[r][c];
+        {
+            int L = (mode == FB_HIDDEN) ? 0 : fbs.lvl[r][c];
+            if (L)
+            {
+                /* not over the frame's edge (the grid floats) */
+                int half = (L == 1) ? MAX(cell / 6, 3) : (L == 2) ? MAX(cell * 2 / 7, 5) : MAX(cell * 2 / 5, 7);
+                int cx = gx0 + ox + c * cell + cell / 2, cy = gy0 + oy + r * cell + cell / 2;
+                if (cx - half < x1 || cy - half < y1 || cx + half >= x2 || cy + half >= y2) L = 0;
+            }
+            dl[r][c] = L;
+        }
     #undef FB_MEASURE
 
     fb_x0 = gx0; fb_y0 = gy0; fb_cell = dcell; fb_cols = dcols; fb_rows = drows;

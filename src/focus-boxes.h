@@ -7,9 +7,14 @@
  * pans) was on almost all the time; it dropped the smoothing, so every small shift and every bit of
  * shake blur blinked boxes.  And about 57 cells were above the line to keep a box on a steady frame,
  * against 13 truly sharp ones, so the weakest kept trading places under the 30-box limit.  Now:
- * - the picture's shift is measured from brightness profiles and the boxes move with it, a cell at a
- *   time; while the picture is smeared they hold; when it cannot be followed (a fast pan) they hold,
- *   then hide until it settles
+ * - the picture's shift is measured from brightness profiles and the boxes move with it; while the
+ *   picture is smeared they hold their decisions; when it cannot be followed they carry on at the
+ *   last speed, then hide until it settles
+ * - V10 test 17 (a moderate handheld pan: boxes still had to catch up): the grid floats with the
+ *   picture pixel by pixel, for measuring and drawing (test 16 moved a whole cell at 3/4 of one);
+ *   every measured shift counts (test 16 ignored up to 4 px: a slow pan went unseen); when the
+ *   picture settles after a move, every cell is judged afresh at once (no half second of old boxes
+ *   lingering where the subject was: the "catching up")
  * - 1x3: a stricter line (the recording: soft areas up to ~61, sharp detail 70-89)
  * - a box shown keeps its place against a newcomer with almost the same score
  * - a cell that briefly has too little detail to judge keeps its score for a moment
@@ -41,16 +46,18 @@
 #define FB_PROF_MAX 240     /* profile points */
 #define FB_SEARCH   12      /* shifts searched: +-12 points = +-48 px */
 #ifndef FB_DEAD
-#define FB_DEAD     4       /* a shift this small (px) is taken as none: within the measurement's precision */
+#define FB_DEAD     3       /* the grid moves once the picture has moved this far (px) in total (test 16
+                             * ignored each pass's shift up to 4 px, so a slow pan went unseen) */
 #endif
 #ifndef FB_Q_MIN
-#define FB_Q_MIN 80      /* match quality (0..100) below this: the picture cannot be followed */
+#define FB_Q_MIN 80      /* match quality (0..100) below this: the picture cannot be followed (test 17 tried 65:
+                          * smeared handheld frames then gave wrong shifts, boxes went the wrong way) */
 #endif
 #ifndef FB_BLUR
 #define FB_BLUR 12      /* px per 100 ms: faster than this, the picture is smeared: hold */
 #endif
 #ifndef FB_LOST_MS
-#define FB_LOST_MS 300     /* cannot follow for this long: hide until it settles */
+#define FB_LOST_MS 100     /* cannot follow for this long: hide until it settles (300 left boxes behind on a pan) */
 #endif
 
 struct fb_tuning { uint8_t edge, on, off, mid, big; };
@@ -69,7 +76,10 @@ struct fb_state
     /* motion */
     int prof_ok, ncol, nrow, last_t;
     int colp[FB_PROF_MAX], rowp[FB_PROF_MAX];
-    int acc_x, acc_y;                   /* picture shift not yet passed on to the cells, px */
+    int acc_x, acc_y;                   /* picture shift not passed on to the cells (under half a cell): the grid
+                                         * floats by this much, for measuring and drawing (V10 test 17) */
+    int res_x, res_y;                   /* measured movement not yet passed to the grid (px) */
+    int snap;                           /* the picture has settled after a move: judge every cell at once */
     int lost_since, lost, hidden;
     int last_dx, last_dy, last_q;       /* for the curious */
 };
@@ -78,7 +88,7 @@ static inline int fb_abs(int v) { return v < 0 ? -v : v; }
 
 static void fb_reset(struct fb_state * s)
 {
-    s->valid = 0; s->prof_ok = 0; s->acc_x = s->acc_y = 0;
+    s->valid = 0; s->prof_ok = 0; s->acc_x = s->acc_y = 0; s->snap = 0; s->res_x = s->res_y = 0;
     s->lost = 0; s->hidden = 0; s->lost_since = 0;
     for (int r = 0; r < FB_MAXR; r++)
         for (int c = 0; c < FB_MAXC; c++)
@@ -111,14 +121,18 @@ static void fb_profiles(int (*pair)(void * ctx, int x, int y), void * ctx, int x
     *ncol = nc; *nrow = nr;
 }
 
-/* b[i] ~ a[i - s]: the best s (profile points), and how well it matches (0..100).  Each shift is
+/* b[i] ~ a[i - s]: the best shift, in pixels, and how well it matches (0..100).  Each shift is
  * compared on the overlap only, with the overlap's own average brightness taken out of both (new
- * picture coming in at the edge changes the whole profile's average, not the match). */
-static void fb_match(const int * a, const int * b, int n, int * best_s, int * q100)
+ * picture coming in at the edge changes the whole profile's average, not the match).  The pixels
+ * between profile points come from the errors either side of the best one (a slow drift of 1-3 px a
+ * pass would otherwise read as no movement at all, and the boxes would fall behind). */
+static void fb_match(const int * a, const int * b, int n, int * best_px, int * q100)
 {
     int64_t best = -1; int bs = 0;
+    int64_t err[2 * FB_SEARCH + 1];
     for (int s = -FB_SEARCH; s <= FB_SEARCH; s++)
     {
+        err[s + FB_SEARCH] = -1;
         int lo = s > 0 ? s : 0, hi = s < 0 ? n + s : n;
         int m = hi - lo;
         if (m < n / 2) continue;
@@ -128,6 +142,7 @@ static void fb_match(const int * a, const int * b, int n, int * best_s, int * q1
         int64_t e = 0;
         for (int i = lo; i < hi; i++) e += fb_abs((b[i] - mb) - (a[i - s] - ma));
         e = e * 1000 / m;
+        err[s + FB_SEARCH] = e;
         if (best < 0 || e < best) { best = e; bs = s; }
     }
     int64_t sa = 0;
@@ -136,7 +151,17 @@ static void fb_match(const int * a, const int * b, int n, int * best_s, int * q1
     int64_t flat = 0;
     for (int i = 0; i < n; i++) flat += fb_abs(a[i] - ma);
     flat = flat * 1000 / n;
-    *best_s = bs;
+    int px = FB_PROF_STEP * bs;
+    int64_t el = bs > -FB_SEARCH ? err[bs - 1 + FB_SEARCH] : -1;
+    int64_t er = bs <  FB_SEARCH ? err[bs + 1 + FB_SEARCH] : -1;
+    if (best >= 0 && el >= 0 && er >= 0)
+    {
+        /* the error grows about linearly either side of the true shift: where the two lines meet */
+        int64_t rise = (el > er ? el : er) - best;
+        int64_t num = (el - er) * FB_PROF_STEP, den = 2 * rise;
+        if (rise > 0) px += (int)((num + (num >= 0 ? den / 2 : -den / 2)) / den);
+    }
+    *best_px = px;
     *q100 = (flat > 0 && best >= 0) ? (int)(100 - best * 100 / flat) : 0;
 }
 
@@ -155,6 +180,29 @@ static void fb_shift_cells(struct fb_state * s, int cx, int cy, int rows, int co
     #undef FB_SHIFT
 }
 
+/* the picture moved (dx, dy): the grid floats with it; whole cells of it go to the cells' state, so
+ * the float stays within half a cell (and the boxes glide with the picture, no jumps) */
+static void fb_follow(struct fb_state * s, int dx, int dy, int cell, int rows, int cols)
+{
+    s->acc_x += dx; s->acc_y += dy;
+    int cx = 0, cy = 0;
+    if (2 * fb_abs(s->acc_x) > cell)
+    {
+        int n = (2 * fb_abs(s->acc_x) + cell) / (2 * cell);
+        cx = s->acc_x > 0 ? n : -n;
+    }
+    if (2 * fb_abs(s->acc_y) > cell)
+    {
+        int n = (2 * fb_abs(s->acc_y) + cell) / (2 * cell);
+        cy = s->acc_y > 0 ? n : -n;
+    }
+    if (cx || cy)
+    {
+        fb_shift_cells(s, cx, cy, rows, cols);
+        s->acc_x -= cx * cell; s->acc_y -= cy * cell;
+    }
+}
+
 /* The picture's movement since the last pass, from this pass's profiles: shifts the cells' state
  * with it and says what to do now (FB_STEADY: judge the cells; FB_BLURRED, FB_LOST: keep the boxes
  * as they are; FB_HIDDEN: no boxes). */
@@ -164,10 +212,10 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
     int mode = FB_STEADY;
     if (s->prof_ok && ncol == s->ncol && nrow == s->nrow)
     {
-        int sx, qx, sy, qy;
-        fb_match(s->colp, colp, ncol, &sx, &qx);
-        fb_match(s->rowp, rowp, nrow, &sy, &qy);
-        int dx = FB_PROF_STEP * sx, dy = FB_PROF_STEP * sy, q = qx < qy ? qx : qy;
+        int dx, qx, dy, qy;
+        fb_match(s->colp, colp, ncol, &dx, &qx);
+        fb_match(s->rowp, rowp, nrow, &dy, &qy);
+        int q = qx < qy ? qx : qy;
         s->last_dx = dx; s->last_dy = dy; s->last_q = q;
         int big = fb_abs(dx) > fb_abs(dy) ? fb_abs(dx) : fb_abs(dy);
         int dt = t0 - s->last_t; if (dt < 1) dt = 1;
@@ -178,25 +226,11 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
         else
         {
             s->lost = 0;
-            if (fb_abs(dx) <= FB_DEAD && fb_abs(dy) <= FB_DEAD) dx = dy = 0;   /* within the measurement's precision */
-            s->acc_x += dx; s->acc_y += dy;
-            /* a cell's move once the picture has moved 3/4 of one: no back and forth */
-            int cx = 0, cy = 0;
-            if (4 * fb_abs(s->acc_x) >= 3 * cell)
-            {
-                int n = (2 * fb_abs(s->acc_x) + cell) / (2 * cell); if (n < 1) n = 1;
-                cx = s->acc_x > 0 ? n : -n;
-            }
-            if (4 * fb_abs(s->acc_y) >= 3 * cell)
-            {
-                int n = (2 * fb_abs(s->acc_y) + cell) / (2 * cell); if (n < 1) n = 1;
-                cy = s->acc_y > 0 ? n : -n;
-            }
-            if (cx || cy)
-            {
-                fb_shift_cells(s, cx, cy, rows, cols);
-                s->acc_x -= cx * cell; s->acc_y -= cy * cell;
-            }
+            /* movement is gathered until it adds up to FB_DEAD px: a slow drift is followed, a
+             * 1-2 px tremble does not keep nudging the grid (each nudge changes the cells' scores) */
+            s->res_x += dx; s->res_y += dy;
+            int fx = fb_abs(s->res_x) >= FB_DEAD ? s->res_x : 0, fy = fb_abs(s->res_y) >= FB_DEAD ? s->res_y : 0;
+            if (fx || fy) { fb_follow(s, fx, fy, cell, rows, cols); s->res_x -= fx; s->res_y -= fy; }
             mode = (big * 100 > FB_BLUR * dt) ? FB_BLURRED : FB_STEADY;
         }
     }
@@ -211,13 +245,15 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
         if (s->hidden)
         {
             for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++) s->lvl[r][c] = 0;
-            s->valid = 0;
+            s->valid = 0; s->acc_x = s->acc_y = 0; s->res_x = s->res_y = 0;
             return FB_HIDDEN;
         }
+        s->snap = 1;
         return FB_LOST;
     }
     if (s->hidden && mode == FB_STEADY) s->hidden = 0;
     if (s->hidden) return FB_HIDDEN;
+    if (mode == FB_BLURRED) s->snap = 1;    /* when it settles, the cells are judged afresh at once */
     return mode;
 }
 
@@ -240,7 +276,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
     {
         for (int c = 0; c < cols; c++)
         {
-            if (rat[r][c] == 0 && s->valid)
+            if (rat[r][c] == 0 && s->valid && !s->snap)     /* after a move the old content is gone */
             {
                 if (s->zero[r][c] < 0) s->zero[r][c] = t0;
                 if (t0 - s->zero[r][c] < FB_ZERO_MS)
@@ -262,7 +298,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
                     for (int cc = (c > 0 ? c - 1 : 0); cc <= (c < cols - 1 ? c + 1 : cols - 1); cc++)
                         if ((rr != r || cc != c) && jmp[rr][cc] == jmp[r][c]) same++;
             agreed[r][c] = (jmp[r][c] && same >= 2);
-            if (!s->valid || agreed[r][c])
+            if (!s->valid || agreed[r][c] || s->snap)
                 s->sm[r][c] = v8;
             else
                 s->sm[r][c] = (int) s->sm[r][c] + d8 / 4;
@@ -305,7 +341,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
         {
             int shown = s->lvl[r][c] != 0, in = lvl[r][c] != 0;
             if (in == shown) { s->since[r][c] = t0; continue; }
-            if (!s->valid || agreed[r][c]) continue;
+            if (!s->valid || agreed[r][c] || s->snap) continue;
             if (t0 - s->since[r][c] < (in ? FB_ON_MS : FB_OFF_MS))
                 lvl[r][c] = shown ? s->lvl[r][c] : 0;
         }
@@ -330,6 +366,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
         for (int c = 0; c < cols; c++)
             s->lvl[r][c] = want[r][c] ? lvl[r][c] : 0;
     s->valid = 1;
+    s->snap = 0;
 }
 
 #endif
