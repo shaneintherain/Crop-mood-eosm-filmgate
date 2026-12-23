@@ -49,6 +49,10 @@
 #define FB_DEAD     3       /* the grid moves once the picture has moved this far (px) in total (test 16
                              * ignored each pass's shift up to 4 px, so a slow pan went unseen) */
 #endif
+#ifndef FB_LEAD_MIN
+#define FB_LEAD_MIN 40      /* px/s: slower than this, the boxes are not drawn ahead */
+#endif
+#define FB_LEAD_MAX_MS 150  /* drawn ahead by at most this much time */
 #ifndef FB_Q_MIN
 #define FB_Q_MIN 80      /* match quality (0..100) below this: the picture cannot be followed (test 17 tried 65:
                           * smeared handheld frames then gave wrong shifts, boxes went the wrong way) */
@@ -82,6 +86,8 @@ struct fb_state
     int snap;                           /* the picture has settled after a move: judge every cell at once */
     int lost_since, lost, hidden;
     int last_dx, last_dy, last_q;       /* for the curious */
+    int vx, vy, pvx, pvy;               /* picture speed (px/s): this pass's and the one before */
+    int pass_ms;                        /* time between passes */
 };
 
 static inline int fb_abs(int v) { return v < 0 ? -v : v; }
@@ -89,6 +95,7 @@ static inline int fb_abs(int v) { return v < 0 ? -v : v; }
 static void fb_reset(struct fb_state * s)
 {
     s->valid = 0; s->prof_ok = 0; s->acc_x = s->acc_y = 0; s->snap = 0; s->res_x = s->res_y = 0;
+    s->vx = s->vy = s->pvx = s->pvy = 0; s->pass_ms = 0;
     s->lost = 0; s->hidden = 0; s->lost_since = 0;
     for (int r = 0; r < FB_MAXR; r++)
         for (int c = 0; c < FB_MAXC; c++)
@@ -219,6 +226,8 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
         s->last_dx = dx; s->last_dy = dy; s->last_q = q;
         int big = fb_abs(dx) > fb_abs(dy) ? fb_abs(dx) : fb_abs(dy);
         int dt = t0 - s->last_t; if (dt < 1) dt = 1;
+        s->pass_ms = dt;
+        s->pvx = s->vx; s->pvy = s->vy; s->vx = s->vy = 0;
         if (q < FB_Q_MIN || big >= FB_PROF_STEP * FB_SEARCH - FB_PROF_STEP)
         {
             mode = FB_LOST;
@@ -226,6 +235,7 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
         else
         {
             s->lost = 0;
+            s->vx = dx * 1000 / dt; s->vy = dy * 1000 / dt;
             /* movement is gathered until it adds up to FB_DEAD px: a slow drift is followed, a
              * 1-2 px tremble does not keep nudging the grid (each nudge changes the cells' scores) */
             s->res_x += dx; s->res_y += dy;
@@ -255,6 +265,25 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
     if (s->hidden) return FB_HIDDEN;
     if (mode == FB_BLURRED) s->snap = 1;    /* when it settles, the cells are judged afresh at once */
     return mode;
+}
+
+/* V10 test 18: the boxes are drawn a little ahead, where the picture will be when they show.
+ * The picture on the screen is newer than the frame the pass measured (measuring takes time, and
+ * the boxes then stay up until the next pass), so on a slow pan they trailed the subject.  Only
+ * for a steady move: two passes in a row the same way, each faster than FB_LEAD_MIN px/s (a
+ * tremble goes back and forth, and gets no lead). */
+static int fb_lead1(int v, int pv, int ms, int lim)
+{
+    if (fb_abs(v) < FB_LEAD_MIN || fb_abs(pv) < FB_LEAD_MIN || (v > 0) != (pv > 0)) return 0;
+    int l = (v + pv) / 2 * ms / 1000;
+    return l > lim ? lim : l < -lim ? -lim : l;
+}
+
+static void fb_lead(const struct fb_state * s, int ms, int lim, int * lx, int * ly)
+{
+    if (ms > FB_LEAD_MAX_MS) ms = FB_LEAD_MAX_MS;
+    *lx = fb_lead1(s->vx, s->pvx, ms, lim);
+    *ly = fb_lead1(s->vy, s->pvy, ms, lim);
 }
 
 /* A steady pass: the cells' raw scores (0 = too little detail to judge) -> the boxes, in s->lvl */

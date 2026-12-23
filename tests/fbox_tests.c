@@ -108,6 +108,13 @@ static void test_follow(void)
         CHECK(2 * abs(s.acc_x) <= CELL, "pass %d: float %d is over half a cell", k, s.acc_x);
     }
     CHECK(s.lvl[4][8] == 0 && s.lvl[4][9] == 2 && s.lvl[4][10] == 0, "box now in the next cell");
+    {
+        int lx, ly;
+        fb_lead(&s, 100, CELL, &lx, &ly);                   /* 75 px/s: 7 px ahead after 0.1 s */
+        CHECK(lx >= 5 && lx <= 9 && ly == 0, "steady pan: drawn %d,%d ahead", lx, ly);
+        fb_lead(&s, 1000, CELL, &lx, &ly);
+        CHECK(lx == 150 * 75 / 1000 || abs(lx - 150 * 75 / 1000) <= 2, "lead time is capped: %d", lx);
+    }
 
     /* a small wobble (+-2 px) right at the half-cell point: the cell may change, the drawn box must not jump */
     for (int k = 0; k < 4; k++) { v.ox += (k < 3) ? 5 : 2; t += 133; step(&s, &v, t); }   /* to 38 + 19 */
@@ -117,6 +124,9 @@ static void test_follow(void)
         step(&s, &v, t);
         int x = box_x(&s);
         CHECK(x >= 0 && abs(x - (x0 + v.ox)) <= 4, "wobble %d: box at %d, picture at %d", k, x, x0 + v.ox);
+        int lx, ly;
+        fb_lead(&s, 100, CELL, &lx, &ly);
+        CHECK(k < 1 || (lx == 0 && ly == 0), "wobble %d: a tremble is not drawn ahead (%d,%d)", k, lx, ly);
     }
 
     /* slow drifts of 1, 2 and 3 px a pass (smaller than the profile's 4 px points) are followed */

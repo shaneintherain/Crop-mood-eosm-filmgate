@@ -2554,6 +2554,14 @@ static int fb_half_of(int lvl)
     }
 }
 
+static void fb_box_at(int col, int row, int lvl, int color, int ox, int oy)
+{
+    int cx = fb_x0 + ox + col * fb_cell + fb_cell / 2;
+    int cy = fb_y0 + oy + row * fb_cell + fb_cell / 2;
+    int half = fb_half_of(lvl);
+    bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
+}
+
 static void fb_box(int col, int row, int lvl, int color)
 {
     int cx = fb_x0 + fb_ox + col * fb_cell + fb_cell / 2;
@@ -2798,14 +2806,8 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         mode = fb_motion(&fbs, colp, nc, rowp, nr, t0, cell, rows, cols);
     }
 
-    /* V10 test 17: the grid floats with the picture (under half a cell); the boxes move with it,
-     * so those drawn at the old place go first */
+    /* V10 test 17: the grid floats with the picture (under half a cell): measured there */
     int ox = (mode == FB_HIDDEN) ? 0 : fbs.acc_x, oy = (mode == FB_HIDDEN) ? 0 : fbs.acc_y;
-    if (fb_valid && (ox != fb_ox || oy != fb_oy))
-        for (int r = 0; r < fb_rows; r++)
-            for (int c = 0; c < fb_cols; c++)
-                if (fb_lvl[r][c]) { fb_box(c, r, fb_lvl[r][c], COLOR_EMPTY); fb_lvl[r][c] = 0; }
-    fb_ox = ox; fb_oy = oy;
 
     if (mode == FB_STEADY)
     {
@@ -2825,6 +2827,12 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     }
     /* FB_BLURRED, FB_LOST: the boxes stay as they are (moved with the picture); FB_HIDDEN: none */
 
+    /* V10 test 18: drawn a little ahead on a steady move, where the picture is by the time they show */
+    int lx = 0, ly = 0;
+    if (mode == FB_STEADY || mode == FB_BLURRED)
+        fb_lead(&fbs, get_ms_clock() - t0 + fbs.pass_ms / 2, cell, &lx, &ly);
+    int nox = ox + lx, noy = oy + ly;
+
     /* the levels to draw */
     static uint8_t dl[FB_MAXR][FB_MAXC];
     for (int r = 0; r < rows; r++)
@@ -2835,7 +2843,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             {
                 /* not over the frame's edge (the grid floats) */
                 int half = (L == 1) ? MAX(cell / 6, 3) : (L == 2) ? MAX(cell * 2 / 7, 5) : MAX(cell * 2 / 5, 7);
-                int cx = gx0 + ox + c * cell + cell / 2, cy = gy0 + oy + r * cell + cell / 2;
+                int cx = gx0 + nox + c * cell + cell / 2, cy = gy0 + noy + r * cell + cell / 2;
                 if (cx - half < x1 || cy - half < y1 || cx + half >= x2 || cy + half >= y2) L = 0;
             }
             dl[r][c] = L;
@@ -2843,6 +2851,40 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     #undef FB_MEASURE
 
     fb_x0 = gx0; fb_y0 = gy0; fb_cell = dcell; fb_cols = dcols; fb_rows = drows;
+    if (fb_valid && (nox != fb_ox || noy != fb_oy))
+    {
+        /* V10 test 18: the boxes moved with the picture.  New ones first, then the old ones go, then
+         * the new ones again (erasing an old box cuts a dot where it crosses a new one): there is
+         * never a moment with no boxes (test 17 erased them all first: they flickered on pans) */
+        int mx = fb_ox - nox, my = fb_oy - noy;             /* old place - new place */
+        int whole = (mx % dcell == 0) && (my % dcell == 0);
+        for (int r = 0; r < drows; r++)
+            for (int c = 0; c < dcols; c++)
+                if (dl[r][c]) fb_box_at(c, r, dl[r][c], fb_color, nox, noy);
+        for (int r = 0; r < drows; r++)
+            for (int c = 0; c < dcols; c++)
+            {
+                int L = fb_lvl[r][c];
+                if (!L) continue;
+                if (whole)
+                {
+                    /* the same box on the same spot (the grid moved a whole cell): leave it */
+                    int r2 = r + my / dcell, c2 = c + mx / dcell;
+                    if (r2 >= 0 && r2 < drows && c2 >= 0 && c2 < dcols && dl[r2][c2] == L) continue;
+                }
+                fb_box_at(c, r, L, COLOR_EMPTY, fb_ox, fb_oy);
+            }
+        fb_ox = nox; fb_oy = noy;
+        for (int r = 0; r < drows; r++)
+            for (int c = 0; c < dcols; c++)
+            {
+                fb_lvl[r][c] = dl[r][c];
+                if (dl[r][c]) fb_box(c, r, dl[r][c], fb_color);
+            }
+        fb_valid = 1;
+        return;
+    }
+    fb_ox = nox; fb_oy = noy;
     for (int r = 0; r < drows; r++)
     {
         for (int c = 0; c < dcols; c++)
