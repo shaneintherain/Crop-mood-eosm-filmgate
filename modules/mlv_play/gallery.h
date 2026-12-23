@@ -260,17 +260,15 @@ static void gal_size_text(char *out, int len, uint64_t bytes)
         snprintf(out, len, "%d MB", (int)(mb ? mb : 1));
 }
 
-/* Pages of the gallery, oldest clip first and the newest last: the pages are counted back from the
- * newest, so the last page is always full and the newest clip sits in its last cell (bottom right).
- * The first page (the oldest clips) is the one that may be short, filled from its first cell.
- * n = clips, per = cells on a page. */
-static inline int gal_short_by(int n, int per)   { return (per - n % per) % per; }
-static inline int gal_page_of(int idx, int n, int per)   { return (idx + gal_short_by(n, per)) / per; }
+/* Pages of the gallery, oldest clip first and the newest last: the pages fill up from the first,
+ * so the last page may be short, and the newest clip is its last cell.  n = clips, per = cells on
+ * a page. */
+static inline int gal_page_of(int idx, int n, int per)   { (void) n; return idx / per; }
 static inline int gal_pages(int n, int per)      { return (n + per - 1) / per; }
 static inline int gal_page_start(int page, int n, int per)
 {
     if (page <= 0) return 0;
-    int s = page * per - gal_short_by(n, per);
+    int s = page * per;
     return s < n ? s : n;
 }
 static inline int gal_page_end(int page, int n, int per)   { return gal_page_start(page + 1, n, per); }
@@ -289,8 +287,8 @@ static inline int gal_step(int idx, int n, int per, int cols, int dx, int dy)
     int s = gal_page_start(p, n, per), e = gal_page_end(p, n, per);
     if (s + r * cols >= e)
     {
-        /* that row is empty (the short first page): going down, on to the next page's top row;
-         * going up, the page's last row with clips */
+        /* that row is empty (the short last page): going down, on to the next page's top row
+         * (if any); going up, the page's last row with clips */
         if (dy > 0)
         {
             if (p + 1 >= gal_pages(n, per)) return idx;

@@ -4218,8 +4218,8 @@ done:
     return result;
 }
 
-/* oldest clip first, the newest last (file time, then name): the order of the gallery (whose
- * last page ends on the newest clip) and of << >> (>> = the next clip recorded) */
+/* oldest clip first, the newest last (file time, then name): the order of the gallery (which
+ * opens on the newest) and of << >> (>> = the next clip recorded) */
 static void gal_sort_playlist(void)
 {
     for (uint32_t i = 1; i < mlv_playlist_entries; i++)
