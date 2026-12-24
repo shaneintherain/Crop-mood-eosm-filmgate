@@ -26,9 +26,26 @@
 
 #define FB_MAXC 16      /* V10 test 12: 16 across (was 20), like the Varicam's ~15: bigger cells, steadier scores */
 #define FB_MAXR 14
-#define FB_MAXBOX 30
+#ifndef FB_MAXBOX
+#define FB_MAXBOX 12    /* V10 test 19: at most 12 boxes (was 30) */
+#endif
 
-#define FB_HYST     3       /* a box changes size only 3 points past the step */
+/* V10 test 19: like the Varicam - boxes only near the sharpest part of the picture, sized by how
+ * sharp.  The reference is the FB_PEAK_RANK-th sharpest cell (a single glint does not count), it
+ * rises at once and falls back slowly; a box needs FB_REL points of it (and the family's "on"
+ * level), and grows through FB_NSIZE sizes up to the reference. */
+#ifndef FB_REL
+#define FB_REL      12
+#endif
+#ifndef FB_PEAK_RANK
+#define FB_PEAK_RANK 3
+#endif
+#ifndef FB_NSIZE
+#define FB_NSIZE    5
+#endif
+#define FB_PEAK_FALL 8      /* the reference falls 1 point (8/8) a pass at most */
+
+#define FB_HYST     3       /* a box changes size, or goes, only 3 points past the step */
 #define FB_SURE     70      /* sure enough on its own; below this a cell also needs a neighbour still in focus */
 #ifndef FB_KEEP
 #define FB_KEEP 8       /* ranking: a box already shown counts 8 points more (was 3: swapped with near-equals) */
@@ -83,6 +100,7 @@ struct fb_state
     int acc_x, acc_y;                   /* picture shift not passed on to the cells (under half a cell): the grid
                                          * floats by this much, for measuring and drawing (V10 test 17) */
     int res_x, res_y;                   /* measured movement not yet passed to the grid (px) */
+    int peak8;                          /* test 19: the reference sharpness, in 1/8 points */
     int snap;                           /* the picture has settled after a move: judge every cell at once */
     int lost_since, lost, hidden;
     int last_dx, last_dy, last_q;       /* for the curious */
@@ -94,7 +112,7 @@ static inline int fb_abs(int v) { return v < 0 ? -v : v; }
 
 static void fb_reset(struct fb_state * s)
 {
-    s->valid = 0; s->prof_ok = 0; s->acc_x = s->acc_y = 0; s->snap = 0; s->res_x = s->res_y = 0;
+    s->valid = 0; s->prof_ok = 0; s->acc_x = s->acc_y = 0; s->snap = 0; s->res_x = s->res_y = 0; s->peak8 = 0;
     s->vx = s->vy = s->pvx = s->pvy = 0; s->pass_ms = 0;
     s->lost = 0; s->hidden = 0; s->lost_since = 0;
     for (int r = 0; r < FB_MAXR; r++)
@@ -335,8 +353,26 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
         }
     }
 
-    /* each cell's size level: on (3 sizes) for a new box, kept down to off, a little hysteresis */
-    const int steps[3] = { tu->on, tu->mid, tu->big };
+    /* test 19: the reference - the FB_PEAK_RANK-th sharpest cell, at once up, slowly down */
+    int top[FB_PEAK_RANK];
+    for (int k = 0; k < FB_PEAK_RANK; k++) top[k] = 0;
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+        {
+            int v = s->sm[r][c];
+            for (int k = 0; k < FB_PEAK_RANK; k++)
+                if (v > top[k]) { int t = top[k]; top[k] = v; v = t; }
+        }
+    int p8 = top[FB_PEAK_RANK - 1];
+    if (!s->valid || s->snap || p8 >= s->peak8) s->peak8 = p8;
+    else s->peak8 -= (s->peak8 - p8 < FB_PEAK_FALL) ? s->peak8 - p8 : FB_PEAK_FALL;
+    int peak = (s->peak8 + 4) / 8;
+
+    /* a box from here (and the family's own "on" level); it goes FB_HYST below */
+    int thr = peak - FB_REL;
+    if (thr < tu->on) thr = tu->on;
+    int span = peak - thr; if (span < 1) span = 1;
+
     if (!s->valid)
         for (int r = 0; r < FB_MAXR; r++)
             for (int c = 0; c < FB_MAXC; c++) { s->lvl[r][c] = 0; s->since[r][c] = 0; }
@@ -346,17 +382,26 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
         for (int c = 0; c < cols; c++)
         {
             int v = s->sc[r][c], old = s->lvl[r][c], L = 0;
-            while (L < 3 && v >= steps[L]) L++;
-            if (old && L == 0 && v >= tu->off) L = 1;
-            if (old && L == old - 1 && v >= steps[old - 1] - FB_HYST) L = old;
-            if (L == old + 1 && old && v < steps[old] + FB_HYST) L = old;
+            if (v >= thr || (old && v >= thr - FB_HYST))
+            {
+                /* the size: 1 at the threshold, FB_NSIZE at the reference */
+                int d = v - thr; if (d < 0) d = 0;
+                L = 1 + (d * (FB_NSIZE - 1) + span / 2) / span;
+                if (L > FB_NSIZE) L = FB_NSIZE;
+                /* a size changes only once 2 points past the step between them */
+                if (old && L != old && L - old <= 1 && old - L <= 1)
+                {
+                    int edge = thr + (2 * (L > old ? L : old) - 3) * span / (2 * (FB_NSIZE - 1));
+                    if (L > old ? v < edge + 2 : v > edge - 2) L = old;
+                }
+            }
             if (L && v < FB_SURE)
             {
                 /* a neighbour must agree (one sharp cell alone is often noise or a glint) */
                 int ok = 0;
                 for (int rr = (r > 0 ? r - 1 : 0); rr <= (r < rows - 1 ? r + 1 : rows - 1) && !ok; rr++)
                     for (int cc = (c > 0 ? c - 1 : 0); cc <= (c < cols - 1 ? c + 1 : cols - 1); cc++)
-                        if ((rr != r || cc != c) && s->sc[rr][cc] >= tu->off) { ok = 1; break; }
+                        if ((rr != r || cc != c) && s->sc[rr][cc] >= thr - FB_HYST) { ok = 1; break; }
                 if (!ok) L = 0;
             }
             lvl[r][c] = L;

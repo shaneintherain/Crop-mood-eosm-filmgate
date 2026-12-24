@@ -189,7 +189,33 @@ static void test_decide(void)
     CHECK(sharp == 6, "sharp patch: %d of 6 boxes", sharp);
     CHECK(soft == 0, "soft area: %d boxes", soft);
     CHECK(s.lvl[8][1] == 0, "a lone 66 (no neighbour) gets no box");
-    CHECK(s.lvl[2][4] == 3, "82 is the big box (%d)", s.lvl[2][4]);
+    CHECK(s.lvl[2][4] == FB_NSIZE, "82, the sharpest here, is the biggest box (%d)", s.lvl[2][4]);
+
+    /* test 19: relative to the sharpest part of the picture.  With a 90 patch beside it, the 82s
+     * are smaller; with a whole frame of 66-80 detail, only the sharpest get boxes, at most
+     * FB_MAXBOX */
+    {
+        static struct fb_state s2;
+        fb_reset(&s2);
+        uint8_t r2[FB_MAXR][FB_MAXC];
+        memset(r2, 0, sizeof(r2));
+        for (int r = 2; r < 4; r++) for (int c = 4; c < 7; c++) r2[r][c] = 82;
+        for (int r = 2; r < 4; r++) for (int c = 8; c < 11; c++) r2[r][c] = 90;
+        int t2 = 0;
+        for (int k = 0; k < 5; k++, t2 += 80) fb_decide(&s2, r2, ROWS, COLS, t2, &tu);
+        CHECK(s2.lvl[2][9] == FB_NSIZE && s2.lvl[2][5] > 0 && s2.lvl[2][5] < s2.lvl[2][9],
+              "82 beside 90: smaller (%d) than the 90s (%d)", s2.lvl[2][5], s2.lvl[2][9]);
+
+        fb_reset(&s2);
+        for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++) r2[r][c] = 66 + (r * 7 + c * 3) % 15;
+        for (int k = 0; k < 5; k++, t2 += 80) fb_decide(&s2, r2, ROWS, COLS, t2, &tu);
+        int n = 0, low = 0;
+        for (int r = 0; r < ROWS; r++)
+            for (int c = 0; c < COLS; c++)
+                if (s2.lvl[r][c]) { n++; if (r2[r][c] < 80 - FB_REL) low++; }
+        CHECK(n > 0 && n <= FB_MAXBOX, "a frame full of detail: %d boxes (at most %d)", n, FB_MAXBOX);
+        CHECK(low == 0, "none more than %d points below the sharpest (%d)", FB_REL, low);
+    }
 
     /* one cell briefly too detailless to judge: keeps its box */
     rat[2][4] = 0;

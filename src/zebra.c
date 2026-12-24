@@ -2545,13 +2545,12 @@ static int fb_ox, fb_oy;                               /* V10 test 17: how far i
 
 static int fb_half_of(int lvl)
 {
-    /* V10 test 12: three sizes, like the Varicam (the dot, the least sure level, blinked most) */
-    switch (lvl)
-    {
-        case 1:  return MAX(fb_cell / 6, 3);                /* just in focus */
-        case 2:  return MAX(fb_cell * 2 / 7, 5);
-        default: return MAX(fb_cell * 2 / 5, 7);            /* the sharpest */
-    }
+    /* V10 test 19: FB_NSIZE sizes, by how close to the sharpest part of the picture (like the
+     * Varicam: look for the biggest) - from a sixth of the cell to two fifths */
+    int lo = MAX(fb_cell / 6, 3), hi = MAX(fb_cell * 2 / 5, 7);
+    if (lvl < 1) lvl = 1;
+    if (lvl > FB_NSIZE) lvl = FB_NSIZE;
+    return lo + (hi - lo) * (lvl - 1) / (FB_NSIZE - 1);
 }
 
 static void fb_box_at(int col, int row, int lvl, int color, int ox, int oy)
