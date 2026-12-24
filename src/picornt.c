@@ -45,6 +45,9 @@
  *  zero SIMD/assembly intrinsics.
  */
 
+/* FilmGate: the camera build warns about every inline it declines (-Winline); pico marks many */
+#pragma GCC diagnostic ignored "-Winline"
+
 #include <stddef.h>
 #include <stdint.h>
 #include "picornt.h"
