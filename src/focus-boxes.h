@@ -49,6 +49,26 @@
  * nearly as sharp, but not the softer background.  A plain cell (no detail to judge) between two
  * such cells, across or up and down, is part of the subject too.  Spread boxes get the smallest
  * size; at most FB_MAXALL boxes in all. */
+/* V10 test 21: each cell against itself.  How much detail a surface shows in focus depends on the
+ * surface (smooth skin has far less than hair or a shelf edge), so no one level means "in focus".
+ * Each cell remembers its own sharpest and softest smoothed score of the last few seconds (moving
+ * with the picture): a cell is in focus when it is near its own best (within FB_NEAR) and that best
+ * is clearly above its softest (by FB_SWING) - it has been seen to sharpen.  A surface that never
+ * changes (out of the focus range, or nothing racked yet) gets a box only if it is very sharp
+ * (FB_SURE and near the frame's sharpest, as test 19).  The memory forgets FB_FORGET points a
+ * second, and is wiped when the picture is lost. */
+#ifndef FB_SELF
+#define FB_SELF     0       /* test 21 prototype: off until tried (replayed with -DFB_SELF=1) */
+#endif
+#ifndef FB_SWING
+#define FB_SWING    15
+#endif
+#ifndef FB_NEAR
+#define FB_NEAR     6
+#endif
+#ifndef FB_FORGET
+#define FB_FORGET   4
+#endif
 #ifndef FB_GROW
 #define FB_GROW     22
 #endif
@@ -112,6 +132,9 @@ struct fb_state
                                          * floats by this much, for measuring and drawing (V10 test 17) */
     int res_x, res_y;                   /* measured movement not yet passed to the grid (px) */
     int peak8;                          /* test 19: the reference sharpness, in 1/8 points */
+    int16_t best8[FB_MAXR][FB_MAXC];    /* test 21: each cell's own sharpest lately, 1/8 points (-1: not known) */
+    int16_t low8[FB_MAXR][FB_MAXC];     /* and its softest */
+    int mem_t;                          /* when the memory last moved */
     int snap;                           /* the picture has settled after a move: judge every cell at once */
     int lost_since, lost, hidden;
     int last_dx, last_dy, last_q;       /* for the curious */
@@ -130,7 +153,9 @@ static void fb_reset(struct fb_state * s)
         for (int c = 0; c < FB_MAXC; c++)
         {
             s->sm[r][c] = 0; s->lvl[r][c] = 0; s->since[r][c] = 0; s->zero[r][c] = -1; s->sc[r][c] = 0;
+            s->best8[r][c] = s->low8[r][c] = -1;
         }
+    s->mem_t = 0;
 }
 
 /* Brightness profiles of the grid area (screen coordinates x0, y0, w, h), from one grid of samples
@@ -213,6 +238,7 @@ static void fb_shift_cells(struct fb_state * s, int cx, int cy, int rows, int co
             }                                                                               \
     } while (0)
     FB_SHIFT(sm, 0); FB_SHIFT(lvl, 0); FB_SHIFT(since, 0); FB_SHIFT(zero, 0);
+    FB_SHIFT(best8, -1); FB_SHIFT(low8, -1);
     #undef FB_SHIFT
 }
 
@@ -283,7 +309,9 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
         if (t0 - s->lost_since >= FB_LOST_MS) s->hidden = 1;
         if (s->hidden)
         {
-            for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++) s->lvl[r][c] = 0;
+            for (int r = 0; r < rows; r++)
+                for (int c = 0; c < cols; c++)
+                    s->lvl[r][c] = 0, s->best8[r][c] = s->low8[r][c] = -1;   /* test 21: new content */
             s->valid = 0; s->acc_x = s->acc_y = 0; s->res_x = s->res_y = 0;
             return FB_HIDDEN;
         }
@@ -379,6 +407,30 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
     else s->peak8 -= (s->peak8 - p8 < FB_PEAK_FALL) ? s->peak8 - p8 : FB_PEAK_FALL;
     int peak = (s->peak8 + 4) / 8;
 
+    /* test 21: each cell's own sharpest and softest lately */
+    int self_ok[FB_MAXR][FB_MAXC];
+    {
+        int dt = s->mem_t ? t0 - s->mem_t : 0;
+        if (dt < 0 || dt > 2000) dt = 0;
+        s->mem_t = t0;
+        int fall8 = dt * FB_FORGET * 8 / 1000;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                int v8 = s->sc[r][c] * 8;
+                int b = s->best8[r][c], l = s->low8[r][c];
+                if (b < 0) { b = l = v8; }
+                b = (v8 >= b) ? v8 : (b - fall8 > v8 ? b - fall8 : v8);
+                l = (v8 <= l) ? v8 : (l + fall8 < v8 ? l + fall8 : v8);
+                s->best8[r][c] = b; s->low8[r][c] = l;
+                int v = s->sc[r][c], bp = (b + 4) / 8, lp = (l + 4) / 8;
+                int was = s->lvl[r][c] != 0;
+                self_ok[r][c] = FB_SELF && v > 0 && v >= tu->off - 10 &&
+                                bp - lp >= FB_SWING - (was ? FB_HYST : 0) &&
+                                bp - v <= FB_NEAR + (was ? FB_HYST : 0);
+            }
+    }
+
     /* a box from here (and the family's own "on" level); it goes FB_HYST below */
     int thr = peak - FB_REL;
     if (thr < tu->on) thr = tu->on;
@@ -406,7 +458,17 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
                     if (L > old ? v < edge + 2 : v > edge - 2) L = old;
                 }
             }
-            if (L && v < FB_SURE)
+            /* test 21: from the frame's sharpest, only the very sharp; the rest by their own memory */
+            if (FB_SELF && L && v < FB_SURE) L = 0;
+            if (self_ok[r][c] && !L)
+            {
+                /* size: how much it gained by focusing */
+                int sw = (s->best8[r][c] - s->low8[r][c] + 4) / 8;
+                L = 1 + (sw - FB_SWING) * (FB_NSIZE - 1) / 30;
+                if (L < 1) L = 1;
+                if (L > FB_NSIZE) L = FB_NSIZE;
+            }
+            if (L && v < FB_SURE && !self_ok[r][c])
             {
                 /* a neighbour must agree (one sharp cell alone is often noise or a glint) */
                 int ok = 0;
@@ -441,7 +503,16 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
                 {
                     if (subj[rr][cc]) continue;
                     int v = s->sc[rr][cc];
-                    if (v >= gthr || (s->lvl[rr][cc] && v >= gthr - FB_HYST))
+                    int grow;
+                    if (FB_SELF)
+                    {
+                        /* test 21: a neighbour that has also sharpened, a little less */
+                        int bp = (s->best8[rr][cc] + 4) / 8, lp = (s->low8[rr][cc] + 4) / 8;
+                        grow = v > 0 && bp - lp >= FB_SWING / 2 && bp - v <= 2 * FB_NEAR;
+                    }
+                    else
+                        grow = v >= gthr || (s->lvl[rr][cc] && v >= gthr - FB_HYST);
+                    if (grow)
                     {
                         subj[rr][cc] = 2; lvl[rr][cc] = 1;
                         qr[qn] = rr; qc[qn] = cc; qn++;
