@@ -213,8 +213,28 @@ static void test_decide(void)
         for (int r = 0; r < ROWS; r++)
             for (int c = 0; c < COLS; c++)
                 if (s2.lvl[r][c]) { n++; if (r2[r][c] < 80 - FB_REL) low++; }
-        CHECK(n > 0 && n <= FB_MAXBOX, "a frame full of detail: %d boxes (at most %d)", n, FB_MAXBOX);
-        CHECK(low == 0, "none more than %d points below the sharpest (%d)", FB_REL, low);
+        CHECK(n > 0 && n <= FB_MAXALL, "a frame full of detail: %d boxes (at most %d)", n, FB_MAXALL);
+        CHECK(low == 0 || FB_GROW > 0, "none more than %d points below the sharpest (%d)", FB_REL, low);
+
+        /* test 20: a subject - a sharp 90 spot on a 70-ish body with a plain middle, against a
+         * soft 50-60 background: the whole body gets boxes (the spread ones the smallest), the
+         * background none */
+        fb_reset(&s2);
+        for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++) r2[r][c] = 50 + (r + c) % 11;
+        for (int r = 2; r < 7; r++) for (int c = 5; c < 9; c++) r2[r][c] = 70 + (r * 3 + c) % 5;
+        r2[4][6] = 0;                                       /* plain, between body cells */
+        r2[2][6] = r2[2][7] = r2[3][6] = 90;
+        for (int k = 0; k < 5; k++, t2 += 80) fb_decide(&s2, r2, ROWS, COLS, t2, &tu);
+        int body = 0, bg = 0;
+        for (int r = 0; r < ROWS; r++)
+            for (int c = 0; c < COLS; c++)
+            {
+                int in = (r >= 2 && r < 7 && c >= 5 && c < 9);
+                if (in) body += s2.lvl[r][c] != 0; else bg += s2.lvl[r][c] != 0;
+            }
+        CHECK(body == 20, "the whole subject: %d of 20 cells", body);
+        CHECK(bg == 0, "no background: %d", bg);
+        CHECK(s2.lvl[2][6] > s2.lvl[6][5] && s2.lvl[6][5] == 1, "sharpest biggest (%d), the rest small (%d)", s2.lvl[2][6], s2.lvl[6][5]);
     }
 
     /* one cell briefly too detailless to judge: keeps its box */

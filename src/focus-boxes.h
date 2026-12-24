@@ -43,7 +43,18 @@
 #ifndef FB_NSIZE
 #define FB_NSIZE    5
 #endif
-#define FB_PEAK_FALL 8      /* the reference falls 1 point (8/8) a pass at most */
+#define FB_PEAK_FALL 8
+/* V10 test 20: the whole subject.  From the boxes above, boxes spread to touching cells within
+ * FB_GROW points of the reference (and above the family's "off" level): the rest of the subject,
+ * nearly as sharp, but not the softer background.  A plain cell (no detail to judge) between two
+ * such cells, across or up and down, is part of the subject too.  Spread boxes get the smallest
+ * size; at most FB_MAXALL boxes in all. */
+#ifndef FB_GROW
+#define FB_GROW     22
+#endif
+#ifndef FB_MAXALL
+#define FB_MAXALL   40
+#endif      /* the reference falls 1 point (8/8) a pass at most */
 
 #define FB_HYST     3       /* a box changes size, or goes, only 3 points past the step */
 #define FB_SURE     70      /* sure enough on its own; below this a cell also needs a neighbour still in focus */
@@ -408,6 +419,46 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
         }
     }
 
+    /* test 20: spread over the subject */
+    if (FB_GROW > 0)
+    {
+        int gthr = peak - FB_GROW;
+        if (gthr < tu->off) gthr = tu->off;
+        static uint8_t subj[FB_MAXR][FB_MAXC];
+        static uint8_t qr[FB_MAXR * FB_MAXC], qc[FB_MAXR * FB_MAXC];
+        int qn = 0;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                subj[r][c] = lvl[r][c] != 0;
+                if (subj[r][c]) { qr[qn] = r; qc[qn] = c; qn++; }
+            }
+        for (int k = 0; k < qn; k++)
+        {
+            int r0 = qr[k], c0 = qc[k];
+            for (int rr = (r0 > 0 ? r0 - 1 : 0); rr <= (r0 < rows - 1 ? r0 + 1 : rows - 1); rr++)
+                for (int cc = (c0 > 0 ? c0 - 1 : 0); cc <= (c0 < cols - 1 ? c0 + 1 : cols - 1); cc++)
+                {
+                    if (subj[rr][cc]) continue;
+                    int v = s->sc[rr][cc];
+                    if (v >= gthr || (s->lvl[rr][cc] && v >= gthr - FB_HYST))
+                    {
+                        subj[rr][cc] = 2; lvl[rr][cc] = 1;
+                        qr[qn] = rr; qc[qn] = cc; qn++;
+                    }
+                }
+        }
+        /* plain cells inside the subject */
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                if (subj[r][c] || s->sc[r][c] >= tu->off) continue;     /* soft detail is background */
+                int across = (c > 0 && c < cols - 1 && subj[r][c - 1] && subj[r][c + 1] && subj[r][c - 1] != 3 && subj[r][c + 1] != 3);
+                int updown = (r > 0 && r < rows - 1 && subj[r - 1][c] && subj[r + 1][c] && subj[r - 1][c] != 3 && subj[r + 1][c] != 3);
+                if (across || updown) { subj[r][c] = 3; lvl[r][c] = 1; }
+            }
+    }
+
     /* timing: appear after FB_ON_MS in focus, go after FB_OFF_MS out (a size change at once);
      * a change agreed by the neighbours (focus ring) is taken at once */
     for (int r = 0; r < rows; r++)
@@ -423,7 +474,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
     /* at most FB_MAXBOX, the sharpest first; a box already shown counts FB_KEEP more */
     static uint8_t want[FB_MAXR][FB_MAXC];
     for (int r = 0; r < FB_MAXR; r++) for (int c = 0; c < FB_MAXC; c++) want[r][c] = 0;
-    for (int k = 0; k < FB_MAXBOX; k++)
+    for (int k = 0; k < (FB_GROW > 0 ? FB_MAXALL : FB_MAXBOX); k++)
     {
         int pr = -1, pc = -1, pv = 0;
         for (int r = 0; r < rows; r++)
