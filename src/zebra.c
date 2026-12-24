@@ -2594,6 +2594,11 @@ static uint8_t * face_img = 0;      /* the half-size picture, pico's workspace a
 static void * face_ws = 0;
 static float * face_rcsq = 0, * face_memory = 0;
 static volatile int face_seq = 0;   /* a finding (with or without a face) is ready */
+/* V10 Face Focus test 2: the picture's movement (screen px) since the last finding, from the box
+ * task's motion tracker, so the remembered findings move with the picture; a fast move clears them */
+static volatile int face_shift_x = 0, face_shift_y = 0, face_forget = 0;
+static volatile int face_searching = 1;     /* no face shown: search as often as possible */
+#define FACE_CHECK_MS 500                   /* with a face shown: a check every half second */
 static volatile int face_res_ok = 0, face_res_x = 0, face_res_y = 0, face_res_s = 0;
 
 static void face_free(void)
@@ -2609,6 +2614,10 @@ static void face_detect_step(void)
 {
     if (gui_menu_shown() || !lv || lv_dispsize == 10 || !liveview_display_idle() || !get_global_draw()) return;
     if (face_model_failed) return;
+    static int last_check = 0;
+    int t_start = get_ms_clock();
+    if (!face_searching && t_start - last_check < FACE_CHECK_MS) return;
+    last_check = t_start;
     if (!face_model)
     {
         int size = 0;
@@ -2661,6 +2670,23 @@ static void face_detect_step(void)
 
     float * rcsq = face_rcsq, * memory = face_memory;
     static int counts[4], slot = 0;
+    /* the remembered findings follow the picture (or go, after a fast move) */
+    {
+        int sx = face_shift_x, sy = face_shift_y;
+        face_shift_x -= sx; face_shift_y -= sy;
+        if (face_forget) { face_forget = 0; for (int i = 0; i < 4; i++) counts[i] = 0; }
+        else if (sx || sy)
+        {
+            float dc = (float) BM2LV_DX(sx) / k;
+            float dr = (float) (BM2LV_Y(sy) - BM2LV_Y(0)) / (field ? 2 : 1) / ky;
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < counts[i]; j++)
+                {
+                    memory[i * 4 * 128 + 4 * j + 0] += dr;
+                    memory[i * 4 * 128 + 4 * j + 1] += dc;
+                }
+        }
+    }
     int n = find_objects(rcsq, 128, face_model, 0.0f, face_img, h, w, w, 1.2f, 0.1f, 20.0f, (float) MIN(h, w));
     n = update_memory(&slot, memory, counts, 4, 128, rcsq, n, 512);
     n = cluster_detections(rcsq, n);
@@ -2677,6 +2703,10 @@ static void face_detect_step(void)
     }
     face_res_ok = best >= 0;
     face_seq++;
+
+    /* test build: how long a search takes on this camera, once */
+    static int timed = 0, sum = 0;
+    if (timed < 10) { sum += get_ms_clock() - t_start; if (++timed == 10) NotifyBox(4000, "Face Focus: a search takes %d ms", sum / 10); }
 }
 
 static struct face_track face_ft;
@@ -2938,6 +2968,35 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             face_mode_was = 1;
         }
 
+        /* the picture's movement since the last pass (the box tracker, on the whole frame): the face
+         * frame moves with it between findings; a fast move drops it until it is found again */
+        {
+            static struct fb_state face_mst;
+            static int mst_ok = 0;
+            if (!mst_ok) { fb_reset(&face_mst); mst_ok = 1; }
+            static int colp[FB_PROF_MAX], rowp[FB_PROF_MAX];
+            int nc, nr;
+            struct fb_pair_ctx kx = { lvb, pitch, lw, lh, field };
+            fb_profiles(fb_pair, &kx, x1, y1, w, h, colp, &nc, rowp, &nr);
+            int was_ok = face_mst.prof_ok && nc == face_mst.ncol && nr == face_mst.nrow;
+            int mmode = fb_motion(&face_mst, colp, nc, rowp, nr, t0, w, 1, 1);
+            if (was_ok)
+            {
+                if (mmode == FB_STEADY || mmode == FB_BLURRED)
+                {
+                    int dx = face_mst.last_dx, dy = face_mst.last_dy;
+                    face_ft.x += dx; face_ft.y += dy;
+                    face_shift_x += dx; face_shift_y += dy;
+                }
+                else if (mmode == FB_HIDDEN)
+                {
+                    face_ft.on = 0;                     /* lost the picture: find the face afresh */
+                    face_forget = 1;
+                }
+                /* FB_LOST (a pass or two it cannot follow): the frame stays where it is */
+            }
+        }
+
         static int seen_seq = -1;
         int seq = face_seq;
         if (seq != seen_seq)
@@ -2951,6 +3010,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
             face_ft.on = 0;                             /* no findings at all (recording, say) */
         }
 
+        face_searching = !face_ft.on;
         int show = face_ft.on, fs = face_ft.s, fx = 0, fy = 0, my = 0, color = COLOR_WHITE;
         if (show && (fs < 24 || fs > w || fs + 12 > h)) show = 0;
         if (show)
