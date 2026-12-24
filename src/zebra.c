@@ -2598,8 +2598,10 @@ static volatile int face_seq = 0;   /* a finding (with or without a face) is rea
  * task's motion tracker, so the remembered findings move with the picture; a fast move clears them */
 static volatile int face_shift_x = 0, face_shift_y = 0, face_forget = 0;
 static volatile int face_searching = 1;     /* no face shown: search as often as possible */
-#define FACE_CHECK_MS 500                   /* with a face shown: a check every half second */
+#define FACE_CHECK_MS 150                   /* with a face shown: a check around it this often (test 3: 500, the
+                                             * whole picture each time; a search took 900 ms) */
 static volatile int face_res_ok = 0, face_res_x = 0, face_res_y = 0, face_res_s = 0;
+static struct face_track face_ft;   /* the face shown (screen px); the finder searches around it */
 
 static void face_free(void)
 {
@@ -2669,17 +2671,18 @@ static void face_detect_step(void)
     }
 
     float * rcsq = face_rcsq, * memory = face_memory;
-    static int counts[4], slot = 0;
+    #define FACE_NMEM 3
+    static int counts[FACE_NMEM], slot = 0;
     /* the remembered findings follow the picture (or go, after a fast move) */
     {
         int sx = face_shift_x, sy = face_shift_y;
         face_shift_x -= sx; face_shift_y -= sy;
-        if (face_forget) { face_forget = 0; for (int i = 0; i < 4; i++) counts[i] = 0; }
+        if (face_forget) { face_forget = 0; for (int i = 0; i < FACE_NMEM; i++) counts[i] = 0; }
         else if (sx || sy)
         {
             float dc = (float) BM2LV_DX(sx) / k;
             float dr = (float) (BM2LV_Y(sy) - BM2LV_Y(0)) / (field ? 2 : 1) / ky;
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < FACE_NMEM; i++)
                 for (int j = 0; j < counts[i]; j++)
                 {
                     memory[i * 4 * 128 + 4 * j + 0] += dr;
@@ -2687,8 +2690,32 @@ static void face_detect_step(void)
                 }
         }
     }
-    int n = find_objects(rcsq, 128, face_model, 0.0f, face_img, h, w, w, 1.2f, 0.1f, 20.0f, (float) MIN(h, w));
-    n = update_memory(&slot, memory, counts, 4, 128, rcsq, n, 512);
+
+    /* test 3: with a face shown, search only around it (the frame, moved with the picture), at sizes
+     * near its own - quick, so it runs every 150 ms; without one, the whole picture, for faces at
+     * least 40 of its 360 pixels across (a ninth of the frame: smaller ones took most of the time,
+     * 900 ms a search; too small to judge the eyes anyway) */
+    int n, roi = 0;
+    if (face_ft.on)
+    {
+        int fc = BM2LV_X(face_ft.x) / k;
+        int fr = (BM2LV_Y(face_ft.y) / (field ? 2 : 1)) / ky;
+        int fs = MAX(BM2LV_DX(face_ft.s) / k, 12);
+        int rs = fs * 11 / 5;
+        int rw = MIN(rs, w), rh = MIN(rs, h);
+        int c0 = COERCE(fc - rw / 2, 0, w - rw), r0 = COERCE(fr - rh / 2, 0, h - rh);
+        n = find_objects(rcsq, 128, face_model, 0.0f, face_img + r0 * w + c0, rh, rw, w,
+                         1.1f, 0.1f, (float) fs * 0.7f, (float) MIN((float) fs * 1.4f, (float) MIN(rw, rh)));
+        for (int i = 0; i < n; i++) { rcsq[4 * i + 0] += r0; rcsq[4 * i + 1] += c0; }
+        roi = 1;
+    }
+    else
+    {
+        /* 41.47 = 20 x 1.2^4: the same sizes as from 20, minus the four smallest (other starting sizes
+         * missed faces that fell between the steps) */
+        n = find_objects(rcsq, 128, face_model, 0.0f, face_img, h, w, w, 1.2f, 0.1f, 41.47f, (float) MIN(h, w));
+    }
+    n = update_memory(&slot, memory, counts, FACE_NMEM, 128, rcsq, n, 512);
     n = cluster_detections(rcsq, n);
     int best = -1;
     for (int i = 0; i < n; i++)
@@ -2704,12 +2731,17 @@ static void face_detect_step(void)
     face_res_ok = best >= 0;
     face_seq++;
 
-    /* test build: how long a search takes on this camera, once */
-    static int timed = 0, sum = 0;
-    if (timed < 10) { sum += get_ms_clock() - t_start; if (++timed == 10) NotifyBox(4000, "Face Focus: a search takes %d ms", sum / 10); }
+    /* test build: how long a search takes on this camera (the whole picture / around a face), once */
+    static int tf = 0, sf = 0, tr = 0, sr = 0, told = 0;
+    int dt = get_ms_clock() - t_start;
+    if (roi) { if (tr < 10) { sr += dt; tr++; } } else if (tf < 5) { sf += dt; tf++; }
+    if (!told && tf >= 5 && tr >= 10)
+    {
+        told = 1;
+        NotifyBox(5000, "Face Focus: whole %d ms, around face %d ms", sf / tf, sr / tr);
+    }
 }
 
-static struct face_track face_ft;
 static struct eye_meter face_em;
 static int face_drawn = 0, face_dx, face_dy, face_ds, face_dmy, face_dcx, face_dcy;   /* what is on the screen */
 
