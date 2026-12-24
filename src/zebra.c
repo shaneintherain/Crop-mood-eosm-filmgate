@@ -2674,22 +2674,29 @@ static void fb_cell_measure(uint8_t * lvb, int pitch, int lx0, int lx1, int ly0,
     *score_out = (n >= FB_N_MIN && sum_all) ? (int) (sum_big * 100 / sum_all) : 0;
 }
 
-/* FOCUS TEST BUILD (raw): records what Focus Boxes see, plus the raw sensor picture, so the boxes
- * can be designed on a computer from the real picture.  With Focus Boxes on, on the LCD, in standby:
- * 3 s after Live View settles, for 15 s, every pass is saved to ML/LOGS/FBCAPnn.BIN (one capture per
- * start-up): a 128-byte header, the cells' scores, smoothed scores and drawn box sizes (14 x 16 each),
- * the Live View luma (Y) plane, and about every 0.7 s the whole raw frame as the camera holds it. */
+/* FOCUS TEST BUILD (raw): records what Focus Boxes see, plus samples of the raw sensor picture, so
+ * the boxes can be designed on a computer from the real picture.  With Focus Boxes on, on the LCD,
+ * in standby: 3 s after Live View settles, for 15 s, every pass is saved to ML/LOGS/FBCAPnn.BIN (one
+ * capture per start-up): a 128-byte header, the cells' scores, smoothed scores and drawn box sizes
+ * (14 x 16 each), the Live View luma (Y) plane, and from each cell a few bands of the raw picture
+ * (packed as the camera holds it, the cell's whole width).  The recorder keeps the big memory, so the
+ * bands are as many and as tall as a small buffer allows. */
 #define FB_CAPTURE 1
 #ifdef FB_CAPTURE
 #define FBCAP_MS 15000
-#define FBCAP_RAW_MS 700
 static uint8_t * fbcap_buf = 0;
 static uint8_t * fbcap_raw = 0;
 static int fbcap_raw_cap = 0;
+static int fbcap_nb = 0, fbcap_bands = 0, fbcap_brows = 0;   /* 8-pixel blocks a row, bands, rows a band */
 static volatile int fbcap_len = 0;      /* bytes ready for the task to write */
 static volatile int fbcap_raw_len = 0;  /* raw bytes to write after them */
 static int fbcap_state = 0;             /* 0 waiting, 1 recording, 2 done */
-static int fbcap_start = 0, fbcap_end = 0, fbcap_next_raw = 0;
+static int fbcap_start = 0, fbcap_end = 0;
+
+static int fbcap_cell_bytes(void)
+{
+    return 2 + 2 * fbcap_bands + fbcap_nb * raw_info.bits_per_pixel * fbcap_brows * fbcap_bands;
+}
 
 static void fbcap_take(uint8_t * lvb, int pitch, int lw, int lh, int field, int family, int mode,
                        int gx0, int gy0, int cell, int cols, int rows, int ox, int oy, int t0,
@@ -2702,32 +2709,66 @@ static void fbcap_take(uint8_t * lvb, int pitch, int lw, int lh, int field, int 
         if (t0 < fbcap_start) return;
         int size = 128 + 3 * FB_MAXR * FB_MAXC + lw * lh;
         fbcap_buf = fio_malloc(size);
-        if (!fbcap_buf) { fbcap_state = 2; return; }
+        if (!fbcap_buf) { fbcap_state = 2; NotifyBox(5000, "Focus test: no memory at all"); return; }
         const char * why = "";
         if (!raw_lv_is_enabled()) why = "raw off";
         else if (!raw_update_params_any_bpp() || raw_info.frame_size <= 0) why = "no frame";
         else
         {
-            fbcap_raw_cap = raw_info.frame_size;
-            fbcap_raw = fio_malloc(fbcap_raw_cap);
+            /* a cell is this many 8-pixel blocks wide in the raw picture (and one more: it rarely
+             * starts on a block) */
+            fbcap_nb = (BM2RAW_DX(cell) + 7) / 8 + 1;
+            /* 3 bands of 32 rows, or fewer and shorter, as the memory allows */
+            static const uint8_t tries[][2] = { {3, 32}, {2, 32}, {1, 32}, {1, 16}, {1, 8} };
+            for (int k = 0; k < 5 && !fbcap_raw; k++)
+            {
+                fbcap_bands = tries[k][0]; fbcap_brows = tries[k][1];
+                fbcap_raw_cap = rows * cols * fbcap_cell_bytes();
+                fbcap_raw = fio_malloc(fbcap_raw_cap);
+            }
             if (!fbcap_raw) { fbcap_raw_cap = 0; why = "memory"; }
         }
         fbcap_state = 1;
         fbcap_end = t0 + FBCAP_MS;
-        fbcap_next_raw = t0;
-        if (fbcap_raw) NotifyBox(3000, "Focus test: recording 15 s (raw %d-bit)", raw_info.bits_per_pixel);
+        if (fbcap_raw) NotifyBox(4000, "Focus test: 15 s, raw %d-bit, %dx%d rows", raw_info.bits_per_pixel, fbcap_bands, fbcap_brows);
         else           NotifyBox(5000, "Focus test: recording 15 s (NO RAW: %s)", why);
     }
     if (fbcap_len) return;                  /* the last pass is still being written: skip this one */
 
-    /* the raw frame, now and then */
+    /* the raw bands of each cell, as the camera packs them (bits_per_pixel bytes an 8-pixel block) */
     int has_raw = 0;
-    if (fbcap_raw && (int)(t0 - fbcap_next_raw) >= 0 && raw_update_params_any_bpp() &&
-        raw_info.buffer && raw_info.frame_size > 0 && raw_info.frame_size <= fbcap_raw_cap)
+    uint8_t * rq = fbcap_raw;
+    if (fbcap_raw && raw_update_params_any_bpp() && raw_info.buffer &&
+        rows * cols * fbcap_cell_bytes() <= fbcap_raw_cap)
     {
-        memcpy(fbcap_raw, raw_info.buffer, raw_info.frame_size);
+        int bpp = raw_info.bits_per_pixel;
+        int ax1 = raw_info.active_area.x1, ax2 = raw_info.active_area.x2;
+        int ay1 = raw_info.active_area.y1, ay2 = raw_info.active_area.y2;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                int bx = gx0 + c * cell + ox, by = gy0 + r * cell + oy;
+                int x0 = BM2RAW_X(bx), y0 = BM2RAW_Y(by), y1 = BM2RAW_Y(by + cell);
+                x0 = COERCE(x0 & ~7, ax1 & ~7, ((ax2 - fbcap_nb * 8) & ~7));
+                *(int16_t *) rq = x0; rq += 2;
+                for (int k = 0; k < fbcap_bands; k++)
+                {
+                    /* bands spread over the cell's height (at 1/6, 3/6, 5/6 for three) */
+                    int yc = y0 + (y1 - y0) * (2 * k + 1) / (2 * fbcap_bands);
+                    int ys = COERCE((yc - fbcap_brows / 2) & ~1, ay1, ay2 - fbcap_brows);
+                    *(int16_t *) rq = ys; rq += 2;
+                }
+                for (int k = 0; k < fbcap_bands; k++)
+                {
+                    int ys = ((int16_t *) (rq - 2 * fbcap_bands))[k];
+                    for (int y = ys; y < ys + fbcap_brows; y++)
+                    {
+                        memcpy(rq, (uint8_t *) raw_info.buffer + y * raw_info.pitch + (x0 / 8) * bpp, fbcap_nb * bpp);
+                        rq += fbcap_nb * bpp;
+                    }
+                }
+            }
         has_raw = 1;
-        fbcap_next_raw = t0 + FBCAP_RAW_MS;
     }
 
     uint8_t * b = fbcap_buf;
@@ -2748,7 +2789,7 @@ static void fbcap_take(uint8_t * lvb, int pitch, int lw, int lh, int field, int 
     if (has_raw)
     {
         int32_t * w = (int32_t *)(b + 64);
-        w[0] = raw_info.width;  w[1] = raw_info.height;  w[2] = raw_info.pitch;  w[3] = raw_info.frame_size;
+        w[0] = raw_info.width;  w[1] = raw_info.height;  w[2] = raw_info.pitch;  w[3] = rq - fbcap_raw;
         w[4] = raw_info.bits_per_pixel;  w[5] = raw_info.black_level;  w[6] = raw_info.white_level;
         w[7] = raw_info.active_area.x1;  w[8] = raw_info.active_area.y1;
         w[9] = raw_info.active_area.x2;  w[10] = raw_info.active_area.y2;
@@ -2756,6 +2797,7 @@ static void fbcap_take(uint8_t * lvb, int pitch, int lw, int lh, int field, int 
         h[0] = BM2RAW_X(0); h[1] = BM2RAW_X(720); h[2] = BM2RAW_Y(0); h[3] = BM2RAW_Y(480);
         h[4] = raw_capture_info.binning_x + raw_capture_info.skipping_x;
         h[5] = raw_capture_info.binning_y + raw_capture_info.skipping_y;
+        b[120] = fbcap_nb; b[121] = fbcap_bands; b[122] = fbcap_brows;
     }
     uint8_t * q = b + 128;
     memcpy(q, rat, FB_MAXR * FB_MAXC); q += FB_MAXR * FB_MAXC;
@@ -2772,7 +2814,7 @@ static void fbcap_take(uint8_t * lvb, int pitch, int lw, int lh, int field, int 
         }
         q += lw;
     }
-    fbcap_raw_len = has_raw ? raw_info.frame_size : 0;
+    fbcap_raw_len = has_raw ? (rq - fbcap_raw) : 0;
     fbcap_len = q - fbcap_buf;
 }
 
@@ -2804,6 +2846,8 @@ static void fbcap_write(void)
     {
         fbcap_state = 2;
         if (f) { FIO_CloseFile(f); f = 0; NotifyBox(4000, "Focus test saved: %s", name + 8); }
+        if (fbcap_raw) { free(fbcap_raw); fbcap_raw = 0; }
+        if (fbcap_buf) { free(fbcap_buf); fbcap_buf = 0; }
     }
 }
 #endif
