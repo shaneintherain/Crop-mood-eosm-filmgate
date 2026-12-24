@@ -2703,22 +2703,26 @@ static void fbcap_take(uint8_t * lvb, int pitch, int lw, int lh, int field, int 
         int size = 128 + 3 * FB_MAXR * FB_MAXC + lw * lh;
         fbcap_buf = fio_malloc(size);
         if (!fbcap_buf) { fbcap_state = 2; return; }
-        if (raw_update_params() && raw_info.frame_size > 0)
+        const char * why = "";
+        if (!raw_lv_is_enabled()) why = "raw off";
+        else if (!raw_update_params_any_bpp() || raw_info.frame_size <= 0) why = "no frame";
+        else
         {
             fbcap_raw_cap = raw_info.frame_size;
             fbcap_raw = fio_malloc(fbcap_raw_cap);
-            if (!fbcap_raw) fbcap_raw_cap = 0;
+            if (!fbcap_raw) { fbcap_raw_cap = 0; why = "memory"; }
         }
         fbcap_state = 1;
         fbcap_end = t0 + FBCAP_MS;
         fbcap_next_raw = t0;
-        NotifyBox(2000, fbcap_raw ? "Focus test: recording 15 s (raw)" : "Focus test: recording 15 s (NO RAW)");
+        if (fbcap_raw) NotifyBox(3000, "Focus test: recording 15 s (raw %d-bit)", raw_info.bits_per_pixel);
+        else           NotifyBox(5000, "Focus test: recording 15 s (NO RAW: %s)", why);
     }
     if (fbcap_len) return;                  /* the last pass is still being written: skip this one */
 
     /* the raw frame, now and then */
     int has_raw = 0;
-    if (fbcap_raw && (int)(t0 - fbcap_next_raw) >= 0 && raw_update_params() &&
+    if (fbcap_raw && (int)(t0 - fbcap_next_raw) >= 0 && raw_update_params_any_bpp() &&
         raw_info.buffer && raw_info.frame_size > 0 && raw_info.frame_size <= fbcap_raw_cap)
     {
         memcpy(fbcap_raw, raw_info.buffer, raw_info.frame_size);

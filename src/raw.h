@@ -87,6 +87,7 @@ int raw_green_pixel(int x, int y);
 int raw_blue_pixel(int x, int y);
 
 /* get/set the pixel at specified coords (exact, but you can get whatever color happens to be there) */
+int raw_update_params_any_bpp(void);   /* FOCUS TEST BUILD: any bit depth */
 int raw_get_pixel(int x, int y);
 void raw_set_pixel(int x, int y, int value);
 

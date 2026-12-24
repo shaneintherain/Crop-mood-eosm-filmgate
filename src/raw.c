@@ -1034,6 +1034,24 @@ int raw_update_params()
     return ans;
 }
 
+/* FOCUS TEST BUILD: as raw_update_params, at any bit depth (it only copies the frame; the 14-bit
+ * check above keeps the overlays, which read 14-bit pixels, off at 10 / 12 bit) */
+int raw_update_params_any_bpp(void)
+{
+    int ans = raw_update_params_once();
+    int retries = gui_menu_shown() ? 0 : 3;
+    for (int tries = 0; tries < retries && lv && !ans && raw_lv_is_enabled(); tries++)
+    {
+        wait_lv_frames(1);
+        while (get_ms_clock() < next_retry_lv)
+        {
+            msleep(10);
+        }
+        ans = raw_update_params_once();
+    }
+    return ans;
+}
+
 int raw_update_params_now(void)
 {
     int ans = raw_update_params_once();
