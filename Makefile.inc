@@ -39,6 +39,8 @@ install_extra_data: prepare_install_dir
 	-$(CP) $(FONT_DIR)/JOST-OFL.txt $(INSTALL_FONTS_DIR)/
 	-$(CP) $(FONT_DIR)/BARLOW-OFL.txt $(INSTALL_FONTS_DIR)/
 	$(CP) $(VRAM_DIR)/*.lut $(INSTALL_DATA_DIR)/
+	$(CP) $(TOP_DIR)/data/face/FACEFIND.BIN $(INSTALL_DATA_DIR)/
+	-$(CP) $(TOP_DIR)/data/face/PICO-LICENSE.txt $(INSTALL_DATA_DIR)/
 	$(CP) $(CROP_DIR)/*.bmp $(INSTALL_CROPMARKS_DIR)/
 	$(INSTALL_ALL_SCRIPTS)
 

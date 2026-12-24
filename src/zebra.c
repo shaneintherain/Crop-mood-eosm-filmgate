@@ -354,14 +354,16 @@ enum slim_focus_assist_mode
                                  * was White Boxes */
     FOCUS_ASSIST_BOXES_II,      /* V10 Boxes (Handheld): near the frame's sharpest, spread over the subject; was
                                  * Green Boxes (and before that Blue, and Boxes II) */
+    FOCUS_ASSIST_FACE,          /* V10 Face Focus: a frame on the face, marks on the eyes, a meter of how sharp the
+                                 * eyes are against their own recent best; green when they are at it */
 };
-#define FOCUS_ASSIST_LAST FOCUS_ASSIST_BOXES_II
+#define FOCUS_ASSIST_LAST FOCUS_ASSIST_FACE
 static int focus_boxes = 0;
 static int fb_color = COLOR_WHITE;  /* V10: always white (Green Boxes removed) */
 
 static int focus_boxes_mode_of(int mode)
 {
-    return mode == FOCUS_ASSIST_BOXES || mode == FOCUS_ASSIST_BOXES_II;
+    return mode == FOCUS_ASSIST_BOXES || mode == FOCUS_ASSIST_BOXES_II || mode == FOCUS_ASSIST_FACE;
 }
 
 static int fb_color_of(int mode)
@@ -395,8 +397,9 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     if (!value) return;
 
     /* the menu order (the saved numbers stay as they were, so no setting changes meaning):
-     * OFF, Boxes (Tripod), Boxes (Handheld), Sharper Image, Edge Detect (the two LCD-only filters last) */
-    static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_BOXES, FOCUS_ASSIST_BOXES_II,
+     * OFF, Boxes (Tripod), Boxes (Handheld), Face Focus, Sharper Image, Edge Detect (the two LCD-only
+     * filters last) */
+    static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_BOXES, FOCUS_ASSIST_BOXES_II, FOCUS_ASSIST_FACE,
                                  FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_EDGE_DETECT };
     int n = COUNT(order), pos = 0;
     for (int k = 0; k < n; k++)
@@ -2570,9 +2573,148 @@ static void fb_box(int col, int row, int lvl, int color)
     bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
 }
 
+
+/* ------------------------------------------------------------------------------------------------
+ * V10 Face Focus: pico (src/picornt.c, MIT, Nenad Markus) finds a face on a half-size copy of the
+ * Live View picture, a few times a second, outside the screen lock (it takes a while); the focus
+ * box task draws a frame on it, marks on the eyes and a meter under it: how sharp the eye band is
+ * against its own recent best (src/face-focus.h), and all of it green when the eyes are at it.
+ * The face model (ML/data/FACEFIND.BIN, 210 KB) is loaded when Face Focus is picked, and freed when
+ * another Focus Assist is. */
+#include "picornt.h"
+#include "face-focus.h"
+#define FACE_MODEL "ML/DATA/FACEFIND.BIN"
+#define FACE_W_MAX 400
+#define FACE_H_MAX 300
+#define FACE_Q_MIN 5.0f             /* pico's score (summed over the last few findings) for a face */
+static uint8_t * face_model = 0;
+static int face_model_failed = 0;
+static uint8_t * face_img = 0;      /* the half-size picture, pico's workspace and its findings: borrowed
+                                     * only while Face Focus is on */
+static void * face_ws = 0;
+static float * face_rcsq = 0, * face_memory = 0;
+static volatile int face_seq = 0;   /* a finding (with or without a face) is ready */
+static volatile int face_res_ok = 0, face_res_x = 0, face_res_y = 0, face_res_s = 0;
+
+static void face_free(void)
+{
+    if (face_model) { fio_free(face_model); face_model = 0; }
+    if (face_img) { free(face_img); face_img = 0; }
+    if (face_ws) { pico_set_workspace(0); free(face_ws); face_ws = 0; face_rcsq = face_memory = 0; }
+    face_model_failed = 0;
+}
+
+/* from the focus box task, outside the screen lock */
+static void face_detect_step(void)
+{
+    if (gui_menu_shown() || !lv || lv_dispsize == 10 || !liveview_display_idle() || !get_global_draw()) return;
+    if (face_model_failed) return;
+    if (!face_model)
+    {
+        int size = 0;
+        face_model = read_entire_file(FACE_MODEL, &size);
+        if (!face_model || size < 1000)
+        {
+            if (face_model) { fio_free(face_model); face_model = 0; }
+            face_model_failed = 1;
+            NotifyBox(5000, "Face Focus: " FACE_MODEL " is missing");
+            return;
+        }
+    }
+    if (!face_img)
+    {
+        face_img = malloc(FACE_W_MAX * FACE_H_MAX);
+        int wsz = (pico_workspace_size() + 15) & ~15;
+        face_ws = malloc(wsz + (4 * 512 + 4 * 4 * 128) * sizeof(float));
+        if (!face_img || !face_ws)
+        {
+            if (face_img) { free(face_img); face_img = 0; }
+            if (face_ws) { free(face_ws); face_ws = 0; }
+            face_model_failed = 1; NotifyBox(5000, "Face Focus: no memory"); return;
+        }
+        pico_set_workspace(face_ws);
+        face_rcsq = (float *) ((uint8_t *) face_ws + wsz);
+        face_memory = face_rcsq + 4 * 512;
+    }
+
+    struct vram_info * vr = get_yuv422_vram();
+    if (!vr || !vr->vram || vr->width < 100 || vr->height < 100 || vr->pitch < vr->width * 2) return;
+    {
+        uint32_t a = ((uint32_t) vr->vram) & ~0x40000000;
+        if (a < 0x100000 || a + (uint32_t) vr->pitch * vr->height > 0x20000000) return;
+    }
+    uint8_t * lvb = (uint8_t *) vr->vram;
+    int pitch = vr->pitch, lw = vr->width, lh = vr->height;
+    int field = (ext_monitor_hdmi && lh >= 1000);
+    if (field) lh /= 2;
+
+    /* about 360 pixels across (the LCD's 720 halved; HDMI's 1920 by 5) */
+    int k = MAX(lw / 360, 1);
+    int ky = field ? MAX(k / 2, 1) : k;
+    int w = MIN(lw / k, FACE_W_MAX), h = MIN(lh / ky, FACE_H_MAX);
+    for (int y = 0; y < h; y++)
+    {
+        const uint8_t * src = lvb + (y * ky) * pitch + 1;
+        uint8_t * dst = face_img + y * w;
+        for (int x = 0; x < w; x++) dst[x] = src[x * k * 2];
+    }
+
+    float * rcsq = face_rcsq, * memory = face_memory;
+    static int counts[4], slot = 0;
+    int n = find_objects(rcsq, 128, face_model, 0.0f, face_img, h, w, w, 1.2f, 0.1f, 20.0f, (float) MIN(h, w));
+    n = update_memory(&slot, memory, counts, 4, 128, rcsq, n, 512);
+    n = cluster_detections(rcsq, n);
+    int best = -1;
+    for (int i = 0; i < n; i++)
+        if (rcsq[4 * i + 3] >= FACE_Q_MIN && (best < 0 || rcsq[4 * i + 3] > rcsq[4 * best + 3])) best = i;
+    if (best >= 0)
+    {
+        int lx = (int) (rcsq[4 * best + 1] * k), ly = (int) (rcsq[4 * best + 0] * ky);
+        if (field) ly *= 2;
+        face_res_x = LV2BM_X(lx);
+        face_res_y = LV2BM_Y(ly);
+        face_res_s = LV2BM_DX((int) (rcsq[4 * best + 2] * k));
+    }
+    face_res_ok = best >= 0;
+    face_seq++;
+}
+
+static struct face_track face_ft;
+static struct eye_meter face_em;
+static int face_drawn = 0, face_dx, face_dy, face_ds, face_dmy, face_dcx, face_dcy;   /* what is on the screen */
+
+static void face_focus_paint(int fx, int fy, int fs, int my, int color, int fill, int x, int y)
+{
+    bmp_draw_rect(color, fx, fy, fs, fs);
+    bmp_draw_rect(color, fx + 1, fy + 1, fs - 2, fs - 2);
+    int lx, rx, ey, m = MAX(fs / 12, 4);
+    face_eye_marks(x, y, fs, &lx, &rx, &ey);
+    bmp_fill(color, lx - m, ey - 1, 2 * m, 3);
+    bmp_fill(color, rx - m, ey - 1, 2 * m, 3);
+    if (color != COLOR_EMPTY)
+    {
+        int f = fs * COERCE(fill, 0, 100) / 100;
+        bmp_fill(color, fx, my, f, 5);
+        bmp_fill(COLOR_BLACK, fx + f, my, fs - f, 5);
+    }
+    else
+    {
+        bmp_fill(COLOR_EMPTY, fx, my, fs, 5);
+    }
+}
+
+static void face_focus_erase_now(void)
+{
+    if (!face_drawn) return;
+    face_focus_paint(face_dx, face_dy, face_ds, face_dmy, COLOR_EMPTY, 0, face_dcx, face_dcy);
+    face_drawn = 0;
+}
+
+static void face_focus_erase(void) { face_focus_erase_now(); }
 static void focus_boxes_clear(int erase)
 {
-    if (!fb_valid) return;
+    if (!fb_valid) { face_drawn = 0; return; }
+    if (erase) face_focus_erase(); else face_drawn = 0;
     if (erase)
         for (int r = 0; r < fb_rows; r++)
             for (int c = 0; c < fb_cols; c++)
@@ -2777,6 +2919,72 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         _ly0 = COERCE(_ly0, 0, lh - 1); _ly1 = COERCE(_ly1, 0, lh - 1);                \
         fb_cell_measure(lvb, pitch, _lx0, _lx1, _ly0, _ly1, d, dv, (bands), &(score), &(n)); \
     } while (0)
+
+    /* V10 Face Focus: a frame on the face instead of the grid of boxes */
+    static int face_mode_was = 0;
+    if (focus_assist_mode == FOCUS_ASSIST_FACE)
+    {
+        if (!fb_valid) face_drawn = 0;                  /* the screen was redrawn: nothing of ours on it */
+        if (!face_mode_was)
+        {
+            /* from a box mode: its boxes go */
+            if (fb_valid)
+                for (int r = 0; r < fb_rows; r++)
+                    for (int c = 0; c < fb_cols; c++)
+                        if (fb_lvl[r][c]) fb_box(c, r, fb_lvl[r][c], COLOR_EMPTY);
+            memset(fb_lvl, 0, sizeof(fb_lvl));
+            face_ft.on = 0;
+            eye_meter_reset(&face_em);
+            face_mode_was = 1;
+        }
+
+        static int seen_seq = -1;
+        int seq = face_seq;
+        if (seq != seen_seq)
+        {
+            seen_seq = seq;
+            face_track_update(&face_ft, face_res_ok, face_res_x, face_res_y, face_res_s, t0);
+            if (face_ft.fresh) eye_meter_reset(&face_em);
+        }
+        else if (face_ft.on && t0 - face_ft.last_seen > 3 * FACE_HOLD_MS)
+        {
+            face_ft.on = 0;                             /* no findings at all (recording, say) */
+        }
+
+        int show = face_ft.on, fs = face_ft.s, fx = 0, fy = 0, my = 0, color = COLOR_WHITE;
+        if (show && (fs < 24 || fs > w || fs + 12 > h)) show = 0;
+        if (show)
+        {
+            fx = COERCE(face_ft.x - fs / 2, x1, x2 - fs);
+            fy = COERCE(face_ft.y - fs / 2, y1, y2 - fs);
+            /* the eyes: their band's detail, every pass */
+            int bx, by, bw, bh, score = 0, n = 0;
+            face_eye_band(fx + fs / 2, fy + fs / 2, fs, &bx, &by, &bw, &bh);
+            bx = COERCE(bx, x1, x2 - bw); by = COERCE(by, y1, y2 - bh);
+            FB_MEASURE(bx, by, bw, bh, RECORDING ? 2 : 4, score, n);
+            eye_meter_update(&face_em, MIN(score, 99), t0);
+            color = face_em.confirmed ? COLOR_GREEN1 : COLOR_WHITE;
+            my = (fy + fs + 10 < y2) ? fy + fs + 4 : fy - 9;   /* the meter: under the frame, else above */
+        }
+        if (face_drawn && (!show || fx != face_dx || fy != face_dy || fs != face_ds || my != face_dmy))
+            face_focus_erase();
+        if (show)
+        {
+            face_focus_paint(fx, fy, fs, my, color, face_em.fill, fx + fs / 2, fy + fs / 2);
+            face_drawn = 1;
+            face_dx = fx; face_dy = fy; face_ds = fs; face_dmy = my;
+            face_dcx = fx + fs / 2; face_dcy = fy + fs / 2;
+        }
+        fb_valid = 1;
+        return;
+    }
+    if (face_mode_was)
+    {
+        if (fb_valid) face_focus_erase();
+        face_drawn = 0;
+        face_mode_was = 0;
+        fb_valid = 0;                                   /* the grid starts again */
+    }
 
     /* 16 cells across the frame, whatever its size (S8 gets as many as A35) */
     int cols = FB_MAXC;
@@ -4071,10 +4279,10 @@ struct menu_entry zebra_menus[] = {
         .min            = 0,
         .max            = FOCUS_ASSIST_LAST,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "Boxes (Tripod)", "Boxes (Handheld)"),
+        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "Boxes (Tripod)", "Boxes (Handheld)", "Face Focus"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "Boxes: Tripod for focus pulls (show after a rack), Handheld for moving shots.",
+        .help2 = "Boxes: Tripod for focus pulls, Handheld for moving shots. Face Focus: green on the eyes.",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
@@ -5766,6 +5974,10 @@ static void focus_boxes_task(void * unused)
         if (!lv && !lv_paused) { fb_valid = 0; continue; }  /* left Live View: the screen is redrawn */
         if (now < settle_until) continue;
         if (WF_FULL_ACTIVE) { fb_valid = 0; continue; }   /* under the full-screen waveform */
+        /* V10 Face Focus: find the face (slow: outside the screen lock; not while recording, so it
+         * cannot cost the recording any frames) */
+        if (focus_assist_mode == FOCUS_ASSIST_FACE) { if (!RECORDING) face_detect_step(); }
+        else if (face_model || face_img) face_free();
         BMP_LOCK( focus_boxes_step(); )
     }
 }

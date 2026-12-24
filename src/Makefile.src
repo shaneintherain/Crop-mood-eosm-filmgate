@@ -47,7 +47,8 @@ ifeq ($(ML_ZEBRA_OBJ), n)
 ML_ZEBRA_OBJ =
 else ifndef ML_ZEBRA_OBJ
 ML_ZEBRA_OBJ = zebra.o \
-			   vectorscope.o
+			   vectorscope.o \
+			   picornt.o
 endif
 
 ifeq ($(ML_BOOTFLAGS_OBJ), n)
