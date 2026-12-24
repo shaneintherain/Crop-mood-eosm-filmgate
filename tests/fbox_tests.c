@@ -257,6 +257,46 @@ static void test_decide(void)
     CHECK(s.snap == 0, "snap is used once");
 }
 
+/* V10 Boxes (Tripod): each cell against its own recent sharpest.  A smooth subject (scores 55-60
+ * in focus, 0 out of focus) beside a crisp shelf that never changes (66-70): before a rack, nothing
+ * but the very sharp; racked out and back in, the subject gets boxes and the shelf none. */
+static void test_tripod(void)
+{
+    static struct fb_state s;
+    fb_reset(&s);
+    struct fb_tuning tu = { 16, 64, 58, 72, 80 };
+    uint8_t rat[FB_MAXR][FB_MAXC];
+    int t = 0;
+    #define SCENE(face) do {                                                             \
+        memset(rat, 0, sizeof(rat));                                                     \
+        for (int r = 2; r < 6; r++) for (int c = 5; c < 8; c++) rat[r][c] = (face) ? 55 + (r + c) % 6 : 0; \
+        for (int r = 4; r < 8; r++) for (int c = 0; c < 3; c++) rat[r][c] = 66 + (r * c) % 5;  \
+    } while (0)
+    #define FACE_BOXES() ({ int n_ = 0; for (int r = 2; r < 6; r++) for (int c = 5; c < 8; c++) n_ += s.lvl[r][c] != 0; n_; })
+    #define SHELF_BOXES() ({ int n_ = 0; for (int r = 4; r < 8; r++) for (int c = 0; c < 3; c++) n_ += s.lvl[r][c] != 0; n_; })
+    #define RUN(n) for (int k_ = 0; k_ < (n); k_++) { s.self_mode = 1; fb_decide(&s, rat, ROWS, COLS, t += 140, &tu); }
+
+    SCENE(1); RUN(10);
+    CHECK(FACE_BOXES() == 0 && SHELF_BOXES() == 0, "before a rack: face %d, shelf %d boxes", FACE_BOXES(), SHELF_BOXES());
+    SCENE(0); RUN(10);                                  /* racked away: the face goes soft */
+    CHECK(FACE_BOXES() == 0, "racked away: face %d boxes", FACE_BOXES());
+    SCENE(1); RUN(6);                                   /* and back */
+    CHECK(FACE_BOXES() == 12, "racked back: face %d of 12 boxes", FACE_BOXES());
+    CHECK(SHELF_BOXES() == 0, "the shelf that never changed: %d boxes", SHELF_BOXES());
+    /* the same scene in Boxes (Handheld): the shelf (crisper) gets them, the face not */
+    static struct fb_state h;
+    fb_reset(&h);
+    for (int k = 0; k < 10; k++) fb_decide(&h, rat, ROWS, COLS, t += 140, &tu);
+    int hf = 0, hs = 0;
+    for (int r = 2; r < 6; r++) for (int c = 5; c < 8; c++) hf += h.lvl[r][c] != 0;
+    for (int r = 4; r < 8; r++) for (int c = 0; c < 3; c++) hs += h.lvl[r][c] != 0;
+    CHECK(hs > 0, "Handheld: the crisp shelf gets boxes (%d)", hs);
+    #undef SCENE
+    #undef FACE_BOXES
+    #undef SHELF_BOXES
+    #undef RUN
+}
+
 int main(void)
 {
     make_scene();
@@ -264,6 +304,7 @@ int main(void)
     test_follow();
     test_blur_lost_hidden();
     test_decide();
+    test_tripod();
     if (fails) { printf("%d focus box test(s) failed\n", fails); return 1; }
     printf("focus box tests passed\n");
     return 0;

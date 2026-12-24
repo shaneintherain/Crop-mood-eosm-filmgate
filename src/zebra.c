@@ -350,14 +350,14 @@ enum slim_focus_assist_mode
     FOCUS_ASSIST_OFF = 0,
     FOCUS_ASSIST_SHARPER_IMAGE,
     FOCUS_ASSIST_EDGE_DETECT,
-    FOCUS_ASSIST_BOXES,         /* V10 White Boxes: white boxes on the in-focus parts of the frame */
-    FOCUS_ASSIST_BOXES_II,      /* V10 Green Boxes (test 15; test 14 Blue; until then Boxes II, smaller boxes on a
-                                 * grid twice as fine: removed).  Was: in-focus cells split into four smaller boxes,
-                                 * keeping only the sharpest two thirds of them */
+    FOCUS_ASSIST_BOXES,         /* V10 Boxes (Tripod): each cell judged against its own recent sharpest (focus pulls);
+                                 * was White Boxes */
+    FOCUS_ASSIST_BOXES_II,      /* V10 Boxes (Handheld): near the frame's sharpest, spread over the subject; was
+                                 * Green Boxes (and before that Blue, and Boxes II) */
 };
 #define FOCUS_ASSIST_LAST FOCUS_ASSIST_BOXES_II
 static int focus_boxes = 0;
-static int fb_color = COLOR_WHITE;  /* White Boxes or Green Boxes */
+static int fb_color = COLOR_WHITE;  /* V10: always white (Green Boxes removed) */
 
 static int focus_boxes_mode_of(int mode)
 {
@@ -366,7 +366,8 @@ static int focus_boxes_mode_of(int mode)
 
 static int fb_color_of(int mode)
 {
-    return mode == FOCUS_ASSIST_BOXES_II ? COLOR_GREEN1 : COLOR_WHITE;
+    (void) mode;
+    return COLOR_WHITE;
 }
 
 /* Keep the menu's plain-language order independent from the original DIGIC
@@ -394,7 +395,7 @@ static MENU_SELECT_FUNC(slim_focus_assist_select)
     if (!value) return;
 
     /* the menu order (the saved numbers stay as they were, so no setting changes meaning):
-     * OFF, White Boxes, Green Boxes, Sharper Image, Edge Detect (the two LCD-only filters last) */
+     * OFF, Boxes (Tripod), Boxes (Handheld), Sharper Image, Edge Detect (the two LCD-only filters last) */
     static const int order[] = { FOCUS_ASSIST_OFF, FOCUS_ASSIST_BOXES, FOCUS_ASSIST_BOXES_II,
                                  FOCUS_ASSIST_SHARPER_IMAGE, FOCUS_ASSIST_EDGE_DETECT };
     int n = COUNT(order), pos = 0;
@@ -2822,6 +2823,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
                 rat[r][c] = MIN(score, 99);
             }
         }
+        fbs.self_mode = (focus_assist_mode == FOCUS_ASSIST_BOXES);     /* V10: Boxes (Tripod) */
         fb_decide(&fbs, rat, rows, cols, t0, tu);
     }
     /* FB_BLURRED, FB_LOST: the boxes stay as they are (moved with the picture); FB_HIDDEN: none */
@@ -4069,10 +4071,10 @@ struct menu_entry zebra_menus[] = {
         .min            = 0,
         .max            = FOCUS_ASSIST_LAST,
         .icon_type = IT_DICE,
-        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "White Boxes", "Green Boxes"),
+        .choices = CHOICES("OFF", "Sharper Image (LCD only)", "Edge Detect (LCD only)", "Boxes (Tripod)", "Boxes (Handheld)"),
         .edit_mode = EM_INLINE_ADJUST,
         .help = "Preview assistance; does not affect the recording.",
-        .help2 = "White / Green Boxes: boxes on the parts in focus, bigger when sharper.",
+        .help2 = "Boxes: Tripod for focus pulls (show after a rack), Handheld for moving shots.",
         .depends_on = DEP_LIVEVIEW,
     },
 #else
@@ -5422,7 +5424,7 @@ static void focus_assist_shortcut(int mode)
     if (!focus_boxes) redraw();
 }
 
-/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 White Boxes, 4 Green Boxes, 5 Spot Meter
+/* tool: 1 Histogram, 2 Waveform (OFF -> ON -> Large -> OFF); 3 Boxes (Tripod), 4 Boxes (Handheld), 5 Spot Meter
  * (on / off) */
 void monitoring_info_cycle(int tool)
 {

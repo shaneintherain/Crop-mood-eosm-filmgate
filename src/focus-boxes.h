@@ -54,12 +54,9 @@
  * Each cell remembers its own sharpest and softest smoothed score of the last few seconds (moving
  * with the picture): a cell is in focus when it is near its own best (within FB_NEAR) and that best
  * is clearly above its softest (by FB_SWING) - it has been seen to sharpen.  A surface that never
- * changes (out of the focus range, or nothing racked yet) gets a box only if it is very sharp
- * (FB_SURE and near the frame's sharpest, as test 19).  The memory forgets FB_FORGET points a
- * second, and is wiped when the picture is lost. */
-#ifndef FB_SELF
-#define FB_SELF     0       /* test 21 prototype: off until tried (replayed with -DFB_SELF=1) */
-#endif
+ * changes (out of the focus range, or nothing racked yet) gets no box.  The memory forgets FB_FORGET points a
+ * second, and is wiped when the picture is lost.  Boxes (Tripod) only (s->self_mode): handheld, shake
+ * makes every cell's score swing like a focus pull. */
 #ifndef FB_SWING
 #define FB_SWING    15
 #endif
@@ -135,6 +132,8 @@ struct fb_state
     int16_t best8[FB_MAXR][FB_MAXC];    /* test 21: each cell's own sharpest lately, 1/8 points (-1: not known) */
     int16_t low8[FB_MAXR][FB_MAXC];     /* and its softest */
     int mem_t;                          /* when the memory last moved */
+    int self_mode;                      /* set by the caller: 1 Boxes (Tripod) - each cell against itself;
+                                         * 0 Boxes (Handheld) - near the frame's sharpest, spread over the subject */
     int snap;                           /* the picture has settled after a move: judge every cell at once */
     int lost_since, lost, hidden;
     int last_dx, last_dy, last_q;       /* for the curious */
@@ -425,7 +424,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
                 s->best8[r][c] = b; s->low8[r][c] = l;
                 int v = s->sc[r][c], bp = (b + 4) / 8, lp = (l + 4) / 8;
                 int was = s->lvl[r][c] != 0;
-                self_ok[r][c] = FB_SELF && v > 0 && v >= tu->off - 10 &&
+                self_ok[r][c] = s->self_mode && v > 0 && v >= tu->off - 10 &&
                                 bp - lp >= FB_SWING - (was ? FB_HYST : 0) &&
                                 bp - v <= FB_NEAR + (was ? FB_HYST : 0);
             }
@@ -458,8 +457,9 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
                     if (L > old ? v < edge + 2 : v > edge - 2) L = old;
                 }
             }
-            /* test 21: from the frame's sharpest, only the very sharp; the rest by their own memory */
-            if (FB_SELF && L && v < FB_SURE) L = 0;
+            /* Boxes (Tripod): only by each cell's own memory (the frame's sharpest is often a crisp
+             * shelf or hair that never changes with focus) */
+            if (s->self_mode) L = 0;
             if (self_ok[r][c] && !L)
             {
                 /* size: how much it gained by focusing */
@@ -504,7 +504,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
                     if (subj[rr][cc]) continue;
                     int v = s->sc[rr][cc];
                     int grow;
-                    if (FB_SELF)
+                    if (s->self_mode)
                     {
                         /* test 21: a neighbour that has also sharpened, a little less */
                         int bp = (s->best8[rr][cc] + 4) / 8, lp = (s->low8[rr][cc] + 4) / 8;
