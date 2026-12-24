@@ -260,4 +260,49 @@ static void gal_size_text(char *out, int len, uint64_t bytes)
         snprintf(out, len, "%d MB", (int)(mb ? mb : 1));
 }
 
+/* Pages of the gallery, oldest clip first and the newest last: the pages fill up from the first,
+ * so the last page may be short, and the newest clip is its last cell.  n = clips, per = cells on
+ * a page. */
+static inline int gal_page_of(int idx, int n, int per)   { (void) n; return idx / per; }
+static inline int gal_pages(int n, int per)      { return (n + per - 1) / per; }
+static inline int gal_page_start(int page, int n, int per)
+{
+    if (page <= 0) return 0;
+    int s = page * per;
+    return s < n ? s : n;
+}
+static inline int gal_page_end(int page, int n, int per)   { return gal_page_start(page + 1, n, per); }
+
+/* the arrow keys on the grid (3 across): the clip to go to, or idx itself */
+static inline int gal_step(int idx, int n, int per, int cols, int dx, int dy)
+{
+    if (n <= 0) return idx;
+    if (dx) { int t = idx + dx; return (t >= 0 && t < n) ? t : idx; }
+    int page = gal_page_of(idx, n, per), cell = idx - gal_page_start(page, n, per);
+    int row = cell / cols, col = cell % cols, rows = per / cols;
+    int r = row + dy, p = page;
+    if (r < 0)      { p--; r = rows - 1; }
+    if (r >= rows)  { p++; r = 0; }
+    if (p < 0 || p >= gal_pages(n, per)) return idx;
+    int s = gal_page_start(p, n, per), e = gal_page_end(p, n, per);
+    if (s + r * cols >= e)
+    {
+        /* that row is empty (the short last page): going down, on to the next page's top row
+         * (if any); going up, the page's last row with clips */
+        if (dy > 0)
+        {
+            if (p + 1 >= gal_pages(n, per)) return idx;
+            p++; r = 0;
+            s = gal_page_start(p, n, per); e = gal_page_end(p, n, per);
+        }
+        else
+        {
+            r = (e - s - 1) / cols;
+        }
+    }
+    int t = s + r * cols + col;
+    if (t >= e) t = e - 1;                  /* past the end of a short page: its last clip */
+    return t;
+}
+
 #endif

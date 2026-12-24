@@ -129,6 +129,39 @@ static void test_text(void)
     CHECK(sizeof(gal_thm_hdr_t) == 64, "header %d bytes", (int)sizeof(gal_thm_hdr_t));
 }
 
+/* V10: oldest first, newest last; pages fill up from the first, the last page may be short */
+static void test_pages(void)
+{
+    /* 9 clips: page 1 holds 0-5, page 2 holds 6-8; the newest (8) is the last clip of page 2 */
+    CHECK(gal_pages(9, 6) == 2, "9 clips: 2 pages");
+    CHECK(gal_page_of(5, 9, 6) == 0 && gal_page_end(0, 9, 6) == 6, "9: first page full, 0-5");
+    CHECK(gal_page_of(8, 9, 6) == 1 && gal_page_start(1, 9, 6) == 6 && gal_page_end(1, 9, 6) == 9, "9: last page 6-8");
+    CHECK(gal_pages(6, 6) == 1 && gal_page_end(0, 6, 6) == 6, "6: one full page");
+    CHECK(gal_page_of(5, 12, 6) == 0 && gal_page_of(6, 12, 6) == 1, "12: two full pages");
+    CHECK(gal_pages(4, 6) == 1 && gal_page_end(0, 4, 6) == 4, "4: one page");
+    CHECK(gal_pages(1, 6) == 1 && gal_page_of(0, 1, 6) == 0, "1 clip");
+    for (int n = 1; n <= 40; n++)
+    {
+        for (int p = 0; p + 1 < gal_pages(n, 6); p++)
+            CHECK(gal_page_end(p, n, 6) - gal_page_start(p, n, 6) == 6, "n %d: page %d full", n, p);
+        for (int i = 0; i < n; i++)
+        {
+            int p = gal_page_of(i, n, 6);
+            CHECK(i >= gal_page_start(p, n, 6) && i < gal_page_end(p, n, 6), "n %d: clip %d on its page", n, i);
+        }
+    }
+
+    /* keys on 9 clips: page 1 = [0 1 2 / 3 4 5], page 2 = [6 7 8 / - - -] */
+    CHECK(gal_step(8, 9, 6, 3, 1, 0) == 8, "right at the newest: stays");
+    CHECK(gal_step(6, 9, 6, 3, -1, 0) == 5, "left from 6: to the first page");
+    CHECK(gal_step(4, 9, 6, 3, 0, -1) == 1, "up within a page");
+    CHECK(gal_step(7, 9, 6, 3, 0, -1) == 4, "up off the top of page 2: page 1's bottom row");
+    CHECK(gal_step(4, 9, 6, 3, 0, 1) == 7, "down off page 1: page 2's top row");
+    CHECK(gal_step(7, 9, 6, 3, 0, 1) == 7, "down on the last page's empty row: stays");
+    CHECK(gal_step(5, 7, 6, 3, 0, 1) == 6, "7 clips: down from a column past the end: the last clip");
+    CHECK(gal_step(0, 9, 6, 3, 0, -1) == 0, "up at the oldest: stays");
+}
+
 int main(void)
 {
     test_unpack();
@@ -136,6 +169,7 @@ int main(void)
     test_render();
     test_tone();
     test_text();
+    test_pages();
     if (fails) { printf("%d thumbnail test(s) failed\n", fails); return 1; }
     printf("thumbnail tests passed\n");
     return 0;
