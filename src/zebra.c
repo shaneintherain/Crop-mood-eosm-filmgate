@@ -2558,6 +2558,7 @@ static void fb_box_at(int col, int row, int lvl, int color, int ox, int oy)
 {
     int cx = fb_x0 + ox + col * fb_cell + fb_cell / 2;
     int cy = fb_y0 + oy + row * fb_cell + fb_cell / 2;
+    if (lvl == FB_DOT) { bmp_fill(color, cx - 1, cy - 1, 3, 3); return; }   /* test 22: a dot */
     int half = fb_half_of(lvl);
     bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
 }
@@ -2566,6 +2567,7 @@ static void fb_box(int col, int row, int lvl, int color)
 {
     int cx = fb_x0 + fb_ox + col * fb_cell + fb_cell / 2;
     int cy = fb_y0 + fb_oy + row * fb_cell + fb_cell / 2;
+    if (lvl == FB_DOT) { bmp_fill(color, cx - 1, cy - 1, 3, 3); return; }   /* test 22: a dot */
     int half = fb_half_of(lvl);
     bmp_draw_rect(color, cx - half, cy - half, 2 * half, 2 * half);
 }
@@ -2806,8 +2808,11 @@ static void __attribute__((noinline)) focus_boxes_step(void)
         mode = fb_motion(&fbs, colp, nc, rowp, nr, t0, cell, rows, cols);
     }
 
-    /* V10 test 17: the grid floats with the picture (under half a cell): measured there */
-    int ox = (mode == FB_HIDDEN) ? 0 : fbs.acc_x, oy = (mode == FB_HIDDEN) ? 0 : fbs.acc_y;
+    /* V10 test 17: the grid floats with the picture (under half a cell): measured there.
+     * V10 test 22: Boxes (Handheld) keeps the grid fixed on the screen, as on Panasonic's focus
+     * squares: the boxes still follow the picture, but a whole cell at a time (no gliding, no lead) */
+    int fixed = (focus_assist_mode == FOCUS_ASSIST_BOXES_II);
+    int ox = (mode == FB_HIDDEN || fixed) ? 0 : fbs.acc_x, oy = (mode == FB_HIDDEN || fixed) ? 0 : fbs.acc_y;
 
     if (mode == FB_STEADY)
     {
@@ -2830,7 +2835,7 @@ static void __attribute__((noinline)) focus_boxes_step(void)
 
     /* V10 test 18: drawn a little ahead on a steady move, where the picture is by the time they show */
     int lx = 0, ly = 0;
-    if (mode == FB_STEADY || mode == FB_BLURRED)
+    if (!fixed && (mode == FB_STEADY || mode == FB_BLURRED))
         fb_lead(&fbs, get_ms_clock() - t0 + fbs.pass_ms / 2, cell, &lx, &ly);
     int nox = ox + lx, noy = oy + ly;
 
@@ -2839,11 +2844,12 @@ static void __attribute__((noinline)) focus_boxes_step(void)
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++)
         {
-            int L = (mode == FB_HIDDEN) ? 0 : fbs.lvl[r][c];
+            int L = (mode == FB_HIDDEN) ? 0 : fb_shown(&fbs, r, c);
             if (L)
             {
                 /* not over the frame's edge (the grid floats) */
-                int half = (L == 1) ? MAX(cell / 6, 3) : (L == 2) ? MAX(cell * 2 / 7, 5) : MAX(cell * 2 / 5, 7);
+                int lo = MAX(cell / 6, 3), hi = MAX(cell * 2 / 5, 7);   /* as fb_half_of */
+                int half = (L == FB_DOT) ? 2 : lo + (hi - lo) * (MIN(L, FB_NSIZE) - 1) / (FB_NSIZE - 1);
                 int cx = gx0 + nox + c * cell + cell / 2, cy = gy0 + noy + r * cell + cell / 2;
                 if (cx - half < x1 || cy - half < y1 || cx + half >= x2 || cy + half >= y2) L = 0;
             }

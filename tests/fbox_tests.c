@@ -297,6 +297,37 @@ static void test_tripod(void)
     #undef RUN
 }
 
+/* V10 test 22: dots on the cells nearly in focus, never with a box, gone FB_DOT_HOLD after */
+static void test_dots(void)
+{
+    static struct fb_state s;
+    fb_reset(&s);
+    struct fb_tuning tu = { 16, 64, 58, 72, 80 };
+    uint8_t rat[FB_MAXR][FB_MAXC];
+    memset(rat, 0, sizeof(rat));
+    for (int r = 2; r < 5; r++) for (int c = 2; c < 5; c++) rat[r][c] = 74 + (r + c) % 3;
+    rat[7][12] = 61;                                    /* nearly there, on its own */
+    int t = 0;
+    for (int k = 0; k < 8; k++) fb_decide(&s, rat, ROWS, COLS, t += 140, &tu);
+    int both = 0, zero_dot = 0;
+    for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++)
+    {
+        both += s.lvl[r][c] && s.dot[r][c];
+        zero_dot += !rat[r][c] && s.dot[r][c];
+    }
+    CHECK(s.lvl[3][3] != 0, "the sharp subject has boxes");
+    CHECK(both == 0, "%d cells with a box and a dot", both);
+    CHECK(zero_dot == 0, "%d dots on cells with no detail", zero_dot);
+    CHECK(s.lvl[7][12] == 0 && s.dot[7][12], "nearly in focus: a dot (box %d, dot %d)", s.lvl[7][12], s.dot[7][12]);
+    CHECK(fb_shown(&s, 7, 12) == FB_DOT && fb_shown(&s, 3, 3) == s.lvl[3][3], "what is drawn");
+    rat[7][12] = 0;
+    fb_decide(&s, rat, ROWS, COLS, t += 140, &tu);
+    CHECK(s.dot[7][12], "a dot is held a moment");
+    int gone = 0;                                       /* (the score itself settles over a few passes) */
+    for (int k = 0; k < 10 && !gone; k++) { fb_decide(&s, rat, ROWS, COLS, t += 140, &tu); gone = !s.dot[7][12] ? k + 1 : 0; }
+    CHECK(gone && gone <= 6, "and then goes (pass %d)", gone);
+}
+
 int main(void)
 {
     make_scene();
@@ -305,6 +336,7 @@ int main(void)
     test_blur_lost_hidden();
     test_decide();
     test_tripod();
+    test_dots();
     if (fails) { printf("%d focus box test(s) failed\n", fails); return 1; }
     printf("focus box tests passed\n");
     return 0;

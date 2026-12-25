@@ -66,6 +66,21 @@
 #ifndef FB_FORGET
 #define FB_FORGET   4
 #endif
+/* V10 test 22: dots, as on Panasonic's focus squares.  A cell nearly in focus - just below where
+ * a box starts (FB_DOT_GAP points; in Boxes (Tripod), sharpened a little, not yet a box) - shows a
+ * small dot instead of nothing, so a cell crossing the line goes dot <-> box rather than blinking
+ * on and off.  A dot stays FB_DOT_HOLD after its cell last qualified; at most FB_MAXDOT. */
+#define FB_DOT      9           /* the drawn level of a dot (boxes are 1..FB_NSIZE) */
+#ifndef FB_DOT_GAP
+#define FB_DOT_GAP  8
+#endif
+#ifndef FB_DOT_HOLD
+#define FB_DOT_HOLD 300
+#endif
+#ifndef FB_MAXDOT
+#define FB_MAXDOT   40
+#endif
+
 #ifndef FB_GROW
 #define FB_GROW     22
 #endif
@@ -132,7 +147,9 @@ struct fb_state
     int16_t best8[FB_MAXR][FB_MAXC];    /* test 21: each cell's own sharpest lately, 1/8 points (-1: not known) */
     int16_t low8[FB_MAXR][FB_MAXC];     /* and its softest */
     int mem_t;                          /* when the memory last moved */
-    int self_mode;                      /* set by the caller: 1 Boxes (Tripod) - each cell against itself;
+    int self_mode;
+    uint8_t dot[FB_MAXR][FB_MAXC];      /* test 22: a dot shown (no box) */
+    int dot_t[FB_MAXR][FB_MAXC];        /* when its cell last qualified for one */                      /* set by the caller: 1 Boxes (Tripod) - each cell against itself;
                                          * 0 Boxes (Handheld) - near the frame's sharpest, spread over the subject */
     int snap;                           /* the picture has settled after a move: judge every cell at once */
     int lost_since, lost, hidden;
@@ -153,6 +170,7 @@ static void fb_reset(struct fb_state * s)
         {
             s->sm[r][c] = 0; s->lvl[r][c] = 0; s->since[r][c] = 0; s->zero[r][c] = -1; s->sc[r][c] = 0;
             s->best8[r][c] = s->low8[r][c] = -1;
+            s->dot[r][c] = 0; s->dot_t[r][c] = 0;
         }
     s->mem_t = 0;
 }
@@ -238,6 +256,7 @@ static void fb_shift_cells(struct fb_state * s, int cx, int cy, int rows, int co
     } while (0)
     FB_SHIFT(sm, 0); FB_SHIFT(lvl, 0); FB_SHIFT(since, 0); FB_SHIFT(zero, 0);
     FB_SHIFT(best8, -1); FB_SHIFT(low8, -1);
+    FB_SHIFT(dot, 0); FB_SHIFT(dot_t, 0);
     #undef FB_SHIFT
 }
 
@@ -310,7 +329,8 @@ static int fb_motion(struct fb_state * s, const int * colp, int ncol, const int 
         {
             for (int r = 0; r < rows; r++)
                 for (int c = 0; c < cols; c++)
-                    s->lvl[r][c] = 0, s->best8[r][c] = s->low8[r][c] = -1;   /* test 21: new content */
+                    s->lvl[r][c] = 0, s->best8[r][c] = s->low8[r][c] = -1,   /* test 21: new content */
+                    s->dot[r][c] = 0, s->dot_t[r][c] = 0;
             s->valid = 0; s->acc_x = s->acc_y = 0; s->res_x = s->res_y = 0;
             return FB_HIDDEN;
         }
@@ -561,8 +581,44 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++)
             s->lvl[r][c] = want[r][c] ? lvl[r][c] : 0;
+
+    /* test 22: dots on the cells nearly in focus */
+    {
+        static uint8_t cand[FB_MAXR][FB_MAXC];
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                int v = s->sc[r][c], was = s->dot[r][c], q;
+                if (s->self_mode)
+                {
+                    int bp = (s->best8[r][c] + 4) / 8, lp = (s->low8[r][c] + 4) / 8;
+                    q = v > 0 && s->best8[r][c] >= 0 && bp - lp >= FB_SWING / 2 - (was ? FB_HYST : 0) &&
+                        bp - v <= 2 * FB_NEAR + (was ? FB_HYST : 0);
+                }
+                else
+                    q = v > 0 && v >= thr - FB_DOT_GAP - (was ? FB_HYST : 0);
+                if (q) s->dot_t[r][c] = t0 ? t0 : 1;
+                cand[r][c] = !s->lvl[r][c] && s->dot_t[r][c] && t0 - s->dot_t[r][c] < FB_DOT_HOLD;
+                s->dot[r][c] = 0;
+            }
+        for (int k = 0; k < FB_MAXDOT; k++)
+        {
+            int pr = -1, pc = -1, pv = -1;
+            for (int r = 0; r < rows; r++)
+                for (int c = 0; c < cols; c++)
+                    if (cand[r][c] && !s->dot[r][c] && s->sc[r][c] > pv) { pv = s->sc[r][c]; pr = r; pc = c; }
+            if (pr < 0) break;
+            s->dot[pr][pc] = 1;
+        }
+    }
     s->valid = 1;
     s->snap = 0;
+}
+
+/* what to draw in a cell: a box (1..FB_NSIZE), a dot (FB_DOT) or nothing */
+static inline int fb_shown(const struct fb_state * s, int r, int c)
+{
+    return s->lvl[r][c] ? s->lvl[r][c] : s->dot[r][c] ? FB_DOT : 0;
 }
 
 #endif
