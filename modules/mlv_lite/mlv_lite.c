@@ -212,13 +212,8 @@ static CONFIG_INT("raw.preview_toggle", preview_toggle, 0);
 
 static CONFIG_INT("raw.warm.up", warm_up, 0);
 static CONFIG_INT("raw.use.srm.memory", use_srm_memory, 1);
-static CONFIG_INT("raw.small.hacks", small_hacks,
-#ifdef CONFIG_EOSM
-    1  /* ON: faster record start than More/All on EOS M */
-#else
-    2
-#endif
-);
+/* Speed Boost: Max when nothing is saved (and the 3x3 presets set Max themselves) */
+static CONFIG_INT("raw.small.hacks", small_hacks, 2);
 static CONFIG_INT("raw.killgd", kill_gd, 0);
 /* V10: red border round the screen while recording (easy to see on an external monitor);
  * Settings > REC Border */
@@ -387,9 +382,6 @@ static GUARDED_BY(GuiMainTask)  int frame_offset_delta_y = 0;
 
 static volatile int raw_recording_state = RAW_IDLE;
 
-#ifdef CONFIG_EOSM
-static int eosm_slot_rewarm_pending = 0;
-#endif
 
 #define RAW_IS_IDLE      (raw_recording_state == RAW_IDLE)
 #define RAW_IS_PREPARING (raw_recording_state == RAW_PREPARING)
@@ -1553,12 +1545,7 @@ void setup_bit_depth_digital_gain(int force_off)
     {
         int div = 1 << (14 - bpp_d);
         raw_lv_request_digital_gain(bpp_d == 14 ? 0 : 4096 / div);
-#ifdef CONFIG_EOSM
-        if (bpp_d != 14 || prev_bpp_d != 0)
-            wait_lv_frames(1);
-#else
         wait_lv_frames(2);
-#endif
         prev_bpp_d = bpp_d;
     }
 }
@@ -2870,15 +2857,6 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
         gui_uilock(UILOCK_NONE);
     }
 
-#ifdef CONFIG_EOSM
-    if (eosm_slot_rewarm_pending && RAW_IS_IDLE && !gui_menu_shown())
-    {
-        take_semaphore(settings_sem, 0);
-        mlv_rec_warm_buffers();
-        eosm_slot_rewarm_pending = 0;
-        give_semaphore(settings_sem);
-    }
-#endif
 
     /* update settings when changing video modes (outside menu) */
     if (RAW_IS_IDLE && !gui_menu_shown())
@@ -3170,9 +3148,7 @@ void hack_liveview(int unhack)
             if (!unhack) /* hack */
             {
                 WillSuspendAeWbTask = 1; // we are going to suspend AeWb task (check code around shutter_blanking_idle in crop_rec.c)
-#ifndef CONFIG_EOSM
                 wait_lv_frames(1);
-#endif
 
                 if (small_hacks == 2)
                 {
@@ -4618,21 +4594,6 @@ void raw_video_rec_task(uint32_t thread)
         /* disable Canon's powersaving (30 min in LiveView) */
         powersave_prohibit();
 
-#ifdef CONFIG_EOSM
-        if (!raw_params_ready_for_rec())
-        {
-            raw_set_dirty();
-            if (!raw_update_params_now())
-            {
-                wait_lv_frames(1);
-                if (!raw_update_params())
-                {
-                    NotifyBox(5000, "Raw detect error");
-                    goto cleanup;
-                }
-            }
-        }
-#else
         /* wait for two frames to be sure everything is refreshed */
         wait_lv_frames(2);
         
@@ -4643,25 +4604,11 @@ void raw_video_rec_task(uint32_t thread)
             NotifyBox(5000, "Raw detect error");
             goto cleanup;
         }
-#endif
 
         take_semaphore(settings_sem, 0);
-#ifdef CONFIG_EOSM
-        if (!shoot_mem_suite)
-            realloc_buffers();
-        else
-        {
-            update_resolution_params();
-            if (setup_buffers() < 2)
-                mlv_rec_warm_buffers();
-        }
-        if (BPP != 14 || raw_info.bits_per_pixel != 14)
-            setup_bit_depth();
-#else
         update_resolution_params();
         setup_buffers();
         setup_bit_depth();
-#endif
         give_semaphore(settings_sem);
 
         if (!raw_rec_start_ready())
@@ -4981,11 +4928,9 @@ abort_and_check_early_stop:
 
             if (!RECORDING_H264 && thread == 0)
             {
-#ifndef CONFIG_EOSM
                 /* faster writing speed that way */
                 PauseLiveView();
                 lv_paused_early = 1;
-#endif
             }
 
             if (last_block_size > 3)
@@ -5015,16 +4960,11 @@ abort_and_check_early_stop:
     mlv_rec_call_cbr(MLV_REC_EVENT_STOPPING, NULL);
 
     /* wait until the other tasks calm down */
-#ifdef CONFIG_EOSM
-    wait_lv_frames(0);
-#else
     wait_lv_frames(2);
-#endif
 
     /* signal end of recording to the compression task */
     msg_queue_post(compress_mq, INT_MIN);
     
-#ifndef CONFIG_EOSM
     if (cam_eos_m && !lv_paused_early && !RECORDING_H264 && thread == 0)
     {
         /* Normal stop on the EOS M: keep the "recording" state on until the
@@ -5036,10 +4976,8 @@ abort_and_check_early_stop:
         lv_rec_state_deferred = 1;
     }
     else
-#endif
     set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING);
 
-#ifndef CONFIG_EOSM
     if (!RECORDING_H264 && thread == 0)
     {
         if (cam_eos_m && !lv_paused_early)
@@ -5060,7 +4998,6 @@ abort_and_check_early_stop:
         /* PauseLiveView breaks UI locks - why? */
         gui_uilock(UILOCK_EVERYTHING);
     }
-#endif
     
     /* write all queued blocks, if any */
     uint32_t msg_count = 0;
@@ -5154,7 +5091,6 @@ abort_and_check_early_stop:
     }
 
 cleanup:
-#ifndef CONFIG_EOSM
     if (lv_pause_deferred)
     {
         /* everything is written: do the pause that normally comes first */
@@ -5167,7 +5103,6 @@ cleanup:
         PauseLiveView();
         gui_uilock(UILOCK_EVERYTHING);
     }
-#endif
     if (f) finish_chunk(f, thread);
     if (!written_total[thread])
     {
@@ -5189,33 +5124,10 @@ cleanup:
     
     if (thread == 0) /* Only do this part of cleanup on main thread */
     {
-#ifdef CONFIG_EOSM
-        hist_invalidate_r2ev_cache();
-        preview_dirty = 0;
-        raw_set_dirty();
-        if (!raw_update_params_now())
-        {
-            wait_lv_frames(1);
-            raw_update_params();
-        }
-#endif
 
         take_semaphore(settings_sem, 0);
-#ifdef CONFIG_EOSM
-        if (!use_h264_proxy())
-        {
-            /* keep Canon memory suites allocated for fast record restart */
-            reset_buffer_slots();
-            eosm_slot_rewarm_pending = 1;
-        }
-        else
-            free_buffers();
-        if (raw_info.bits_per_pixel != 14)
-            restore_bit_depth();
-#else
         free_buffers();
         restore_bit_depth();
-#endif
         give_semaphore(settings_sem);
 
         /* everything saved, we can unlock the buttons */
@@ -5240,13 +5152,10 @@ cleanup:
             printf("H.264 stopped.\n");
         }
 
-#ifndef CONFIG_EOSM
         ResumeLiveView();
-#endif
 
         if (crop_rec_is_enabled())
         {
-#ifndef CONFIG_EOSM
             if (cam_eos_m)
             {
                 /* Used to bounce the zoom here (x5 -> x1 -> x5) every time,
@@ -5256,18 +5165,15 @@ cleanup:
                 if (lv_dispsize == 5)
                     crop_rec_request_lv_check();
             }
-#endif
         }
 
         raw_recording_state = RAW_IDLE;
 
-#ifndef CONFIG_EOSM
         /* Live View is coming back at x5: keep Canon's overlay (its x5 box and arrows) off while
          * it settles, as after closing a menu.  It flashed between the stop and the preview. */
         if (cam_eos_m && lv)
             idle_kill_flicker_after_menu();
         redraw();
-#endif
 
         mlv_rec_call_cbr(MLV_REC_EVENT_STOPPED, NULL);
     }
@@ -5785,9 +5691,7 @@ void mlv_lite_info_framing_toggle(void)
     slim_info_framing_active = !slim_info_framing_active;
     if (!slim_info_framing_active && preview_dirty)
     {
-#ifndef CONFIG_EOSM
         raw_invalidate_lv_calibration();
-#endif
         preview_dirty = 0;
     }
     redraw();
@@ -5905,12 +5809,8 @@ unsigned int raw_rec_update_preview(unsigned int ctx)
         int enabled = raw_rec_should_preview();
         if (!enabled && preview_dirty)
         {
-#ifdef CONFIG_EOSM
-            preview_dirty = 0;
-#else
             raw_invalidate_lv_calibration();
             preview_dirty = 0;
-#endif
         }
         return enabled;
     }

@@ -261,11 +261,6 @@ static void set_zoom(int zoom)
     prop_request_change_wait(PROP_LV_DISPSIZE, &zoom, 4, 1000);
 }
 
-#ifdef CONFIG_EOSM
-/* AF changes rebuild Canon's Live View pipeline just like a zoom or menu
- * return.  Keep that rebuild inside the same transition controller. */
-static void eosm_lv_guard_request(void);
-#endif
 int crop_rec_lv_transition_diag(char *buffer, int size);
 
 /* faster version than the one from ML core */
@@ -275,9 +270,6 @@ static void set_lv_af_mode(int lv_af_mode)
     if (RECORDING) return;
     if (lv_af_mode > 3 && lv_af_mode != 0) lv_af_mode = 1;
     prop_request_change(PROP_LIVE_VIEW_AF_SYSTEM, &lv_af_mode, 4);
-#ifdef CONFIG_EOSM
-    eosm_lv_guard_request();
-#endif
 }
 
 //Photo mode
@@ -3526,12 +3518,6 @@ void CheckPreviewRegsValuesAndForce()
     if (PathDriveMode->zoom != 5) return;
     if (Preview_Control_Basic) return;
 
-#ifdef CONFIG_EOSM
-    /* EOS M: engio hooks already patch preview; forcing registers here fights Canon
-     * and stalls the whole UI (laggy audio meters, menu won't open). Recovery uses
-     * normal x5 zoom path instead. */
-    return;
-#endif
 
     if (is_EOSM) REG_C0F38024_Val = ((RAW_V - 1) << 16)  + RAW_H - 0x11;
 
@@ -4396,78 +4382,6 @@ static void FAST PATH_SelectPathDriveMode_hook(uint32_t* regs, uint32_t* stack, 
 
 static int patch_active = 0;
 
-#ifdef CONFIG_EOSM
-/* EOS M Live View is rebuilt asynchronously after boot, Canon-menu return,
- * record-stop and zoom changes.  Keep the crop hooks quiet until the base
- * x5 pipeline has delivered stable RAW dimensions, then apply once. */
-#define EOSM_LV_GUARD_SETTLE_MS 350
-#define EOSM_LV_GUARD_QUIET_MS 120
-#define EOSM_LV_GUARD_STABLE_FRAMES 3
-#define EOSM_LV_GUARD_MAX_RECOVERIES 2
-#define EOSM_LV_GUARD_CONTENT_SAMPLES 3
-static volatile int eosm_lv_guard_pending = 1;
-static volatile int eosm_lv_guard_busy = 0;
-
-static int eosm_lv_guard_started;
-static int eosm_lv_guard_state;
-static int eosm_lv_guard_stable_frames;
-static int eosm_lv_guard_width;
-static int eosm_lv_guard_height;
-static int eosm_lv_guard_pitch;
-static uintptr_t eosm_lv_guard_raw_buffer;
-static uint32_t eosm_lv_guard_display_buffer;
-static int eosm_lv_guard_quiet_since;
-static int eosm_lv_guard_retries;
-static int eosm_lv_guard_internal_zoom;
-static int eosm_lv_guard_content_dark_frames;
-static int eosm_lv_guard_content_retries;
-static int eosm_lv_guard_route_retries;
-
-enum eosm_lv_guard_state
-{
-    EOSM_LV_GUARD_WAIT = 0,
-    EOSM_LV_GUARD_APPLY_X1,
-    EOSM_LV_GUARD_APPLY_X5,
-    EOSM_LV_GUARD_VALIDATE,
-    EOSM_LV_GUARD_CONTENT,
-    EOSM_LV_GUARD_ROUTE,
-    EOSM_LV_GUARD_RECOVER_X1,
-    EOSM_LV_GUARD_RECOVER_X5,
-};
-
-/* Exported to the core touch router: do not accept a new control gesture
- * while Canon is rebuilding the sensor/display path. */
-__attribute__((used, noinline))
-int crop_rec_lv_transition_busy(void)
-{
-    return eosm_lv_guard_busy;
-}
-
-static void eosm_lv_guard_request(void)
-{
-    eosm_lv_guard_pending = 1;
-    eosm_lv_guard_busy = 1;
-    eosm_lv_guard_started = 0;
-    eosm_lv_guard_state = EOSM_LV_GUARD_WAIT;
-    eosm_lv_guard_stable_frames = 0;
-    eosm_lv_guard_width = 0;
-    eosm_lv_guard_height = 0;
-    eosm_lv_guard_pitch = 0;
-    eosm_lv_guard_raw_buffer = 0;
-    eosm_lv_guard_display_buffer = 0;
-    eosm_lv_guard_quiet_since = 0;
-    eosm_lv_guard_retries = 0;
-    eosm_lv_guard_content_dark_frames = 0;
-    eosm_lv_guard_content_retries = 0;
-    eosm_lv_guard_route_retries = 0;
-}
-
-static void eosm_lv_guard_set_zoom(int zoom)
-{
-    eosm_lv_guard_internal_zoom = 1;
-    set_zoom(zoom);
-}
-#else
 int crop_rec_lv_transition_busy(void) { return 0; }
 
 /* Diagnostics for ML/LOGS/LVRECOV.LOG (written by mlv_lite when the returned signature changes,
@@ -4497,8 +4411,6 @@ int crop_rec_lv_transition_diag(char *buffer, int size)
            (((int)CROP_PRESET_MENU & 15) << 10) | (((int)crop_preset_1x1_res & 15) << 14) |
            ((patch_active & 1) << 18);
 }
-static void eosm_lv_guard_request(void) {}
-#endif
 
 static void install_patches()
 {
@@ -4635,19 +4547,12 @@ static void update_patch()
 PROP_HANDLER(PROP_LV_ACTION)
 {
     update_patch();
-    eosm_lv_guard_request();
 }
 
 /* also try when switching zoom modes */
 PROP_HANDLER(PROP_LV_DISPSIZE)
 {
     update_patch();
-#ifdef CONFIG_EOSM
-    if (eosm_lv_guard_internal_zoom)
-        eosm_lv_guard_internal_zoom = 0;
-    else
-#endif
-        eosm_lv_guard_request();
 }
 
 /* forward reference */
@@ -7548,381 +7453,6 @@ int check_if_settings_changed()
     return 0;
 }
 
-#ifdef CONFIG_EOSM
-static int crop_rec_lv_dirty = 1;
-
-static int eosm_lv_guard_pipeline_ready(void)
-{
-    uint32_t display_buffer;
-
-    if (!liveview_display_idle() || !CROP_PRESET_MENU || !patch_active)
-        return 0;
-
-    /* All EOS M movie crop presets use x5 for their stable preview path. */
-    if (!is_movie_mode() || lv_dispsize != 5 || PathDriveMode->zoom != 5)
-        return 0;
-
-    /* Dimensions alone are not enough: early boot may still expose the
-     * previous RAW geometry while Canon is replacing the actual buffers. */
-    display_buffer = YUV422_LV_BUFFER_DISPLAY_ADDR;
-    if (raw_info.width <= 0 || raw_info.height <= 0 || raw_info.pitch <= 0 ||
-        !raw_info.buffer || !display_buffer)
-        return 0;
-
-    if (raw_info.width == eosm_lv_guard_width &&
-        raw_info.height == eosm_lv_guard_height &&
-        raw_info.pitch == eosm_lv_guard_pitch &&
-        (uintptr_t)raw_info.buffer == eosm_lv_guard_raw_buffer &&
-        display_buffer == eosm_lv_guard_display_buffer)
-        eosm_lv_guard_stable_frames++;
-    else
-    {
-        eosm_lv_guard_width = raw_info.width;
-        eosm_lv_guard_height = raw_info.height;
-        eosm_lv_guard_pitch = raw_info.pitch;
-        eosm_lv_guard_raw_buffer = (uintptr_t)raw_info.buffer;
-        eosm_lv_guard_display_buffer = display_buffer;
-        eosm_lv_guard_stable_frames = 1;
-        eosm_lv_guard_quiet_since = 0;
-    }
-
-    if (eosm_lv_guard_stable_frames < EOSM_LV_GUARD_STABLE_FRAMES)
-        return 0;
-
-    /* Canon often performs one final asynchronous write after raw geometry
-     * becomes valid. Require a quiet buffer window before Crop Rec owns x5. */
-    if (!eosm_lv_guard_quiet_since)
-        eosm_lv_guard_quiet_since = get_ms_clock();
-
-    return get_ms_clock() - eosm_lv_guard_quiet_since >= EOSM_LV_GUARD_QUIET_MS;
-}
-
-/* The buffer can be stable while Canon is still exposing the previous movie
- * layout (for example 2520x1080 at 29.97 fps before a 1x3 preset arrives).
- * Do not hand that transitional layout to the UI or recorder as a valid crop
- * frame.  The EOS M RAW buffer includes a small sensor margin around the
- * selected output, hence the deliberately narrow positive allowance. */
-static int eosm_lv_guard_selected_geometry_ready(void)
-{
-    int expected_w, expected_h;
-
-    /* Full-resolution LV is a separate 3 fps path, not a movie crop layout. */
-    if (slim_mode_ui == 3 ||
-        (CROP_PRESET_MENU == CROP_PRESET_1X1 && crop_preset_1x1_res_menu == 5))
-        return 1;
-
-    slim_crop_expected_res(&expected_w, &expected_h);
-    if (expected_w <= 0 || expected_h <= 0)
-        return 0;
-
-    return raw_info.width  >= expected_w && raw_info.width  <= expected_w + 128 &&
-           raw_info.height >= expected_h && raw_info.height <= expected_h + 64;
-}
-
-/* A valid RAW geometry does not guarantee that Canon restored the visible
- * YUV path. Sample a sparse center grid from the displayed UYVY buffer: this
- * is intentionally tiny and read-only, so it cannot disturb EDMAC or RAW
- * recording. Return false only for a uniformly video-black screen. */
-static int eosm_lv_guard_display_luma_max(void)
-{
-    const uint8_t *vram;
-    int x, y;
-    int luma_max = 0;
-    int width = vram_lv.width;
-    int height = vram_lv.height;
-    int pitch = vram_lv.pitch;
-    static const uint8_t x_pos[] = { 2, 4, 6, 8 };
-    static const uint8_t y_pos[] = { 3, 5, 7 };
-
-    if (!YUV422_LV_BUFFER_DISPLAY_ADDR || width < 64 || height < 64 ||
-        pitch < width * 2)
-        return 255; /* unavailable data is handled by the geometry guard */
-
-    vram = (const uint8_t *)UNCACHEABLE(YUV422_LV_BUFFER_DISPLAY_ADDR);
-    for (y = 0; y < COUNT(y_pos); y++)
-    {
-        int py = height * y_pos[y] / 10;
-        for (x = 0; x < COUNT(x_pos); x++)
-        {
-            int px = width * x_pos[x] / 10;
-            /* UYVY: luma is the second byte of each two-byte pixel. */
-            luma_max = MAX(luma_max, vram[py * pitch + px * 2 + 1]);
-        }
-    }
-
-    return luma_max;
-}
-
-static int eosm_lv_guard_display_has_content(void)
-{
-    return eosm_lv_guard_display_luma_max() > 20;
-}
-
-/* These are the display-route values already supplied by the Crop Rec ENGIO
- * hook. Check only the final scaler/buffer-format registers; sensor timing,
- * RAW geometry and EDMAC routing are deliberately outside this recovery. */
-static int eosm_lv_guard_display_route_ready(void)
-{
-    if (!Preview_Control || !YUV_LV_Buf)
-        return 1;
-
-    return shamem_read(0xC0F11B8C) == YUV_HD_S_H &&
-           shamem_read(0xC0F11BCC) == YUV_HD_S_V &&
-           shamem_read(0xC0F11BC8) == YUV_HD_S_V_E &&
-           shamem_read(0xC0F11ACC) == YUV_LV_S_V &&
-           shamem_read(0xC0F04210) == YUV_LV_Buf;
-}
-
-static void eosm_lv_guard_reapply_display_route(void)
-{
-    EngDrvOutLV(0xC0F11B8C, YUV_HD_S_H);
-    EngDrvOutLV(0xC0F11BCC, YUV_HD_S_V);
-    EngDrvOutLV(0xC0F11BC8, YUV_HD_S_V_E);
-    EngDrvOutLV(0xC0F11ACC, YUV_LV_S_V);
-    EngDrvOutLV(0xC0F04210, YUV_LV_Buf);
-}
-
-/* Exported for LVRECOV.LOG. The signature changes only when the transition
- * controller changes state, so the recorder log stays event-only. */
-__attribute__((used, noinline))
-int crop_rec_lv_transition_diag(char *buffer, int size)
-{
-    int luma = eosm_lv_guard_display_luma_max();
-    int route_ok = eosm_lv_guard_display_route_ready();
-    int signature = (eosm_lv_guard_pending ? 1 : 0) |
-        (eosm_lv_guard_busy ? 2 : 0) |
-        (eosm_lv_guard_state << 2) |
-        (eosm_lv_guard_content_dark_frames << 6) |
-        (eosm_lv_guard_content_retries << 10) |
-        (eosm_lv_guard_route_retries << 12) |
-        (route_ok ? 1 << 14 : 0);
-
-    if (buffer && size > 0)
-        snprintf(buffer, size,
-            "guard=%d/%d/%d luma=%d dark=%d contentfix=%d route=%d routefix=%d",
-            eosm_lv_guard_pending, eosm_lv_guard_busy, eosm_lv_guard_state,
-            luma, eosm_lv_guard_content_dark_frames,
-            eosm_lv_guard_content_retries, route_ok, eosm_lv_guard_route_retries);
-
-    return signature;
-}
-
-static void eosm_lv_guard_clear(void)
-{
-    eosm_lv_guard_pending = 0;
-    eosm_lv_guard_busy = 0;
-    crop_rec_lv_dirty = 0;
-    settings_changed = 0;
-}
-
-static int eosm_lv_guard_step(int menu_shown, int mlv_busy)
-{
-    int now;
-
-    if (!eosm_lv_guard_pending)
-        return 0;
-
-    if (!CROP_PRESET_MENU || !is_movie_mode())
-    {
-        eosm_lv_guard_pending = 0;
-        eosm_lv_guard_busy = 0;
-        return 0;
-    }
-
-    if (!lv || menu_shown || RECORDING_RAW || mlv_busy)
-        return 1;
-
-    /* x10 is Canon's focusing view, not the custom x5 preview.  Do not hold
-     * the guard open there; exiting x10 requests a fresh normal transition. */
-    if (lv_dispsize == 10)
-    {
-        eosm_lv_guard_pending = 0;
-        eosm_lv_guard_busy = 0;
-        return 0;
-    }
-
-    now = get_ms_clock();
-    if (!eosm_lv_guard_started)
-        eosm_lv_guard_started = now;
-
-    eosm_lv_guard_busy = 1;
-
-    switch (eosm_lv_guard_state)
-    {
-        case EOSM_LV_GUARD_WAIT:
-            /* Give Canon most of the 0.5-second window, then require three
-             * matching RAW frames before touching the custom preview regs. */
-            if (now - eosm_lv_guard_started < EOSM_LV_GUARD_SETTLE_MS)
-                return 1;
-            /* Canon often returns to x1 after boot or a Canon menu.  Restore
-             * the crop module's normal x5 preview before validating frames. */
-            if (lv_dispsize == 1)
-            {
-                eosm_lv_guard_set_zoom(5);
-                eosm_lv_guard_stable_frames = 0;
-                eosm_lv_guard_quiet_since = 0;
-                return 1;
-            }
-            if (!eosm_lv_guard_pipeline_ready())
-                return 1;
-
-            /* Always rebuild x5 in a controlled way. This makes menu exits,
-             * record-stop and boot use exactly the same known-good path,
-             * instead of trusting whatever preview state Canon left behind. */
-            eosm_lv_guard_set_zoom(1);
-            eosm_lv_guard_state = EOSM_LV_GUARD_APPLY_X1;
-            eosm_lv_guard_started = now;
-            eosm_lv_guard_stable_frames = 0;
-            eosm_lv_guard_quiet_since = 0;
-            return 1;
-
-        case EOSM_LV_GUARD_APPLY_X1:
-            if (lv_dispsize != 1)
-                return 1;
-            if (now - eosm_lv_guard_started < 80)
-                return 1;
-            eosm_lv_guard_set_zoom(5);
-            eosm_lv_guard_state = EOSM_LV_GUARD_APPLY_X5;
-            eosm_lv_guard_started = now;
-            eosm_lv_guard_stable_frames = 0;
-            eosm_lv_guard_quiet_since = 0;
-            return 1;
-
-        case EOSM_LV_GUARD_APPLY_X5:
-            if (now - eosm_lv_guard_started < EOSM_LV_GUARD_SETTLE_MS ||
-                !eosm_lv_guard_pipeline_ready())
-                return 1;
-            eosm_lv_guard_state = EOSM_LV_GUARD_VALIDATE;
-            eosm_lv_guard_started = now;
-            return 1;
-
-        case EOSM_LV_GUARD_VALIDATE:
-            /* Verify x5 remains quiet after Canon has had time to consume the
-             * final zoom request. A quiet buffer alone is not enough: Canon
-             * may still be serving the old preset's geometry here. */
-            if (!eosm_lv_guard_pipeline_ready() ||
-                now - eosm_lv_guard_started < EOSM_LV_GUARD_QUIET_MS)
-                return 1;
-            if (eosm_lv_guard_selected_geometry_ready() &&
-                !crop_rec_needs_lv_refresh())
-            {
-                /* Geometry is correct. Confirm the LCD path has delivered a
-                 * real frame before releasing the transition controller. */
-                eosm_lv_guard_state = EOSM_LV_GUARD_CONTENT;
-                eosm_lv_guard_started = now;
-                eosm_lv_guard_content_dark_frames = 0;
-                return 1;
-            }
-
-            /* Rebuild the selected x5 path again when Canon retained a stable
-             * but wrong geometry. This is the automatic equivalent of the
-             * manual zoom-out/zoom-in recovery, without ever exposing the
-             * temporary resolution as a yellow exclamation mark. */
-            if (eosm_lv_guard_retries >= EOSM_LV_GUARD_MAX_RECOVERIES)
-            {
-                /* Keep waiting for Canon instead of declaring the wrong preset
-                 * ready. A later LV property update restarts this guard. */
-                eosm_lv_guard_state = EOSM_LV_GUARD_WAIT;
-                eosm_lv_guard_started = now;
-                eosm_lv_guard_stable_frames = 0;
-                eosm_lv_guard_quiet_since = 0;
-                eosm_lv_guard_retries = 0;
-                return 1;
-            }
-
-            /* A failed validation gets a controlled x1 -> x5 rebuild.
-             * Do not use x10: it is a focus-only Canon path. */
-            eosm_lv_guard_set_zoom(1);
-            eosm_lv_guard_state = EOSM_LV_GUARD_RECOVER_X1;
-            eosm_lv_guard_started = now;
-            eosm_lv_guard_stable_frames = 0;
-            eosm_lv_guard_quiet_since = 0;
-            eosm_lv_guard_retries++;
-            return 1;
-
-        case EOSM_LV_GUARD_CONTENT:
-            if (now - eosm_lv_guard_started < EOSM_LV_GUARD_QUIET_MS)
-                return 1;
-
-            if (eosm_lv_guard_display_has_content())
-            {
-                eosm_lv_guard_state = EOSM_LV_GUARD_ROUTE;
-                eosm_lv_guard_started = now;
-                return 1;
-            }
-
-            /* A genuine dark scene is possible. Require consecutive samples,
-             * then make only one extra recovery attempt and accept a persistently
-             * black scene afterward rather than trapping the user in a loop. */
-            if (++eosm_lv_guard_content_dark_frames < EOSM_LV_GUARD_CONTENT_SAMPLES)
-                return 1;
-
-            if (eosm_lv_guard_content_retries++ == 0)
-            {
-                eosm_lv_guard_set_zoom(1);
-                eosm_lv_guard_state = EOSM_LV_GUARD_RECOVER_X1;
-                eosm_lv_guard_started = now;
-                eosm_lv_guard_stable_frames = 0;
-                eosm_lv_guard_quiet_since = 0;
-                eosm_lv_guard_retries++;
-                return 1;
-            }
-
-            eosm_lv_guard_clear();
-            return 0;
-
-        case EOSM_LV_GUARD_ROUTE:
-            if (now - eosm_lv_guard_started < EOSM_LV_GUARD_QUIET_MS)
-                return 1;
-
-            if (eosm_lv_guard_display_route_ready())
-            {
-                eosm_lv_guard_clear();
-                return 0;
-            }
-
-            /* Canon may overwrite its final display-route values after the
-             * frame itself is ready. Restore only the five existing Crop Rec
-             * route values once, then leave Canon in control if it disagrees. */
-            if (eosm_lv_guard_route_retries++ == 0)
-            {
-                eosm_lv_guard_reapply_display_route();
-                eosm_lv_guard_started = now;
-                return 1;
-            }
-
-            eosm_lv_guard_clear();
-            return 0;
-
-        case EOSM_LV_GUARD_RECOVER_X1:
-            if (lv_dispsize != 1)
-            {
-                /* Canon has not acknowledged x1 yet; keep waiting, but do
-                 * not issue more property writes into the same transition. */
-                return 1;
-            }
-            if (now - eosm_lv_guard_started < 80)
-                return 1;
-            eosm_lv_guard_set_zoom(5);
-            eosm_lv_guard_state = EOSM_LV_GUARD_RECOVER_X5;
-            eosm_lv_guard_started = now;
-            eosm_lv_guard_stable_frames = 0;
-            eosm_lv_guard_quiet_since = 0;
-            return 1;
-
-        case EOSM_LV_GUARD_RECOVER_X5:
-            if (now - eosm_lv_guard_started < EOSM_LV_GUARD_SETTLE_MS ||
-                !eosm_lv_guard_pipeline_ready())
-                return 1;
-            eosm_lv_guard_state = EOSM_LV_GUARD_VALIDATE;
-            eosm_lv_guard_started = now;
-            return 1;
-    }
-
-    eosm_lv_guard_request();
-    return 1;
-}
-#endif
 
 /* ------------------------------------------------------------------------
  * Record-stop Live View check
@@ -8673,9 +8203,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
      * Canon's shutdown: the camera sometimes hung on the sensor cleaning screen). */
     if (ml_shutdown_requested || sensor_cleaning)
     {
-#ifdef CONFIG_EOSM
-        eosm_lv_guard_busy = 0;     /* nothing will finish the guard now: do not hold any input */
-#endif
         /* give Canon back its own preview centring / clearing values before it tears the display
          * down (over HDMI they are display buffer offsets; the power-off hang was seen with them on) */
         if (Center_Preview_ON)
@@ -8749,21 +8276,10 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         submenu = 0;
     }
 #endif
-#ifdef CONFIG_EOSM
-    /* crop_rec_lv_dirty is module-level; also checked at startup */
-#else
     /* also check at startup */
     static int lv_dirty = 1;
-#endif
 
-#ifdef CONFIG_EOSM
-    int mlv_busy = mlv_raw_rec_busy();
-    static int eosm_lv_was_active = 0;
-    static int eosm_recording_was_active = 0;
-    static int eosm_display_mode = -1;
-#else
     int mlv_busy = 0;
-#endif
 
     int menu_shown = gui_menu_shown();
 
@@ -8797,31 +8313,10 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         if (slim_lv_fresh && get_ms_clock() - slim_lv_back_ms > 3000)
             slim_lv_fresh = 0;
     }
-#ifdef CONFIG_EOSM
-    /* Cover every path back into Movie Live View, including Canon menus
-     * (which may not set gui_menu_shown), recording stop and boot. */
-    if ((lv && !eosm_lv_was_active) ||
-        (eosm_recording_was_active && !RECORDING) ||
-        (eosm_display_mode != -1 && eosm_display_mode != lv_disp_mode))
-        eosm_lv_guard_request();
-    eosm_lv_was_active = lv;
-    eosm_recording_was_active = RECORDING;
-    eosm_display_mode = lv_disp_mode;
-
-    static int crop_rec_menu_was_shown = 0;
-    if (lv && menu_shown)
-        crop_rec_menu_was_shown = 1;
-    else if (crop_rec_menu_was_shown && lv && !menu_shown)
-    {
-        crop_rec_lv_dirty = 1;
-        crop_rec_menu_was_shown = 0;
-    }
-#else
     if (lv && menu_shown)
     {
         lv_dirty = 1;
     }
-#endif
 
     /* Canon resumes Live View in steps (x5, x1, x5 with arrows) after any menu that changed the
      * film format, even when no register refresh is needed.  Remember that, to cover it below. */
@@ -8849,7 +8344,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         return CBR_RET_CONTINUE;
     }
 
-#ifndef CONFIG_EOSM
     /* Preset never applied (yellow "1:1", Canon's 29.97 picture; V9 test, LVRECOV.LOG: patch=0
      * for a whole minute after power-on).  The preset is installed from the Live View start and
      * zoom events; when this module loads a little late, Canon has already sent both, and the
@@ -8927,30 +8421,17 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             }
         }
     }
-#endif
 
-#ifdef CONFIG_EOSM
-    if (eosm_lv_guard_step(menu_shown, mlv_busy))
-        return CBR_RET_CONTINUE;
-#endif
     
     /* check if any of our settings are changed */
     /* for EOS M */
     if (check_if_settings_changed())
     {
-#ifdef CONFIG_EOSM
-        crop_rec_lv_dirty = 1;
-#else
         lv_dirty = 1;
-#endif
         settings_changed = 1;
     }
 
-#ifdef CONFIG_EOSM
-    if (crop_rec_lv_dirty)
-#else
     if (lv_dirty)
-#endif
     {
         int needs_refresh = crop_rec_needs_lv_refresh();
         /* do we need to refresh LiveView? */
@@ -8958,10 +8439,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
             {
                 /* let's check this once again, just in case */
                 /* (possible race condition that would result in unnecessary refresh) */
-#ifdef CONFIG_EOSM
-                /* CheckPreviewRegsValuesAndForce is intentionally a no-op
-                 * on EOS M, so avoid an unnecessary delayed polling wait. */
-#else
                 slim_film_cover_pending = 0;    /* this refresh covers it */
                 idle_kill_flicker_after_menu();
                 slim_cover_start();     /* hide the refresh steps (see slim_cover_hold_and_release) */
@@ -9019,17 +8496,11 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 }
                 idle_kill_flicker_after_menu();     /* Canon settles after the zoom steps: hold again */
                 slim_cover_hold_and_release(SLIM_COVER_HOLD_MS);
-#endif
             }
-#ifdef CONFIG_EOSM
-        crop_rec_lv_dirty = 0;
-#else
         lv_dirty = 0;
-#endif
         settings_changed = 0;
     }
 
-#ifndef CONFIG_EOSM
     if (slim_film_cover_pending)
     {
         /* film format changed but no refresh was needed: still hide Canon's own resume steps */
@@ -9038,7 +8509,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         slim_cover_start();
         slim_cover_hold_and_release(SLIM_FILM_COVER_MS);
     }
-#endif
 
 
 
@@ -9109,7 +8579,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         }
 
         /* while idle, check our preview resgisters, force the new values if not set yet */
-#ifndef CONFIG_EOSM
         if (!lv_dirty && !crop_rec_needs_lv_refresh() && CROP_PRESET_MENU && !RECORDING && lv_dispsize == 5 && PathDriveMode->zoom == 5)
         {
             if (Preview_Control && !Preview_Control_Basic) // presets with basic preview don't need it
@@ -9117,7 +8586,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 CheckPreviewRegsValuesAndForce();
             }
         }
-#endif
 
         /* FILM standard: the first boot (new build installed, settings wiped or clock reset, see
          * shutter_init_build) starts at a 172 degree shutter, a moment after Live View has settled.
@@ -9353,19 +8821,6 @@ static unsigned int crop_rec_keypress_cbr(unsigned int key)
 {
     extern int kill_canon_gui_mode;
 
-#ifdef CONFIG_EOSM
-    /* The transition controller owns Live View until its post-x5 validation
-     * passes. Swallow only controls that can alter preview state; REC and
-     * MENU remain available for normal camera safety and escape behavior. */
-    if (eosm_lv_guard_busy && lv && !RECORDING &&
-        (key == MODULE_KEY_TOUCH_1_FINGER ||
-         key == MODULE_KEY_PRESS_SET ||
-         key == MODULE_KEY_PRESS_UP || key == MODULE_KEY_PRESS_DOWN ||
-         key == MODULE_KEY_PRESS_LEFT || key == MODULE_KEY_PRESS_RIGHT ||
-         key == MODULE_KEY_WHEEL_LEFT || key == MODULE_KEY_WHEEL_RIGHT ||
-         key == MODULE_KEY_INFO))
-        return 0;
-#endif
 
     /* Close the touch editor at the REC press itself, before the asynchronous
      * RAW/H.264 recording state flag changes.  gui-common blocks every touch
