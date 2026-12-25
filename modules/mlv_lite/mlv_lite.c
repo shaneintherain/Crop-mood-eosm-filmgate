@@ -2788,6 +2788,7 @@ void show_recording_status()
     }
 }
 
+static void lvrecov_log_state(void);
 static void stop_ev_flush(void);
 
 static REQUIRES(ShootTask) EXCLUDES(settings_sem)

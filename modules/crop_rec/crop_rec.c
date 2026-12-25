@@ -8312,7 +8312,7 @@ static void slim_zoom_x5(int * fresh)
  * FG_STOP_COVER 0 (build A) only logs the steps.  Safety: the cover task stops by itself after
  * SLIM_COVER_MAX_MS (4 s), and the check releases it even when it gives up. */
 #ifndef FG_STOP_COVER
-#define FG_STOP_COVER 1
+#define FG_STOP_COVER 0
 #endif
 static volatile int stop_cover_up = 0;      /* the record-stop cover is up, the check lifts it */
 static volatile int stop_watch = 0;         /* a stop sequence is running: log Live View on / off */
