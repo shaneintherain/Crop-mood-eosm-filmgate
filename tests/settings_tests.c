@@ -77,12 +77,13 @@ int main(void)
         crop_settings_load();
         CHECK(INFO_button == info_map[i].new_info, "v0 INFO %s: %d -> %d, expected %d", info_map[i].what, info_map[i].old_info, INFO_button, info_map[i].new_info);
     }
-    /* --- SET: the new monitoring choices stay; the values other cameras used (3-8) -> x10 zoom --- */
+    /* --- SET: the monitoring choices stay; the values other cameras used (3-8) and the removed
+     * Focus Boxes (9, 10) -> x10 zoom --- */
     for (int v = 1; v <= 13; v++)
     {
         reset_defaults(); crop_settings_ver = CROP_SETTINGS_VERSION; SET_button = v;
         crop_settings_load();
-        int expect = (v >= 3 && v <= 8) ? 1 : v;
+        int expect = (v >= 3 && v <= 10) ? 1 : v;
         CHECK(SET_button == expect, "SET %d -> %d, expected %d", v, SET_button, expect);
     }
 
@@ -132,7 +133,7 @@ int main(void)
     {
         reset_defaults(); crop_settings_ver = CROP_SETTINGS_VERSION; INFO_button = v; Shutter_rec = 1;
         crop_settings_load();
-        int expect = (v == 1 || v == 2 || v == 6 || v == 9 || v == 10 || v == 11) ? v : 6;
+        int expect = (v == 1 || v == 2 || v == 6 || v == 11) ? v : 6;   /* 9, 10: Focus Boxes, removed */
         CHECK(INFO_button == expect, "v%d INFO %d -> %d, expected %d", CROP_SETTINGS_VERSION, v, INFO_button, expect);
         CHECK(Shutter_rec == 1, "current Half-Shutter Record must stay on");
         int after = INFO_button;
