@@ -369,15 +369,15 @@ static int slim_handle_set_button(unsigned int key)
     if (!is_EOSM || key != MODULE_KEY_PRESS_SET)
         return 0;
 
-    /* V10: SET as a monitoring shortcut (9 White Boxes, 10 Green Boxes, 11 Spot Meter, 12 Histogram,
-     * 13 Waveform), on the movie Live View screen only */
-    if (SET_button >= 9 && SET_button <= 13)
+    /* V10: SET as a monitoring shortcut (11 Spot Meter, 12 Histogram, 13 Waveform), on the movie
+     * Live View screen only (9, 10 were the Focus Boxes: on a branch for V11) */
+    if (SET_button >= 11 && SET_button <= 13)
     {
         if (!lv || gui_menu_shown() || lv_disp_mode != 0)
             return 0;
         extern void monitoring_info_cycle(int tool);
-        static const int tool[] = { 3, 4, 5, 1, 2 };
-        monitoring_info_cycle(tool[SET_button - 9]);
+        static const int tool[] = { 5, 1, 2 };
+        monitoring_info_cycle(tool[SET_button - 11]);
         return 1;
     }
 
@@ -430,8 +430,8 @@ static void crop_rec_adjust_iso(int sign)
 }
 
 /* EOS M Settings → INFO Button:
- * 1=Histogram, 2=Waveform, 6=Quick Menu, 9=White Boxes, 10=Green Boxes, 11=Spot Meter
- * (0 OFF, 3 Zebras, 4 False Color, 5 Framing: removed).
+ * 1=Histogram, 2=Waveform, 6=Quick Menu, 11=Spot Meter
+ * (0 OFF, 3 Zebras, 4 False Color, 5 Framing, 9 / 10 Focus Boxes: removed).
  * Returns: 1 = handled (block Canon), -1 = pass to Canon, 0 = not our INFO mapping. */
 static int slim_handle_info_button(unsigned int key)
 {
@@ -473,12 +473,10 @@ static int slim_handle_info_button(unsigned int key)
             mlv_lite_info_framing_toggle();
             return 1;
 
-        case 9:  /* White Boxes: on / back to the Focus Assist before (core, see zebra.c) */
-        case 10: /* Green Boxes */
         case 11: /* Spot Meter: on / off */
         {
             extern void monitoring_info_cycle(int tool);
-            monitoring_info_cycle(INFO_button - 6);   /* 3, 4, 5 */
+            monitoring_info_cycle(5);
             return 1;
         }
 
@@ -5071,9 +5069,9 @@ static int slim_step_in_order(int value, const int * order, int n, int delta)
 }
 
 /* INFO: never OFF (V10: OFF let Canon's own INFO screens through).  Values: 1 Histogram, 2 Waveform,
- * 6 Quick Menu, 9 White Boxes, 10 Green Boxes, 11 Spot Meter; 0, 3-5 (Zebras, False Color, Framing),
- * 7, 8 are unused.  Menu order: */
-static const int slim_info_order[] = { 6, 9, 10, 1, 2, 11 };
+ * 6 Quick Menu, 11 Spot Meter; 0, 3-5 (Zebras, False Color, Framing), 7, 8 and 9, 10 (the Focus
+ * Boxes, on a branch for V11) are unused.  Menu order: */
+static const int slim_info_order[] = { 6, 1, 2, 11 };
 
 static int slim_info_value_ok(int v)
 {
@@ -5087,13 +5085,26 @@ static MENU_SELECT_FUNC(slim_info_button_select)
     INFO_button = slim_step_in_order(INFO_button, slim_info_order, COUNT(slim_info_order), delta);
 }
 
-/* SET: 1 x10 zoom, 2 Last settings, 9 White Boxes, 10 Green Boxes, 11 Spot Meter, 12 Histogram,
- * 13 Waveform (3-8 meant other things on other cameras and stay unused).  Menu order: */
-static const int slim_set_order[] = { 1, 2, 9, 10, 12, 13, 11 };
+/* SET: 1 x10 zoom, 2 Last settings, 11 Spot Meter, 12 Histogram, 13 Waveform (3-8 meant other
+ * things on other cameras and stay unused; 9, 10 were the Focus Boxes).  Menu order: */
+static const int slim_set_order[] = { 1, 2, 12, 13, 11 };
+
+static int slim_set_value_ok(int v)
+{
+    for (int k = 0; k < COUNT(slim_set_order); k++)
+        if (slim_set_order[k] == v) return 1;
+    return 0;
+}
 
 static MENU_SELECT_FUNC(slim_set_button_select)
 {
     SET_button = slim_step_in_order(SET_button, slim_set_order, COUNT(slim_set_order), delta);
+}
+
+static MENU_UPDATE_FUNC(slim_set_button_update)
+{
+    if (!slim_set_value_ok(SET_button))     /* a saved Focus Boxes shortcut: back to the default */
+        SET_button = 1;
 }
 
 static MENU_UPDATE_FUNC(slim_info_button_update)
@@ -5119,13 +5130,13 @@ static struct menu_entry slim_info_button_menu[] = {
         .priv      = &INFO_button,
         .max       = 11,
         .choices   = CHOICES("OFF", "Histogram", "Waveform", "Zebras", "False Color", "Framing", "Quick Menu",
-                             "-", "-", "White Boxes", "Green Boxes", "Spot Meter"),
+                             "-", "-", "-", "-", "Spot Meter"),
         .edit_mode = EM_INLINE_ADJUST,
         .select    = slim_info_button_select,
         .update    = slim_info_button_update,
         .icon_type = IT_DICE,
         .help      = "What INFO does on the movie Live View screen.",
-        .help2     = "Histogram / Waveform: ON, Large, OFF. Boxes / Spot Meter: ON, OFF.",
+        .help2     = "Histogram / Waveform: ON, Large, OFF. Spot Meter: ON, OFF.",
     },
     {
         .name      = "SET Button",
@@ -5133,9 +5144,10 @@ static struct menu_entry slim_info_button_menu[] = {
         .min       = 1,
         .max       = 13,
         .choices   = CHOICES("x10 Zoom", "Last Setting", "-", "-", "-", "-", "-", "-",
-                             "White Boxes", "Green Boxes", "Spot Meter", "Histogram", "Waveform"),
+                             "-", "-", "Spot Meter", "Histogram", "Waveform"),
         .edit_mode = EM_INLINE_ADJUST,
         .select    = slim_set_button_select,
+        .update    = slim_set_button_update,
         .icon_type = IT_DICE,
         .help      = "What SET does on the movie Live View screen.",
         .help2     = "Last Setting: opens the setting you changed last. Histogram / Waveform: ON, Large, OFF.",
@@ -8190,12 +8202,6 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         slim_frame_guide_menu[0].shidden = !slim_guide_any();
     }
 
-    /* V10 test 12: Focus Boxes are tuned for each kind of readout (zebra.c) */
-    {
-        extern int focus_boxes_family;
-        focus_boxes_family = (slim_mode_ui == 1 || CROP_PRESET_MENU == CROP_PRESET_1X3) ? 1
-                           : (slim_mode_ui == 0) ? 2 : 0;
-    }
     slim_photo_track();
 
     /* Powering down: Canon stops Live View and runs the sensor cleaning.  Do none of the Live View
@@ -9569,7 +9575,7 @@ static void crop_settings_load(void)
      * cameras used (3-8) -> x10 zoom.  Checked on every load. */
     if (!slim_info_value_ok(INFO_button))
         INFO_button = 6;
-    if (SET_button >= 3 && SET_button <= 8)
+    if (!slim_set_value_ok(SET_button))    /* 3-8: other cameras; 9, 10: the Focus Boxes (V10 tests) */
         SET_button = 1;
 
     /* FilmGate 1x3 Narrow: S16, 16mm Actual and 1" moved from the full-width 1x3 readout to the
