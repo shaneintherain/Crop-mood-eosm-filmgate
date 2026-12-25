@@ -2952,6 +2952,15 @@ void mlv_lite_set_small_hacks_more(void)
 
 static int WillSuspendAeWbTask = 0; // flag tells that we are going to suspend AeWb task
 
+/* V10 STOP-C: on a normal EOS M stop, skip the Live View pause / resume (its x1 step showed
+ * artifacts on the LCD and dropped the HDMI signal).  Only when this recording did not stop
+ * Canon's own tasks: Speed Boost Max suspends the AE/WB task and face detection, and only a
+ * Live View pause / resume brings those back, so those stops keep the pause / resume. */
+#ifndef FG_STOP_NO_PAUSE
+#define FG_STOP_NO_PAUSE 1
+#endif
+static int canon_tasks_stopped = 0;     /* hack_liveview stopped AE/WB or face detection this take */
+
 int AeWbTask_Disabled()
 {
     if (WillSuspendAeWbTask) return 1;
@@ -3182,6 +3191,7 @@ void hack_liveview(int unhack)
 
                 if (small_hacks == 2)
                 {
+                    canon_tasks_stopped = 1;
                     lvfaceEnd();
                     if (more_hacks == 1)
                     {
@@ -3203,6 +3213,7 @@ void hack_liveview(int unhack)
 
                 if (small_hacks == 3 && CartridgeCancel_works) // CartridgeCancel_works: calling CartridgeCancel(); freezes LiveView in some models
                 {
+                    canon_tasks_stopped = 1;
                     lvfaceEnd();
                     aewbSuspend();
                     CartridgeCancel();
@@ -4607,6 +4618,7 @@ void raw_video_rec_task(uint32_t thread)
     int lv_paused_early = 0;   /* Live View was already paused by the early-abort path */
     int lv_pause_deferred = 0; /* normal stop: Live View is paused right before cleanup */
     int stop_cover = 0;        /* V10: the record-stop cover is up (crop_rec_stop_cover) */
+    int stop_no_pause = 0;     /* V10 STOP-C: this stop skipped the Live View pause / resume */
     int lv_rec_state_deferred = 0; /* RECORDING flag is cleared late on a normal EOS M stop */
     int last_write_timestamp = 0;    /* last FIO_WriteFile call */        
     int last_processed_frame = 0;
@@ -4733,6 +4745,7 @@ void raw_video_rec_task(uint32_t thread)
             goto cleanup;
         }
 
+        canon_tasks_stopped = 0;
         hack_liveview(0);
         liveview_hacked = 1;
 
@@ -5234,11 +5247,20 @@ cleanup:
             set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING);
             mlv_lite_stop_event("recording state cleared", 0);
         }
-        stop_cover = crop_rec_stop_cover(0);
-        mlv_lite_stop_event("pause requested", stop_cover);
-        PauseLiveView();
-        mlv_lite_stop_event("paused", 0);
-        crop_rec_stop_cover(1);
+        if (FG_STOP_NO_PAUSE && !canon_tasks_stopped)
+        {
+            /* STOP-C: Live View keeps running; the ResumeLiveView below is skipped too */
+            stop_no_pause = 1;
+            mlv_lite_stop_event("pause skipped (speed boost)", small_hacks);
+        }
+        else
+        {
+            stop_cover = crop_rec_stop_cover(0);
+            mlv_lite_stop_event("pause requested (speed boost)", small_hacks);
+            PauseLiveView();
+            mlv_lite_stop_event("paused", 0);
+            crop_rec_stop_cover(1);
+        }
         gui_uilock(UILOCK_EVERYTHING);
     }
 #endif
@@ -5317,9 +5339,14 @@ cleanup:
         }
 
 #ifndef CONFIG_EOSM
-        mlv_lite_stop_event("resume requested", 0);
-        ResumeLiveView();
-        mlv_lite_stop_event("resumed", 0);
+        if (stop_no_pause)
+            mlv_lite_stop_event("resume skipped", 0);
+        else
+        {
+            mlv_lite_stop_event("resume requested", 0);
+            ResumeLiveView();
+            mlv_lite_stop_event("resumed", 0);
+        }
         if (stop_cover)
             crop_rec_stop_cover(2);
 #endif
