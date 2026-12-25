@@ -77,15 +77,19 @@
 #ifndef FB_DOT_HOLD
 #define FB_DOT_HOLD 300
 #endif
+/* V10 test 23: at most FB_MAXMARK on the screen, boxes and dots together (the boxes first) */
+#ifndef FB_MAXMARK
+#define FB_MAXMARK  25
+#endif
 #ifndef FB_MAXDOT
-#define FB_MAXDOT   40
+#define FB_MAXDOT   5           /* test 23: 40 -> 5 */
 #endif
 
 #ifndef FB_GROW
 #define FB_GROW     22
 #endif
 #ifndef FB_MAXALL
-#define FB_MAXALL   40
+#define FB_MAXALL   20          /* test 23: 40 -> 20 */
 #endif      /* the reference falls 1 point (8/8) a pass at most */
 
 #define FB_HYST     3       /* a box changes size, or goes, only 3 points past the step */
@@ -565,7 +569,8 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
     /* at most FB_MAXBOX, the sharpest first; a box already shown counts FB_KEEP more */
     static uint8_t want[FB_MAXR][FB_MAXC];
     for (int r = 0; r < FB_MAXR; r++) for (int c = 0; c < FB_MAXC; c++) want[r][c] = 0;
-    for (int k = 0; k < (FB_GROW > 0 ? FB_MAXALL : FB_MAXBOX); k++)
+    int nbox = 0;
+    for (int k = 0; k < (FB_GROW > 0 ? FB_MAXALL : FB_MAXBOX) && k < FB_MAXMARK; k++)
     {
         int pr = -1, pc = -1, pv = 0;
         for (int r = 0; r < rows; r++)
@@ -577,6 +582,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
             }
         if (pr < 0) break;
         want[pr][pc] = 1;
+        nbox++;
     }
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++)
@@ -584,7 +590,7 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
 
     /* test 22: dots on the cells nearly in focus */
     {
-        static uint8_t cand[FB_MAXR][FB_MAXC];
+        static uint8_t cand[FB_MAXR][FB_MAXC], had[FB_MAXR][FB_MAXC];
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++)
             {
@@ -599,14 +605,19 @@ static void fb_decide(struct fb_state * s, const uint8_t rat[FB_MAXR][FB_MAXC], 
                     q = v > 0 && v >= thr - FB_DOT_GAP - (was ? FB_HYST : 0);
                 if (q) s->dot_t[r][c] = t0 ? t0 : 1;
                 cand[r][c] = !s->lvl[r][c] && s->dot_t[r][c] && t0 - s->dot_t[r][c] < FB_DOT_HOLD;
+                had[r][c] = was;
                 s->dot[r][c] = 0;
             }
-        for (int k = 0; k < FB_MAXDOT; k++)
+        for (int k = 0; k < FB_MAXDOT && k < FB_MAXMARK - nbox; k++)
         {
             int pr = -1, pc = -1, pv = -1;
             for (int r = 0; r < rows; r++)
                 for (int c = 0; c < cols; c++)
-                    if (cand[r][c] && !s->dot[r][c] && s->sc[r][c] > pv) { pv = s->sc[r][c]; pr = r; pc = c; }
+                {
+                    /* a dot already shown counts FB_KEEP more (no swapping at the limit) */
+                    int rank = s->sc[r][c] + (had[r][c] ? FB_KEEP : 0);
+                    if (cand[r][c] && !s->dot[r][c] && rank > pv) { pv = rank; pr = r; pc = c; }
+                }
             if (pr < 0) break;
             s->dot[pr][pc] = 1;
         }
