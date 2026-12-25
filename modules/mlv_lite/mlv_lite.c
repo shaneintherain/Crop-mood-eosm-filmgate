@@ -2795,7 +2795,10 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
 
     static int lvrecov_aux = INT_MIN;
     if (should_run_polling_action(100, &lvrecov_aux))
+    {
         lvrecov_log_state();
+        stop_ev_flush();
+    }
 
     raw_lv_request_update();
 
@@ -3717,6 +3720,62 @@ int raw_rec_start_ready(void)
 /* crop_rec_lv_transition_diag: declared in crop_rec.h (weak: returns 0 when crop_rec is not loaded).
  * The MODULE_FUNCTION pointer used here before never got connected: the log lines had no details. */
 
+/* V10 record-stop diagnostics: each step of the stop sequence, kept in memory while it runs (no
+ * card access then) and appended to LVRECOV.LOG by the polling task once the recorder is idle. */
+#define STOP_EV_MAX 48
+static struct { int ms; int lv; int zoom; int value; const char * what; } stop_ev[STOP_EV_MAX];
+static volatile int stop_ev_count = 0;
+static volatile int stop_ev_lost = 0;
+
+void mlv_lite_stop_event(const char * what, int value)
+{
+    uint32_t old = cli();
+    int i = stop_ev_count;
+    if (i < STOP_EV_MAX)
+    {
+        stop_ev[i].ms = get_ms_clock();
+        stop_ev[i].lv = lv;
+        stop_ev[i].zoom = lv_dispsize;
+        stop_ev[i].value = value;
+        stop_ev[i].what = what;
+        stop_ev_count = i + 1;
+    }
+    else
+        stop_ev_lost++;
+    sei(old);
+}
+
+static void stop_ev_flush(void)
+{
+    if (!stop_ev_count || !RAW_IS_IDLE)
+        return;
+    FILE *f = FIO_CreateFileOrAppend(LVRECOV_LOG_FILE);
+    if (!f)
+        return;
+    char line[128];
+    int n = stop_ev_count;
+    for (int i = 0; i < n; i++)
+    {
+        int len = snprintf(line, sizeof(line), "%08d EVENT +%d ms %s (%d) lv=%d zoom=x%d\n",
+            stop_ev[i].ms, stop_ev[i].ms - stop_ev[0].ms, stop_ev[i].what, stop_ev[i].value,
+            stop_ev[i].lv, stop_ev[i].zoom);
+        FIO_WriteFile(f, line, len);
+    }
+    if (stop_ev_lost)
+    {
+        int len = snprintf(line, sizeof(line), "EVENT %d more not kept\n", stop_ev_lost);
+        FIO_WriteFile(f, line, len);
+    }
+    FIO_CloseFile(f);
+    uint32_t old = cli();
+    /* events noted while writing (the check is still running) stay for the next flush */
+    for (int i = n; i < stop_ev_count; i++)
+        stop_ev[i - n] = stop_ev[i];
+    stop_ev_count -= n;
+    stop_ev_lost = 0;
+    sei(old);
+}
+
 static void lvrecov_log_state(void)
 {
     static int last_lv = -1;
@@ -4544,6 +4603,7 @@ void raw_video_rec_task(uint32_t thread)
     int liveview_hacked = 0;
     int lv_paused_early = 0;   /* Live View was already paused by the early-abort path */
     int lv_pause_deferred = 0; /* normal stop: Live View is paused right before cleanup */
+    int stop_cover = 0;        /* V10: the record-stop cover is up (crop_rec_stop_cover) */
     int lv_rec_state_deferred = 0; /* RECORDING flag is cleared late on a normal EOS M stop */
     int last_write_timestamp = 0;    /* last FIO_WriteFile call */        
     int last_processed_frame = 0;
@@ -5012,6 +5072,11 @@ abort_and_check_early_stop:
     
     /* done, this will stop the vsync CBR and the copying task */
     raw_recording_state = RAW_FINISHING;
+    if (thread == 0)
+    {
+        stop_ev_count = 0;      /* a new stop: earlier unwritten events go */
+        mlv_lite_stop_event("capture stopped", lv_paused_early);
+    }
     mlv_rec_call_cbr(MLV_REC_EVENT_STOPPING, NULL);
 
     /* wait until the other tasks calm down */
@@ -5159,12 +5224,18 @@ cleanup:
     {
         /* everything is written: do the pause that normally comes first */
         lv_pause_deferred = 0;
+        mlv_lite_stop_event("write-out done", 0);
         if (lv_rec_state_deferred)
         {
             lv_rec_state_deferred = 0;
             set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING);
+            mlv_lite_stop_event("recording state cleared", 0);
         }
+        stop_cover = crop_rec_stop_cover(0);
+        mlv_lite_stop_event("pause requested", stop_cover);
         PauseLiveView();
+        mlv_lite_stop_event("paused", 0);
+        crop_rec_stop_cover(1);
         gui_uilock(UILOCK_EVERYTHING);
     }
 #endif
@@ -5214,7 +5285,9 @@ cleanup:
             restore_bit_depth();
 #else
         free_buffers();
+        if (thread == 0) mlv_lite_stop_event("memory freed", 0);
         restore_bit_depth();
+        if (thread == 0) mlv_lite_stop_event("bit depth restored", raw_info.bits_per_pixel);
 #endif
         give_semaphore(settings_sem);
 
@@ -5241,7 +5314,11 @@ cleanup:
         }
 
 #ifndef CONFIG_EOSM
+        mlv_lite_stop_event("resume requested", 0);
         ResumeLiveView();
+        mlv_lite_stop_event("resumed", 0);
+        if (stop_cover)
+            crop_rec_stop_cover(2);
 #endif
 
         if (crop_rec_is_enabled())
@@ -5254,7 +5331,12 @@ cleanup:
                  * the Live View state instead; it only bounces the zoom if
                  * Live View did not come back healthy. */
                 if (lv_dispsize == 5)
+                {
                     crop_rec_request_lv_check();
+                    mlv_lite_stop_event("check requested", 0);
+                }
+                else
+                    mlv_lite_stop_event("no check (not x5)", lv_dispsize);
             }
 #endif
         }
@@ -5266,7 +5348,10 @@ cleanup:
          * it settles, as after closing a menu.  It flashed between the stop and the preview. */
         if (cam_eos_m && lv)
             idle_kill_flicker_after_menu();
-        redraw();
+        /* V10: under the record-stop cover, crop_rec lifts it straight to the finished frame and
+         * redraws ML's own things then (a redraw now would wipe the black for a moment) */
+        if (!stop_cover)
+            redraw();
 #endif
 
         mlv_rec_call_cbr(MLV_REC_EVENT_STOPPED, NULL);

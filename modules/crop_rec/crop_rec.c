@@ -8306,6 +8306,72 @@ static void slim_zoom_x5(int * fresh)
     }
 }
 
+/* V10 record stop: cover mlv_lite's Live View pause / resume with the black cover (the one that
+ * hides a 1x3 switch), from just before the pause until the record-stop check below has found the
+ * preview healthy (or has recovered it).  Nothing else changes: same steps, same order.
+ * FG_STOP_COVER 0 (build A) only logs the steps.  Safety: the cover task stops by itself after
+ * SLIM_COVER_MAX_MS (4 s), and the check releases it even when it gives up. */
+#ifndef FG_STOP_COVER
+#define FG_STOP_COVER 0
+#endif
+static volatile int stop_cover_up = 0;      /* the record-stop cover is up, the check lifts it */
+static volatile int stop_watch = 0;         /* a stop sequence is running: log Live View on / off */
+static volatile int stop_cover_t0 = 0;      /* when it went up */
+static volatile int stop_cover_resumed = 0; /* when Live View was resumed under it (0: not yet) */
+
+int crop_rec_stop_cover(int step)
+{
+    if (step == 0)
+        stop_watch = 1;
+    if (!FG_STOP_COVER)
+        return 0;
+    switch (step)
+    {
+        case 0:     /* just before PauseLiveView */
+            if (!lv || gui_menu_shown() || RECORDING || !is_movie_mode() || !CROP_PRESET_MENU)
+                return 0;
+            idle_kill_flicker_after_menu();
+            slim_cover_lv_restart = 1;      /* keep the cover task running while lv is 0 */
+            slim_cover_start();
+            if (!slim_cover_up)
+            {
+                slim_cover_lv_restart = 0;
+                return 0;                   /* no cover (start-up splash, no task slot) */
+            }
+            stop_cover_t0 = get_ms_clock();
+            stop_cover_resumed = 0;
+            stop_cover_up = 1;
+            mlv_lite_stop_event("cover up", slim_cover_task_alive);
+            return 1;
+        case 1:     /* right after PauseLiveView: it clears the overlay */
+            if (stop_cover_up)
+                slim_cover_black();
+            return stop_cover_up;
+        case 2:     /* right after ResumeLiveView */
+            if (stop_cover_up)
+            {
+                slim_cover_black();
+                slim_cover_lv_restart = 0;
+                idle_kill_flicker_after_menu();
+                stop_cover_resumed = get_ms_clock() | 1;
+            }
+            return stop_cover_up;
+    }
+    return 0;
+}
+
+/* lift the record-stop cover (from the polling task, after the check) */
+static void stop_cover_release(const char * why)
+{
+    if (!stop_cover_up)
+        return;
+    stop_cover_up = 0;
+    slim_cover_lv_restart = 0;
+    mlv_lite_stop_event(why, slim_cover_task_alive);
+    slim_cover_hold_and_release(0);
+    mlv_lite_stop_event("cover lifted", slim_canvas_pending);
+}
+
 /* when closing ML menu, check whether we need to refresh the LiveView */
 /* A photo is being taken (full shutter press in movie mode): Canon's job state is non-zero.
  * slim_photo_recent(ms): during one, or less than 'ms' after it ended.  (V9: the "preset missing"
@@ -8883,6 +8949,35 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         }
     }
 
+    /* V10 record-stop log: Live View going off and on, and the first healthy preview */
+    {
+        static int last_lv = -1, healthy_seen = 0;
+        if (stop_watch)
+        {
+            if (lv != last_lv && last_lv != -1)
+                mlv_lite_stop_event(lv ? "lv on" : "lv off", 0);
+            if (lv_check_pending && !healthy_seen && lv && lv_check_is_healthy())
+            {
+                healthy_seen = 1;
+                mlv_lite_stop_event("preview first healthy", get_ms_clock() - lv_check_since);
+            }
+        }
+        else
+            healthy_seen = 0;
+        last_lv = lv;
+    }
+    /* the record-stop cover must never outlive its check (the cover task stops at 4 s anyway) */
+    if (stop_cover_up)
+    {
+        int now = get_ms_clock();
+        /* resumed, and mlv_lite asked for no check (not at x5): lift it */
+        if (stop_cover_resumed && !lv_check_pending && now - stop_cover_resumed > 300)
+            stop_cover_release("cover: no check");
+        /* never longer than this, whatever happened (the cover task stops at 4 s) */
+        else if (now - stop_cover_t0 > 3500 && !lv_check_pending)
+            stop_cover_release("cover: time limit");
+    }
+
     if (lv_check_pending)
     {
         int waited = get_ms_clock() - lv_check_since;
@@ -8890,13 +8985,24 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         if (waited >= LV_CHECK_GIVEUP_MS)
         {
             lv_check_pending = 0;
+            mlv_lite_stop_event("check gave up", waited);
+            stop_cover_release("cover: check gave up");
+            stop_watch = 0;
         }
         else if (waited >= LV_CHECK_DELAY_MS)
         {
             lv_check_pending = 0;
+            int healthy = lv_check_is_healthy();
+            mlv_lite_stop_event(healthy ? "check: healthy" : "check: NOT healthy",
+                                (lv_dispsize == 5) | (lv_check_route_ok() << 1) |
+                                (MIN(lv_check_display_luma_max(), 255) << 2));
+            if (healthy || lv_dispsize != 5 || slim_photo_recent(5000))
+                stop_cover_release("cover: check done");
+            stop_watch = stop_watch && !healthy && lv_dispsize == 5 && !slim_photo_recent(5000);
 
             if (!lv_check_is_healthy() && lv_dispsize == 5 && !slim_photo_recent(5000))
             {
+                mlv_lite_stop_event("recovery: zoom x1 -> x5", stop_cover_up);
                 /* same recovery the old record-stop code ran every time; under the cover, so the
                  * x1 picture and Canon's x5 screen are not seen */
                 info_led_on();
@@ -8910,6 +9016,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 wait_lv_frames(3);
                 if (lv && lv_dispsize == 5 && !lv_check_is_healthy())
                 {
+                    mlv_lite_stop_event("recovery: Live View restart", 0);
                     slim_cover_lv_restart = 1;
                     PauseLiveView();
                     if (slim_cover_up)
@@ -8922,7 +9029,10 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 }
                 gui_uilock(UILOCK_NONE);
                 idle_kill_flicker_after_menu();
+                stop_cover_up = 0;      /* the recovery's own release lifts it */
                 slim_cover_hold_and_release(SLIM_COVER_HOLD_MS);
+                mlv_lite_stop_event("recovery done", lv_check_is_healthy());
+                stop_watch = 0;
                 info_led_off();
             }
         }

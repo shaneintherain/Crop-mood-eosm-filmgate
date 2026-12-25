@@ -12,3 +12,6 @@ extern WEAK_FUNC(ret_0) void mlv_lite_set_small_hacks_more(void);
 extern WEAK_FUNC(ret_0) int mlv_lite_cropmarks_size(int * w, int * h);
 /* crop_rec: the new film frame's picture area straight from the tables (same readout only); 0 = no */
 extern WEAK_FUNC(ret_0) int mlv_lite_film_rect_direct(int * x1, int * y1, int * x2, int * y2);
+/* V10 record-stop diagnostics: note one step of the stop sequence (a fixed string) with a value,
+ * timestamped; written to ML/LOGS/LVRECOV.LOG afterwards, never while recording. */
+extern WEAK_FUNC(ret_0) void mlv_lite_stop_event(const char * what, int value);
