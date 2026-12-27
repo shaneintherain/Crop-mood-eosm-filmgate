@@ -7588,12 +7588,6 @@ static int lv_check_is_healthy(void)
     return 1;
 }
 
-/* mlv_lite's quick resume: Canon's own zoom state (lv_dispsize still says x5 while Live View is at x1) */
-int crop_rec_lv_real_zoom(void)
-{
-    return (is_EOSM && PathDriveMode) ? (int) PathDriveMode->zoom : 0;
-}
-
 /* everything right except a black picture, and the view is dark (see above): nothing to repair */
 static int lv_check_only_dark(void)
 {
