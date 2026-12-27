@@ -7654,8 +7654,9 @@ static void slim_cover_black(void)
     )
 }
 
-/* The same without the overlay lock: PauseLiveView() / ResumeLiveView() hold it while Live View is off,
- * and the cover's task then waited for them while the bare picture showed.  Only writes black. */
+/* The same without the overlay lock, for the cover's task: PauseLiveView() / ResumeLiveView() hold that
+ * lock for the whole pause, so the task waited (log 2026-12-27: Canon's wipe was only noticed as the
+ * pause ended) and a band of the picture showed over HDMI.  Only writes black. */
 static void slim_cover_black_nolock(void)
 {
     uint8_t * bufs[2] = { bmp_vram_real(), bmp_vram_idle() };
@@ -7731,7 +7732,7 @@ static void slim_cover_task(void *unused)
         }
         if (now - last_fill >= 100 || !intact)
         {
-            if (lv) slim_cover_black(); else slim_cover_black_nolock();
+            slim_cover_black_nolock();
             last_fill = now;
         }
         msleep(10);

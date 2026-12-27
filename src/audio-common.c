@@ -771,6 +771,23 @@ static void draw_meters(void)
     if (x0 < 0 || x0 + width > 720)
         return;
 
+    /* The bar has moved (LCD -> HDMI while starting up): the meters drawn at the old place stayed there as
+     * a second, frozen pair (photo 2026-12-27).  Put back what belongs under them first. */
+    if (!menu_active_and_not_hidden() && lv && is_movie_mode())
+    {
+        static int old_x = INT_MIN, old_y = INT_MIN, old_w = 0;
+        extern int film_canvas_restore_area(int x, int y, int w, int h);
+        extern int film_canvas_ready(void);
+        if (old_y != INT_MIN && old_y != y0)
+        {
+            if (film_canvas_ready() == 0)
+                return;     /* the frame is just being placed: try again next time */
+            film_canvas_restore_area(old_x, old_y - 2, old_w + AUDIO_METER_LABEL_W + 2, 36);
+            lens_display_set_dirty();
+        }
+        old_x = x0; old_y = y0; old_w = width;
+    }
+
     if (audio_tc_mode())
     {
         draw_timecode(x0, y0, width);
