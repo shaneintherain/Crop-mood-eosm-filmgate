@@ -4520,6 +4520,7 @@ void raw_video_rec_task(uint32_t thread)
     int liveview_hacked = 0;
     int lv_paused_early = 0;   /* Live View was already paused by the early-abort path */
     int lv_pause_deferred = 0; /* normal stop: Live View is paused right before cleanup */
+    int quick_resume = 0;      /* V10: a normal EOS M stop: ResumeLiveViewQuick */
     int lv_rec_state_deferred = 0; /* RECORDING flag is cleared late on a normal EOS M stop */
     int last_write_timestamp = 0;    /* last FIO_WriteFile call */        
     int last_processed_frame = 0;
@@ -5095,6 +5096,7 @@ cleanup:
     {
         /* everything is written: do the pause that normally comes first */
         lv_pause_deferred = 0;
+        quick_resume = 1;
         if (lv_rec_state_deferred)
         {
             lv_rec_state_deferred = 0;
@@ -5152,7 +5154,11 @@ cleanup:
             printf("H.264 stopped.\n");
         }
 
-        ResumeLiveView();
+        /* V10: back to x5 as soon as Live View runs (the check below still repairs it if needed) */
+        if (quick_resume)
+            ResumeLiveViewQuick();
+        else
+            ResumeLiveView();
 
         if (crop_rec_is_enabled())
         {

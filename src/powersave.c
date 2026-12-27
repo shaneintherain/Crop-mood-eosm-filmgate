@@ -86,6 +86,43 @@ int ResumeLiveView()
     return ans;
 }
 
+/* V10: quick return to x5 after a recording (see powersave.h).  ResumeLiveView brings Live View back
+ * at x1 and then calls set_lv_zoom, which sleeps 500 ms before asking for x5 and 150 ms after: about
+ * half of the time the EOS M spent restarting Live View after every stop.  Here the waits are for what
+ * they stood for: Live View on and frames running, then frames at x5. */
+int ResumeLiveViewQuick()
+{
+    if (ml_shutdown_requested || sensor_cleaning || PLAY_MODE || MENU_MODE ||
+        !LV_PAUSED || lv_zoom_before_pause != 5)
+        return ResumeLiveView();
+
+    info_led_on();
+    int x = 0;
+    BMP_LOCK(
+        prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000);
+        int iter = 10; while (!DISPLAY_IS_ON && iter--) msleep(20);
+    )
+    while (sensor_cleaning) msleep(100);
+    for (int i = 0; i < 25 && !lv; i++) msleep(20);     /* at most the 500 ms it replaces */
+
+    if (lv) wait_lv_frames(3);                          /* returns by itself if no frames come */
+
+    if (lv && NOT_RECORDING)
+    {
+        int zoom = 5;
+        idle_globaldraw_dis();
+        int ok = prop_request_change_wait(PROP_LV_DISPSIZE, &zoom, 4, 1000);
+        if (lv) wait_lv_frames(2);
+        idle_globaldraw_en();
+        if (!ok) set_lv_zoom(5);                        /* the usual way; does nothing if lv is off */
+    }
+
+    lv_paused = 0;
+    idle_wakeup_reset_counters(-1357);
+    info_led_off();
+    return 1;
+}
+
 
 /* Display on/off */
 /* ============== */

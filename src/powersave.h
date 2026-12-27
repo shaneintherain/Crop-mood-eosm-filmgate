@@ -18,6 +18,10 @@ void PauseLiveView();
 /* back to LiveView from paused state */
 int ResumeLiveView();
 
+/* same, for a pause that began at x5: goes back to x5 as soon as Live View runs, instead of after
+ * set_lv_zoom's fixed waits (500 ms before, 150 ms after).  Uses set_lv_zoom if Canon does not confirm x5. */
+int ResumeLiveViewQuick();
+
 /* turn display on/off */
 void display_on();
 void display_off();
