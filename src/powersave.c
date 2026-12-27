@@ -39,6 +39,8 @@ void powersave_permit()
 
 static int lv_zoom_before_pause = 0;
 
+extern int picture_display_is_on(void);  /* tweaks.c */
+
 void PauseLiveView() // this should not include "display off" command
 {
     if (ml_shutdown_requested) return;
@@ -79,9 +81,12 @@ int ResumeLiveView()
         int x = 0;
         BMP_LOCK(
             prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000);
-            int iter = 10; while (!DISPLAY_IS_ON && iter--) msleep(20);
+            int iter = 10; while (!picture_display_is_on() && iter--) msleep(20);
         )
         while (sensor_cleaning) msleep(100);
+        extern int picture_mute_active(void);       /* tweaks.c */
+        if (picture_mute_active())
+            for (int i = 0; i < 25 && !lv; i++) msleep(20);
         if (lv) set_lv_zoom(lv_zoom_before_pause);
         wait_lv_frames(1);
         ans = 1;
@@ -106,7 +111,7 @@ int ResumeLiveViewQuick()
     int x = 0;
     BMP_LOCK(
         prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000);
-        int iter = 10; while (!DISPLAY_IS_ON && iter--) msleep(20);
+        int iter = 10; while (!picture_display_is_on() && iter--) msleep(20);
     )
     while (sensor_cleaning) msleep(100);
     for (int i = 0; i < 25 && !lv; i++) msleep(20);     /* at most the 500 ms it replaces */

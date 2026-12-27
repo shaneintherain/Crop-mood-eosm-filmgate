@@ -7637,6 +7637,8 @@ static volatile int slim_cover_touch_ms = 0;    /* last time Canon touched the c
 extern int boot_logo_is_active(void);
 extern int get_global_draw_setting();
 extern int ml_shutdown_requested;
+extern void picture_mute_begin(void);
+extern void picture_mute_end(void);
 
 /* Black over everything, in BOTH overlay buffers.  Canon keeps two and switches which one is
  * shown while it restarts Live View; painting only the shown one let the other (with Canon's x5
@@ -7791,11 +7793,14 @@ void crop_rec_stop_cover_begin(void)
     {
         slim_stop_cover = 0;    /* no task: as before this */
         picture_blank_end();
+        return;
     }
+    picture_mute_begin();       /* Canon's picture stays off until Live View is back (core, tweaks.c) */
 }
 
 void crop_rec_stop_cover_end(void)
 {
+    picture_mute_end();
     if (!slim_stop_cover)
         return;
     slim_stop_cover = 0;
@@ -8520,6 +8525,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 if (lv && lv_dispsize == 5 && !lv_check_is_healthy())
                 {
                     slim_cover_lv_restart = 1;
+                    picture_mute_begin();
                     PauseLiveView();
                     if (slim_cover_up)
                         slim_cover_black();
@@ -8527,6 +8533,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                     ResumeLiveView();
                     if (slim_cover_up)
                         slim_cover_black();
+                    picture_mute_end();
                     slim_cover_lv_restart = 0;
                 }
                 gui_uilock(UILOCK_NONE);
@@ -8584,6 +8591,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                     {
                         gui_uilock(UILOCK_EVERYTHING);
                         slim_cover_lv_restart = 1;  /* keep the cover up while lv is 0 */
+                        picture_mute_begin();       /* and Canon's picture off (core, tweaks.c) */
                         PauseLiveView();
                         if (slim_cover_up)
                             slim_cover_black();     /* PauseLiveView clears the overlay */
@@ -8591,6 +8599,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                         ResumeLiveView();
                         if (slim_cover_up)
                             slim_cover_black();
+                        picture_mute_end();
                         slim_cover_lv_restart = 0;
                         /* it still came back black now and then (1" Actual -> 2/3" 4:3, 16mm Actual
                          * -> 16:9; V9 test): check, and bounce the zoom when it is not right, as
