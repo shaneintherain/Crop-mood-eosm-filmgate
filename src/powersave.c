@@ -481,11 +481,14 @@ int film_view_redraw(void)
 {
     extern int kill_canon_gui_mode;
     extern int (*film_marks_ready_hook)(void);
+    if (lv && overlay_black_held())
+    {
+        canon_gui_disable_front_buffer();   /* whoever asked, and whoever switched it on */
+        return 1;                           /* the holder paints */
+    }
     if (!lv || RECORDING || !is_movie_mode() || kill_canon_gui_mode != 1 || lv_disp_mode != 0 ||
         !(get_global_draw_setting() & 1) || !canon_gui_front_buffer_disabled())
         return 0;
-    if (overlay_black_held())
-        return 1;       /* the holder paints */
     if (liveview_canon_ui_open() || (film_marks_ready_hook && !film_marks_ready_hook()))
         return 0;
     int painted = 0;
