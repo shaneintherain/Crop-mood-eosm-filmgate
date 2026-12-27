@@ -2029,6 +2029,38 @@ static void mlv_play_render_frame(frame_buf_t *buffer)
     }
 }
 
+/* Has something been drawn over the picture?  Canon's own playback screen ("No image": the card holds
+ * no photos) sits under the player and can redraw itself at any time; it stayed on top of a long clip
+ * until the gallery was opened (V10 test 2026-12-27).  Between the info card and the timeline the player
+ * draws nothing while a clip runs, so nothing must be there: a coarse grid, and a fine one in the middle,
+ * where Canon's text is. */
+static int mlv_play_overlay_covered(void)
+{
+    int hits = 0;
+    for (int y = 120; y <= 320; y += 20)
+        for (int x = 40; x <= 680; x += 40)
+            if (bmp_getpixel(x, y) != COLOR_EMPTY) hits++;
+    for (int y = 212; y <= 268; y += 4)
+        for (int x = 260; x <= 460; x += 5)
+            if (bmp_getpixel(x, y) != COLOR_EMPTY) hits++;
+    return hits > 4;
+}
+
+/* called with every picture shown; looks 4 times a second */
+static void mlv_play_uncover(void)
+{
+    static int last = 0;
+    int now = get_ms_clock();
+    if (now - last < 250 && now >= last) return;
+    last = now;
+    if (mlv_play_in_gallery || mlv_play_should_stop()) return;
+    if (!mlv_play_overlay_covered()) return;
+
+    BMP_LOCK( clrscr(); )
+    mlv_play_info = mlv_play_info ? 2 : 0;                      /* the info card again */
+    msg_queue_post(mlv_play_queue_osd, (uint32_t) 0);           /* and the control bar, if it is up */
+}
+
 static void mlv_play_render_task(uint32_t priv)
 {
     uint32_t redraw_loop = 0;
@@ -2081,6 +2113,7 @@ static void mlv_play_render_task(uint32_t priv)
         if(mlv_play_paused && !mlv_play_should_stop() && buffer_paused)
         {
             mlv_play_render_frame(buffer_paused);
+            mlv_play_uncover();
             /* V10: the info stays complete while paused (also after INFO switched it back on) */
             if (mlv_play_info && mlv_play_info_card_missing())
             {
@@ -2113,6 +2146,7 @@ static void mlv_play_render_task(uint32_t priv)
             buffer_paused = buffer;
             /* V10: shown at once (a scrubbed-to frame), with its frame number */
             mlv_play_render_frame(buffer_paused);
+            mlv_play_uncover();
             if (mlv_play_info)
             {
                 /* with its background if that is not there: at the end of a clip only the text
@@ -2146,6 +2180,7 @@ static void mlv_play_render_task(uint32_t priv)
         }
 
         mlv_play_render_frame(buffer);
+        mlv_play_uncover();
         
         /* if info display is requested, paint it. todo: thats OSD stuff, so it should be removed from here */
         if(mlv_play_info)
