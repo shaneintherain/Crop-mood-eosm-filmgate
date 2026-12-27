@@ -5321,6 +5321,14 @@ void _redraw_do()
     extern int ml_started;
     if (!ml_started) return;
     if (gui_menu_shown()) { menu_redraw(); return; }
+
+#ifdef CONFIG_KILL_FLICKER
+    if (film_view_redraw())
+    {
+        if (overlay_black_held()) return;
+        goto dirty;
+    }
+#endif
     
 BMP_LOCK (
 
@@ -5376,6 +5384,9 @@ BMP_LOCK (
     }
 )
 
+#ifdef CONFIG_KILL_FLICKER
+dirty:
+#endif
     // ask other stuff to redraw
     afframe_set_dirty();
 

@@ -19,6 +19,7 @@
 #include "imgconv.h"
 #include "zebra.h"
 #include "cropmarks.h"
+#include "powersave.h"
 #include "hdr.h"
 #include "lvinfo.h"
 #include "boot-hack.h"
@@ -2998,9 +2999,68 @@ static int is_adjusting_wb()
 }
 #endif
 
+/* V10: black out the picture layer itself while a format changes.  The black cover (crop_rec) is
+ * on the overlay, which Canon wipes while it restarts Live View: the bare picture showed through for a
+ * moment.  Contrast 0 and saturation 0 make the picture black under it, whatever happens to the overlay.
+ * The black always ends: picture_blank(ms) is good for ms only and must be renewed; when it runs out,
+ * the step below (tweak_task, every loop, in any mode) puts Canon's values back. */
+#define PICTURE_SAT_REG 0xC0F140C4
+#define PICTURE_CON_REG 0xC0F141B8
+volatile int picture_blank_until = 0;    /* 0 = off */
+volatile int picture_blank_dirty = 0;    /* the registers are (or may be) ours: restore them */
+
+static int picture_blank_active(void)
+{
+    return picture_blank_until && (int)(picture_blank_until - get_ms_clock()) > 0;
+}
+
+/* returns 1: was still black, 2: had to be made black (the first time, or Canon had reset it), 0: not possible now */
+int picture_blank(int ms)
+{
+    overlay_black_hold(ms);     /* no redraw onto the black either */
+    if (ml_shutdown_requested || !DISPLAY_IS_ON || lens_info.job_state || RECORDING)
+        return 0;
+    if (!lv && (PLAY_MODE || MENU_MODE))
+        return 0;
+    picture_blank_until = (get_ms_clock() + ms) | 1;
+    picture_blank_dirty = 1;
+    int black = (shamem_read(PICTURE_CON_REG) & 0xFF00FF) == 0 && (shamem_read(PICTURE_SAT_REG) & 0xFF) == 0;
+    if (lv)
+    {
+        /* always, not only when the shadow copy says so: over HDMI a strip of the picture still
+         * showed while that copy said "black" */
+        EngDrvOutLV(PICTURE_CON_REG, 0);
+        EngDrvOutLV(PICTURE_SAT_REG, 0);
+    }
+    else if (!black)
+    {
+        /* Live View is being paused: the last picture is still on the screen, with Canon's normal
+         * values again.  EngDrvOut checks that the display clock is on. */
+        EngDrvOut(PICTURE_CON_REG, 0);
+        EngDrvOut(PICTURE_SAT_REG, 0);
+    }
+    return black ? 1 : 2;
+}
+
+/* normal picture again (Canon's defaults; the step below then applies ML's own preview settings) */
+void picture_blank_end(void)
+{
+    picture_blank_until = 0;
+    overlay_black_release();
+    if (!picture_blank_dirty || ml_shutdown_requested || !DISPLAY_IS_ON || lens_info.job_state)
+        return;     /* the step does it once it can (display on, no photo being taken) */
+    if (!lv && !(MEM(0xC0400008) & 0x2))
+        return;     /* display clock off (see EngDrvOut): later */
+    picture_blank_dirty = 0;
+    _EngDrvOut(PICTURE_CON_REG, 0x80);
+    _EngDrvOut(PICTURE_SAT_REG, 0x8080);
+}
+
 static void preview_contrast_n_saturation_step()
 {
     if (ml_shutdown_requested) return;
+    if (picture_blank_dirty && !picture_blank_active()) picture_blank_end();
+    if (picture_blank_active()) return;
     if (!DISPLAY_IS_ON) return;
     if (!lv) return;
 

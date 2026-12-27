@@ -7524,6 +7524,41 @@ static int lv_check_display_luma_max(void)
     return luma_max;
 }
 
+/* The record-stop check saw a (nearly) black preview: is the view itself dark?  The twelve spots
+ * above can all fall on something dark (a dim room, the camera lowered right after the stop): the
+ * check then restarted Live View for nothing, about 3 s more (LVRECOV.LOG 2026-12-26, Super 8).
+ * Looks at the preview on a dense grid, then at the raw frame of the same view: a preview that failed
+ * in a lit view has a bright raw frame; a dead raw frame is not near its black level. */
+static int lv_check_view_is_dark(void)
+{
+    int best = 0;
+    if (YUV422_LV_BUFFER_DISPLAY_ADDR && vram_lv.width >= 64 && vram_lv.height >= 64 &&
+        vram_lv.pitch >= vram_lv.width * 2)
+    {
+        const uint8_t * vram = (const uint8_t *) UNCACHEABLE(YUV422_LV_BUFFER_DISPLAY_ADDR);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 24; x++)
+            {
+                int py = vram_lv.height * (25 + y * 50 / 15) / 100;
+                int px = vram_lv.width  * (20 + x * 60 / 23) / 100;
+                best = MAX(best, vram[py * vram_lv.pitch + px * 2 + 1]);
+            }
+    }
+    if (best > 20)
+        return 1;                       /* there is a picture */
+
+    if (!raw_lv_is_enabled() || !raw_info.buffer || raw_info.bits_per_pixel != 14 ||
+        raw_info.width < 256 || raw_info.height < 256 || raw_info.black_level < 100)
+        return 0;
+    int top = 0;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 24; x++)
+            top = MAX(top, raw_get_pixel(raw_info.width  * (20 + x * 60 / 23) / 100,
+                                         raw_info.height * (25 + y * 50 / 15) / 100));
+    top -= raw_info.black_level;
+    return top > -200 && top < 120;     /* nearly 7 stops under white, or darker */
+}
+
 /* are the display-route registers set the way our x5 preset expects? */
 static int lv_check_route_ok(void)
 {
@@ -7549,6 +7584,13 @@ static int lv_check_is_healthy(void)
     if (lv_check_display_luma_max() <= 20)
         return 0;
     return 1;
+}
+
+/* everything right except a black picture, and the view is dark (see above): nothing to repair */
+static int lv_check_only_dark(void)
+{
+    return lv_dispsize == 5 && patch_active && CROP_PRESET_MENU && is_movie_mode() &&
+           PathDriveMode->zoom == 5 && lv_check_route_ok() && lv_check_view_is_dark();
 }
 
 /* After an ML menu closes on a mode change, Canon's live view is refreshed in steps: a full-screen
@@ -7578,6 +7620,8 @@ extern void idle_kill_flicker_after_menu();
 static volatile int slim_cover_on = 0;
 static volatile int slim_cover_task_alive = 0;
 static volatile int slim_cover_lv_restart = 0;  /* Live View is being restarted under the cover */
+static volatile int slim_stop_cover = 0;        /* the same, by mlv_lite after a recording */
+static volatile int slim_cover_polled = 0;      /* the poll task has the cover: it lifts it */
 static int slim_cover_up = 0;                   /* a cover was put up and not lifted yet (poll task only) */
 static int slim_canvas_pending = 0;             /* waiting under the cover for a new frame's crop marks */
 static int slim_canvas_t0 = 0;
@@ -7606,6 +7650,18 @@ static void slim_cover_black(void)
         bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
         bmp_draw_to_idle(0);
     )
+}
+
+/* The same without the overlay lock, for the cover's task: PauseLiveView() / ResumeLiveView() hold that
+ * lock for the whole pause, so the task waited (log 2026-12-27: Canon's wipe was only noticed as the
+ * pause ended) and a band of the picture showed over HDMI.  Only writes black. */
+static void slim_cover_black_nolock(void)
+{
+    uint8_t * bufs[2] = { bmp_vram_real(), bmp_vram_idle() };
+    for (int i = 0; i < 2; i++)
+        if (bufs[i])
+            for (int y = BMP_H_MINUS; y < BMP_H_PLUS; y++)
+                memset(bufs[i] + y * BMPPITCH + BMP_W_MINUS, COLOR_BLACK, BMP_TOTAL_WIDTH);
 }
 
 /* Is the black cover still all there?  A few points spread over the whole 960x540 layer
@@ -7639,11 +7695,14 @@ static void slim_cover_task(void *unused)
 {
     int t0 = get_ms_clock();
     int last_fill = 0;
+    /* V10: the picture layer is black as well (core, tweaks.c), renewed every 10 ms */
+    extern int picture_blank(int ms);
+    extern void picture_blank_end(void);
     /* the cover stays up across a Live View restart (1x3 switch), where lv is 0 for a moment.
      * Check every 10 ms and repaint at once when Canon has wiped it; repaint fully every 100 ms
      * anyway.  (Was: repaint every 20 ms, which let a wipe show the bare picture for about one
      * frame after a 1x3 <-> 1:1 switch, V10 slow-motion test.) */
-    while (slim_cover_on && (lv || slim_cover_lv_restart) && !gui_menu_shown() && !RECORDING &&
+    while (slim_cover_on && (lv || slim_cover_lv_restart || slim_stop_cover) && !gui_menu_shown() && !RECORDING &&
            !ml_shutdown_requested && !sensor_cleaning && get_ms_clock() - t0 < SLIM_COVER_MAX_MS)
     {
         /* Keep Canon from copying its own screen (the x5 box, a cleared background) over the
@@ -7655,37 +7714,35 @@ static void slim_cover_task(void *unused)
         extern void audio_meters_hold(int ms);
         audio_meters_hold(200);
 
+        picture_blank(150);
+
         int now = get_ms_clock();
         int intact = slim_cover_intact();
         if (!intact)
+        {
             slim_cover_touch_ms = now;
+        }
         if (now - last_fill >= 100 || !intact)
         {
-            slim_cover_black();
+            slim_cover_black_nolock();
             last_fill = now;
         }
         msleep(10);
     }
+    picture_blank_end();
     slim_cover_on = 0;
     slim_cover_task_alive = 0;
 }
 
-static void slim_cover_start(void)
+/* start the cover's task (1 = it runs) */
+static int slim_cover_run(void)
 {
-    /* the start-up splash covers the screen itself (and repaints itself): leave it alone */
-    if (boot_logo_is_active())
-        return;
-    slim_cover_black();
-    slim_cover_up = 1;
-    slim_canvas_pending = 0;    /* this cover's own release takes over */
-    if (!slim_cover_task_alive)
-        slim_cover_touch_ms = get_ms_clock();
     if (slim_cover_task_alive)
-        return;
+        return 1;
     /* no spare task slot (the camera must keep some for itself): no cover */
     extern int task_slots_spare(void);
     if (!task_slots_spare())
-        return;
+        return 0;
     slim_cover_on = 1;
     slim_cover_task_alive = 1;
     /* task slots are scarce (a persistent extra task made mlv_lite fail to boot): if there is
@@ -7695,6 +7752,57 @@ static void slim_cover_start(void)
         slim_cover_on = 0;
         slim_cover_task_alive = 0;
     }
+    return slim_cover_task_alive;
+}
+
+static void slim_cover_start(void)
+{
+    /* the start-up splash covers the screen itself (and repaints itself): leave it alone */
+    if (boot_logo_is_active())
+        return;
+    {
+        extern int picture_blank(int ms);   /* V10: at once, before the cover's task runs */
+        picture_blank(150);
+    }
+    slim_cover_black();
+    slim_cover_up = 1;
+    slim_cover_polled = 1;
+    slim_canvas_pending = 0;    /* this cover's own release takes over */
+    if (!slim_cover_task_alive)
+        slim_cover_touch_ms = get_ms_clock();
+    slim_cover_run();
+}
+/* After a recording mlv_lite pauses and resumes Live View.  The last picture showed bare for about 1/8 s
+ * in between (HDMI, slow-motion clip 2026-12-27; the overlay is cleared by the pause).  Black from before
+ * the pause; as Live View comes back the poll task takes the cover over, as it did before (slim_zoom_x5). */
+void crop_rec_stop_cover_begin(void)
+{
+    if (!is_EOSM || !lv || RECORDING || !is_movie_mode() || gui_menu_shown() || !display_is_on() ||
+        !(get_global_draw_setting() & 1) || slim_cover_task_alive || film_canvas_ready() != 1)
+        return;
+    extern int picture_blank(int ms);
+    extern void picture_blank_end(void);
+    slim_cover_polled = 0;
+    slim_stop_cover = 1;
+    picture_blank(150);
+    slim_cover_black();
+    slim_cover_touch_ms = get_ms_clock();
+    if (!slim_cover_run())
+    {
+        slim_stop_cover = 0;    /* no task: as before this */
+        picture_blank_end();
+    }
+}
+
+void crop_rec_stop_cover_end(void)
+{
+    if (!slim_stop_cover)
+        return;
+    slim_stop_cover = 0;
+    /* the poll task did not take it over: hand it over as menu_close() does, so it is always lifted */
+    extern volatile int film_canvas_handoff;
+    if (!slim_cover_polled)
+        film_canvas_handoff = get_ms_clock() | 1;
 }
 
 /* Waiting for the crop marks of a new frame (slim_canvas_pending): the cover stays up and
@@ -8394,8 +8502,9 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         else if (waited >= LV_CHECK_DELAY_MS)
         {
             lv_check_pending = 0;
+            int healthy = lv_check_is_healthy() || lv_check_only_dark();
 
-            if (!lv_check_is_healthy() && lv_dispsize == 5 && !slim_photo_recent(5000))
+            if (!healthy && lv_dispsize == 5 && !slim_photo_recent(5000))
             {
                 /* same recovery the old record-stop code ran every time; under the cover, so the
                  * x1 picture and Canon's x5 screen are not seen */

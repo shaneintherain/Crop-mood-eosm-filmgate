@@ -7,6 +7,7 @@
 #include "bmp.h"
 #include "lens.h"
 #include "cropmarks.h"
+#include "powersave.h"
 #include "lvinfo.h"
 #include "../modules/crop_rec/crop_rec.h"
 
@@ -52,7 +53,12 @@ void PauseLiveView() // this should not include "display off" command
             lv_zoom_before_pause = lv_dispsize;
             prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000);
             msleep(100);
-            clrscr();
+            /* under a black cover: stay black (clearing it showed the bare last picture over HDMI
+             * until Live View was back, slow-motion clip 2026-12-27) */
+            if (overlay_black_held())
+                bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
+            else
+                clrscr();
             lv_paused = 1;
         )
         ASSERT(LV_PAUSED);
@@ -84,6 +90,43 @@ int ResumeLiveView()
     idle_wakeup_reset_counters(-1357);
     info_led_off();
     return ans;
+}
+
+/* V10: quick return to x5 after a recording (see powersave.h).  ResumeLiveView brings Live View back
+ * at x1 and then calls set_lv_zoom, which sleeps 500 ms before asking for x5 and 150 ms after: about
+ * half of the time the EOS M spent restarting Live View after every stop.  Here the waits are for what
+ * they stood for: Live View on and frames running, then frames at x5. */
+int ResumeLiveViewQuick()
+{
+    if (ml_shutdown_requested || sensor_cleaning || PLAY_MODE || MENU_MODE ||
+        !LV_PAUSED || lv_zoom_before_pause != 5)
+        return ResumeLiveView();
+
+    info_led_on();
+    int x = 0;
+    BMP_LOCK(
+        prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000);
+        int iter = 10; while (!DISPLAY_IS_ON && iter--) msleep(20);
+    )
+    while (sensor_cleaning) msleep(100);
+    for (int i = 0; i < 25 && !lv; i++) msleep(20);     /* at most the 500 ms it replaces */
+
+    if (lv) wait_lv_frames(3);                          /* returns by itself if no frames come */
+
+    if (lv && NOT_RECORDING)
+    {
+        int zoom = 5;
+        idle_globaldraw_dis();
+        int ok = prop_request_change_wait(PROP_LV_DISPSIZE, &zoom, 4, 1000);
+        if (lv) wait_lv_frames(2);
+        idle_globaldraw_en();
+        if (!ok) set_lv_zoom(5);                        /* the usual way; does nothing if lv is off */
+    }
+
+    lv_paused = 0;
+    idle_wakeup_reset_counters(-1357);
+    info_led_off();
+    return 1;
 }
 
 
@@ -403,9 +446,57 @@ static void black_bars_50D()
 }
 
 
+/* V10: ML is keeping the screen black on purpose (menu closing, format change).  Until whoever holds it
+ * paints the finished frame, a redraw must not draw: it showed Canon's x5 screen and the bare picture,
+ * then the (old) frame, then black again (slow-motion test, 2026-12-27).  Runs out by itself. */
+static volatile int overlay_black_until = 0;
+
+void overlay_black_hold(int ms)
+{
+    overlay_black_until = (get_ms_clock() + ms) | 1;
+}
+
+void overlay_black_release(void)
+{
+    overlay_black_until = 0;
+}
+
+int overlay_black_held(void)
+{
+    int until = overlay_black_until;
+    return until && (int)(until - get_ms_clock()) > 0;
+}
+
+/* V10: redraw() on the film view.  It switched Canon's layer on, let Canon draw its x5 screen (arrows,
+ * box, bare picture) and then painted the film frame over it: a flash each time.  Canon's layer is off
+ * there anyway, so only paint the film frame.  Returns 0 when Canon's screen is really needed. */
+int film_view_redraw(void)
+{
+    extern int kill_canon_gui_mode;
+    extern int (*film_marks_ready_hook)(void);
+    if (lv && overlay_black_held())
+    {
+        canon_gui_disable_front_buffer();   /* whoever asked, and whoever switched it on */
+        return 1;                           /* the holder paints */
+    }
+    if (!lv || RECORDING || !is_movie_mode() || kill_canon_gui_mode != 1 || lv_disp_mode != 0 ||
+        !(get_global_draw_setting() & 1) || !canon_gui_front_buffer_disabled())
+        return 0;
+    if (liveview_canon_ui_open() || (film_marks_ready_hook && !film_marks_ready_hook()))
+        return 0;
+    int painted = 0;
+    BMP_LOCK( painted = film_canvas_paint(1); )
+    return painted;
+}
+
 /* also called from _redraw_do */
 void idle_kill_flicker()
 {
+    if (overlay_black_held())
+    {
+        canon_gui_disable_front_buffer();   /* only keep Canon out */
+        return;
+    }
     if (!canon_gui_front_buffer_disabled())
     {
         get_yuv422_vram();
@@ -548,7 +639,9 @@ void idle_powersave_step()
                 }
             }
             static int prev_idle = 0;
-            if (!idle && prev_idle != idle) redraw();
+            /* V10: only when Canon's layer was switched on above, so Canon draws its screen.  With it
+             * off nothing on the screen has changed, and this redraw flashed as the menu closed. */
+            if (!idle && prev_idle != idle && !canon_gui_front_buffer_disabled()) redraw();
             prev_idle = idle;
         }
     }
