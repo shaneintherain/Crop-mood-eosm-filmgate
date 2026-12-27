@@ -8183,7 +8183,10 @@ static void draw_longpress_indicator(struct longpress * longpress)
 /* Remove the indicator.  V11: on the film view only its own few pixels.  The full redraw() used for it
  * flashed Canon's x5 screen and the picture without its bars on every press of Up / Down (seen when
  * changing the ISO, slow-motion test 2026-12-27). */
-static void longpress_erase_indicator(struct longpress * longpress)
+static volatile int longpress_erase_x, longpress_erase_y;
+
+/* in the GUI task (MLEV_LONGPRESS_ERASE) */
+void longpress_erase_do(void)
 {
 #if defined(CONFIG_SLIM_MENUS) && defined(CONFIG_KILL_FLICKER)
     if (lv && is_movie_mode() && !RECORDING && !gui_menu_shown() && lv_disp_mode == 0 &&
@@ -8191,11 +8194,19 @@ static void longpress_erase_indicator(struct longpress * longpress)
     {
         int done = 0;
         if (overlay_black_held()) return;
-        BMP_LOCK( done = film_canvas_restore_area(longpress->pos_x - 19, longpress->pos_y - 19, 39, 39); )
+        BMP_LOCK( done = film_canvas_restore_area(longpress_erase_x - 19, longpress_erase_y - 19, 39, 39); )
         if (done) return;
     }
 #endif
-    redraw();
+    _redraw_do();
+}
+
+/* the timer below runs in an interrupt: no overlay lock there, so only ask the GUI task */
+static void longpress_erase_indicator(struct longpress * longpress)
+{
+    longpress_erase_x = longpress->pos_x;
+    longpress_erase_y = longpress->pos_y;
+    fake_simple_button(MLEV_LONGPRESS_ERASE);
 }
 
 /* called from GUI timers */

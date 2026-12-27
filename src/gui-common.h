@@ -27,6 +27,7 @@
 #define MLEV_JOYSTICK_LONG -19
 #define MLEV_CUSTOM_MENU_LONG -20
 #define MLEV_CUSTOM_MARK_LONG -21
+#define MLEV_LONGPRESS_ERASE -22
 
 /* half-shutter button codes (they are consecutive after BGMT_PRESS_HALFSHUTTER) */
 #define BGMT_UNPRESS_HALFSHUTTER (BGMT_PRESS_HALFSHUTTER+1)

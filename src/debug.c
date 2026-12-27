@@ -1788,6 +1788,12 @@ int handle_tricky_canon_calls(struct event * event)
         case MLEV_REDRAW:
             _redraw_do();   /* todo: move in gui-common.c */
             break;
+        case MLEV_LONGPRESS_ERASE:
+        {
+            extern void longpress_erase_do(void);   /* menu.c */
+            longpress_erase_do();
+            break;
+        }
     }
     
     return 1;
