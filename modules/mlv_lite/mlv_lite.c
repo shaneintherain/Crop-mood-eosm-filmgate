@@ -92,6 +92,8 @@ static GUARDED_BY(GuiMainTask) int show_edmac = 0;
 /* from mlv_play module */
 extern WEAK_FUNC(ret_0) void mlv_play_file(char *filename);
 extern WEAK_FUNC(ret_0) void crop_rec_request_lv_check(void);
+extern WEAK_FUNC(ret_0) void crop_rec_stop_cover_begin(void);
+extern WEAK_FUNC(ret_0) void crop_rec_stop_cover_end(void);
 extern void idle_kill_flicker_after_menu();
 
 /* Dual ISO: skip ML raw preview while recording (striped dual RAW on LV). */
@@ -5169,6 +5171,7 @@ cleanup:
             lv_rec_state_deferred = 0;
             set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING);
         }
+        crop_rec_stop_cover_begin();    /* black from here until the preview is back */
         PauseLiveView();
         mlv_lite_stop_event("paused", 0);
         gui_uilock(UILOCK_EVERYTHING);
@@ -5236,6 +5239,7 @@ cleanup:
         else
             ResumeLiveView();
         mlv_lite_stop_event("resumed", 0);
+        if (quick_resume) crop_rec_stop_cover_end();
 
         if (crop_rec_is_enabled())
         {

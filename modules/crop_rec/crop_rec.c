@@ -7622,6 +7622,8 @@ extern void idle_kill_flicker_after_menu();
 static volatile int slim_cover_on = 0;
 static volatile int slim_cover_task_alive = 0;
 static volatile int slim_cover_lv_restart = 0;  /* Live View is being restarted under the cover */
+static volatile int slim_stop_cover = 0;        /* the same, by mlv_lite after a recording */
+static volatile int slim_cover_polled = 0;      /* the poll task has the cover: it lifts it */
 static int slim_cover_up = 0;                   /* a cover was put up and not lifted yet (poll task only) */
 static int slim_canvas_pending = 0;             /* waiting under the cover for a new frame's crop marks */
 static int slim_canvas_t0 = 0;
@@ -7650,6 +7652,17 @@ static void slim_cover_black(void)
         bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
         bmp_draw_to_idle(0);
     )
+}
+
+/* The same without the overlay lock: PauseLiveView() / ResumeLiveView() hold it while Live View is off,
+ * and the cover's task then waited for them while the bare picture showed.  Only writes black. */
+static void slim_cover_black_nolock(void)
+{
+    uint8_t * bufs[2] = { bmp_vram_real(), bmp_vram_idle() };
+    for (int i = 0; i < 2; i++)
+        if (bufs[i])
+            for (int y = BMP_H_MINUS; y < BMP_H_PLUS; y++)
+                memset(bufs[i] + y * BMPPITCH + BMP_W_MINUS, COLOR_BLACK, BMP_TOTAL_WIDTH);
 }
 
 /* Is the black cover still all there?  A few points spread over the whole 960x540 layer
@@ -7691,7 +7704,7 @@ static void slim_cover_task(void *unused)
      * Check every 10 ms and repaint at once when Canon has wiped it; repaint fully every 100 ms
      * anyway.  (Was: repaint every 20 ms, which let a wipe show the bare picture for about one
      * frame after a 1x3 <-> 1:1 switch, V10 slow-motion test.) */
-    while (slim_cover_on && (lv || slim_cover_lv_restart) && !gui_menu_shown() && !RECORDING &&
+    while (slim_cover_on && (lv || slim_cover_lv_restart || slim_stop_cover) && !gui_menu_shown() && !RECORDING &&
            !ml_shutdown_requested && !sensor_cleaning && get_ms_clock() - t0 < SLIM_COVER_MAX_MS)
     {
         /* Keep Canon from copying its own screen (the x5 box, a cleared background) over the
@@ -7718,7 +7731,7 @@ static void slim_cover_task(void *unused)
         }
         if (now - last_fill >= 100 || !intact)
         {
-            slim_cover_black();
+            if (lv) slim_cover_black(); else slim_cover_black_nolock();
             last_fill = now;
         }
         msleep(10);
@@ -7733,6 +7746,27 @@ static void slim_cover_task(void *unused)
     slim_cover_task_alive = 0;
 }
 
+/* start the cover's task (1 = it runs) */
+static int slim_cover_run(void)
+{
+    if (slim_cover_task_alive)
+        return 1;
+    /* no spare task slot (the camera must keep some for itself): no cover */
+    extern int task_slots_spare(void);
+    if (!task_slots_spare())
+        return 0;
+    slim_cover_on = 1;
+    slim_cover_task_alive = 1;
+    /* task slots are scarce (a persistent extra task made mlv_lite fail to boot): if there is
+     * none free, just skip the cover.  task_create() returns an odd number when it fails. */
+    if ((uint32_t) task_create("slim_cover", 0x1c, 0x1000, slim_cover_task, (void*)0) & 1)
+    {
+        slim_cover_on = 0;
+        slim_cover_task_alive = 0;
+    }
+    return slim_cover_task_alive;
+}
+
 static void slim_cover_start(void)
 {
     /* the start-up splash covers the screen itself (and repaints itself): leave it alone */
@@ -7744,24 +7778,43 @@ static void slim_cover_start(void)
     }
     slim_cover_black();
     slim_cover_up = 1;
+    slim_cover_polled = 1;
     slim_canvas_pending = 0;    /* this cover's own release takes over */
     if (!slim_cover_task_alive)
         slim_cover_touch_ms = get_ms_clock();
-    if (slim_cover_task_alive)
+    slim_cover_run();
+}
+/* After a recording mlv_lite pauses and resumes Live View.  The last picture showed bare for about 1/8 s
+ * in between (HDMI, slow-motion clip 2026-12-27; the overlay is cleared by the pause).  Black from before
+ * the pause; as Live View comes back the poll task takes the cover over, as it did before (slim_zoom_x5). */
+void crop_rec_stop_cover_begin(void)
+{
+    if (!is_EOSM || !lv || RECORDING || !is_movie_mode() || gui_menu_shown() || !display_is_on() ||
+        !(get_global_draw_setting() & 1) || slim_cover_task_alive || film_canvas_ready() != 1)
         return;
-    /* no spare task slot (the camera must keep some for itself): no cover */
-    extern int task_slots_spare(void);
-    if (!task_slots_spare())
-        return;
-    slim_cover_on = 1;
-    slim_cover_task_alive = 1;
-    /* task slots are scarce (a persistent extra task made mlv_lite fail to boot): if there is
-     * none free, just skip the cover.  task_create() returns an odd number when it fails. */
-    if ((uint32_t) task_create("slim_cover", 0x1c, 0x1000, slim_cover_task, (void*)0) & 1)
+    extern int picture_blank(int ms);
+    extern void picture_blank_end(void);
+    slim_cover_polled = 0;
+    slim_stop_cover = 1;
+    picture_blank(150);
+    slim_cover_black();
+    slim_cover_touch_ms = get_ms_clock();
+    if (!slim_cover_run())
     {
-        slim_cover_on = 0;
-        slim_cover_task_alive = 0;
+        slim_stop_cover = 0;    /* no task: as before this */
+        picture_blank_end();
     }
+}
+
+void crop_rec_stop_cover_end(void)
+{
+    if (!slim_stop_cover)
+        return;
+    slim_stop_cover = 0;
+    /* the poll task did not take it over: hand it over as menu_close() does, so it is always lifted */
+    extern volatile int film_canvas_handoff;
+    if (!slim_cover_polled)
+        film_canvas_handoff = get_ms_clock() | 1;
 }
 
 /* Waiting for the crop marks of a new frame (slim_canvas_pending): the cover stays up and

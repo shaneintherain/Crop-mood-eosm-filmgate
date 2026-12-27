@@ -7,6 +7,7 @@
 #include "bmp.h"
 #include "lens.h"
 #include "cropmarks.h"
+#include "powersave.h"
 #include "lvinfo.h"
 #include "../modules/crop_rec/crop_rec.h"
 
@@ -52,7 +53,12 @@ void PauseLiveView() // this should not include "display off" command
             lv_zoom_before_pause = lv_dispsize;
             prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000);
             msleep(100);
-            clrscr();
+            /* under a black cover: stay black (clearing it showed the bare last picture over HDMI
+             * until Live View was back, slow-motion clip 2026-12-27) */
+            if (overlay_black_held())
+                bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT);
+            else
+                clrscr();
             lv_paused = 1;
         )
         ASSERT(LV_PAUSED);

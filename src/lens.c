@@ -329,9 +329,17 @@ char* get_shootmode_name_short(int shooting_mode)
                                                 "?"  ;
 }
 
+/* HDMI 1080i, movie mode: the info rows at the very top and bottom of the picture, as on the LCD (4 rows
+ * in: the red REC border is there).  The frame is 1.125 x the LCD's there, but the rows sat further in
+ * (y 14 and 436): their black cut the white frame line of the tall frames, only its corners showed. */
+#define HDMI_FILM_ROWS (hdmi_code >= 5 && lv && is_movie_mode() && !gui_menu_shown())
+
 int FAST get_ml_topbar_pos()
 {
     const int bar_height = 32;
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    if (HDMI_FILM_ROWS) return os.y0 + 4;
+#endif
     int bmp_ymax = (hdmi_code >= 5) ? 510 : 480;
 
     if (gui_menu_shown())
@@ -365,6 +373,9 @@ int FAST get_ml_topbar_pos()
 int FAST get_ml_bottombar_pos()
 {
     const int bar_height = 32;
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    if (HDMI_FILM_ROWS) return os.y_max - 4 - bar_height;
+#endif
 
     if (gui_menu_shown())
     {

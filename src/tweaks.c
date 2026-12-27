@@ -3018,15 +3018,28 @@ static int picture_blank_active(void)
 int picture_blank(int ms)
 {
     overlay_black_hold(ms);     /* no redraw onto the black either */
-    if (ml_shutdown_requested || !lv || !DISPLAY_IS_ON || lens_info.job_state || RECORDING)
+    if (ml_shutdown_requested || !DISPLAY_IS_ON || lens_info.job_state || RECORDING)
+        return 0;
+    if (!lv && (PLAY_MODE || MENU_MODE))
         return 0;
     picture_blank_until = (get_ms_clock() + ms) | 1;
     picture_blank_dirty = 1;
-    if ((shamem_read(PICTURE_CON_REG) & 0xFF00FF) == 0 && (shamem_read(PICTURE_SAT_REG) & 0xFF) == 0)
-        return 1;
-    EngDrvOutLV(PICTURE_CON_REG, 0);
-    EngDrvOutLV(PICTURE_SAT_REG, 0);
-    return 2;
+    int black = (shamem_read(PICTURE_CON_REG) & 0xFF00FF) == 0 && (shamem_read(PICTURE_SAT_REG) & 0xFF) == 0;
+    if (lv)
+    {
+        /* always, not only when the shadow copy says so: over HDMI a strip of the picture still
+         * showed while that copy said "black" */
+        EngDrvOutLV(PICTURE_CON_REG, 0);
+        EngDrvOutLV(PICTURE_SAT_REG, 0);
+    }
+    else if (!black)
+    {
+        /* Live View is being paused: the last picture is still on the screen, with Canon's normal
+         * values again.  EngDrvOut checks that the display clock is on. */
+        EngDrvOut(PICTURE_CON_REG, 0);
+        EngDrvOut(PICTURE_SAT_REG, 0);
+    }
+    return black ? 1 : 2;
 }
 
 /* normal picture again (Canon's defaults; the step below then applies ML's own preview settings) */
@@ -3036,6 +3049,8 @@ void picture_blank_end(void)
     overlay_black_release();
     if (!picture_blank_dirty || ml_shutdown_requested || !DISPLAY_IS_ON || lens_info.job_state)
         return;     /* the step does it once it can (display on, no photo being taken) */
+    if (!lv && !(MEM(0xC0400008) & 0x2))
+        return;     /* display clock off (see EngDrvOut): later */
     picture_blank_dirty = 0;
     _EngDrvOut(PICTURE_CON_REG, 0x80);
     _EngDrvOut(PICTURE_SAT_REG, 0x8080);
