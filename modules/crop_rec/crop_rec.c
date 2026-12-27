@@ -7524,6 +7524,43 @@ static int lv_check_display_luma_max(void)
     return luma_max;
 }
 
+/* The record-stop check saw a (nearly) black preview: is the view itself dark?  The twelve spots
+ * above can all fall on something dark (a dim room, the camera lowered right after the stop): the
+ * check then restarted Live View for nothing, about 3 s more (LVRECOV.LOG 2026-12-26, Super 8).
+ * Looks at the preview on a dense grid, then at the raw frame of the same view: a preview that failed
+ * in a lit view has a bright raw frame; a dead raw frame is not near its black level. */
+static int lv_check_view_is_dark(void)
+{
+    int best = 0;
+    if (YUV422_LV_BUFFER_DISPLAY_ADDR && vram_lv.width >= 64 && vram_lv.height >= 64 &&
+        vram_lv.pitch >= vram_lv.width * 2)
+    {
+        const uint8_t * vram = (const uint8_t *) UNCACHEABLE(YUV422_LV_BUFFER_DISPLAY_ADDR);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 24; x++)
+            {
+                int py = vram_lv.height * (25 + y * 50 / 15) / 100;
+                int px = vram_lv.width  * (20 + x * 60 / 23) / 100;
+                best = MAX(best, vram[py * vram_lv.pitch + px * 2 + 1]);
+            }
+    }
+    mlv_lite_stop_event("check: preview's brightest spot", best);
+    if (best > 20)
+        return 1;                       /* there is a picture */
+
+    if (!raw_lv_is_enabled() || !raw_info.buffer || raw_info.bits_per_pixel != 14 ||
+        raw_info.width < 256 || raw_info.height < 256 || raw_info.black_level < 100)
+        return 0;
+    int top = 0;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 24; x++)
+            top = MAX(top, raw_get_pixel(raw_info.width  * (20 + x * 60 / 23) / 100,
+                                         raw_info.height * (25 + y * 50 / 15) / 100));
+    top -= raw_info.black_level;
+    mlv_lite_stop_event("check: raw's brightest spot over black", top);
+    return top > -200 && top < 200;     /* about 6 stops under white, or darker */
+}
+
 /* are the display-route registers set the way our x5 preset expects? */
 static int lv_check_route_ok(void)
 {
@@ -7549,6 +7586,19 @@ static int lv_check_is_healthy(void)
     if (lv_check_display_luma_max() <= 20)
         return 0;
     return 1;
+}
+
+/* mlv_lite's quick resume: Canon's own zoom state (lv_dispsize still says x5 while Live View is at x1) */
+int crop_rec_lv_real_zoom(void)
+{
+    return (is_EOSM && PathDriveMode) ? (int) PathDriveMode->zoom : 0;
+}
+
+/* everything right except a black picture, and the view is dark (see above): nothing to repair */
+static int lv_check_only_dark(void)
+{
+    return lv_dispsize == 5 && patch_active && CROP_PRESET_MENU && is_movie_mode() &&
+           PathDriveMode->zoom == 5 && lv_check_route_ok() && lv_check_view_is_dark();
 }
 
 /* After an ML menu closes on a mode change, Canon's live view is refreshed in steps: a full-screen
@@ -8402,9 +8452,15 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         else if (waited >= LV_CHECK_DELAY_MS)
         {
             lv_check_pending = 0;
-            mlv_lite_stop_event("check: healthy = 1", lv_check_is_healthy());
+            int healthy = lv_check_is_healthy();
+            mlv_lite_stop_event("check: healthy = 1", healthy);
+            if (!healthy && lv_check_only_dark())
+            {
+                healthy = 1;
+                mlv_lite_stop_event("check: a dark view, no repair", 0);
+            }
 
-            if (!lv_check_is_healthy() && lv_dispsize == 5 && !slim_photo_recent(5000))
+            if (!healthy && lv_dispsize == 5 && !slim_photo_recent(5000))
             {
                 mlv_lite_stop_event("recovery: zoom x1 -> x5", 0);
                 /* same recovery the old record-stop code ran every time; under the cover, so the
