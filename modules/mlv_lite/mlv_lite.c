@@ -2775,6 +2775,8 @@ void show_recording_status()
     }
 }
 
+static void stop_ev_flush(void);
+
 static REQUIRES(ShootTask) EXCLUDES(settings_sem)
 unsigned int raw_rec_polling_cbr(unsigned int unused)
 {
@@ -2782,7 +2784,10 @@ unsigned int raw_rec_polling_cbr(unsigned int unused)
 
     static int lvrecov_aux = INT_MIN;
     if (should_run_polling_action(100, &lvrecov_aux))
+    {
         lvrecov_log_state();
+        stop_ev_flush();
+    }
 
     raw_lv_request_update();
 
@@ -3692,6 +3697,62 @@ int raw_rec_start_ready(void)
 #define LVRECOV_OLD_FILE "ML/LOGS/LVRECOV.OLD"
 /* crop_rec_lv_transition_diag: declared in crop_rec.h (weak: returns 0 when crop_rec is not loaded).
  * The MODULE_FUNCTION pointer used here before never got connected: the log lines had no details. */
+
+/* V10 record-stop diagnostics: each step of the stop sequence, kept in memory while it runs (no
+ * card access then) and appended to LVRECOV.LOG by the polling task once the recorder is idle. */
+#define STOP_EV_MAX 48
+static struct { int ms; int lv; int zoom; int value; const char * what; } stop_ev[STOP_EV_MAX];
+static volatile int stop_ev_count = 0;
+static volatile int stop_ev_lost = 0;
+
+void mlv_lite_stop_event(const char * what, int value)
+{
+    uint32_t old = cli();
+    int i = stop_ev_count;
+    if (i < STOP_EV_MAX)
+    {
+        stop_ev[i].ms = get_ms_clock();
+        stop_ev[i].lv = lv;
+        stop_ev[i].zoom = lv_dispsize;
+        stop_ev[i].value = value;
+        stop_ev[i].what = what;
+        stop_ev_count = i + 1;
+    }
+    else
+        stop_ev_lost++;
+    sei(old);
+}
+
+static void stop_ev_flush(void)
+{
+    if (!stop_ev_count || !RAW_IS_IDLE)
+        return;
+    FILE *f = FIO_CreateFileOrAppend(LVRECOV_LOG_FILE);
+    if (!f)
+        return;
+    char line[128];
+    int n = stop_ev_count;
+    for (int i = 0; i < n; i++)
+    {
+        int len = snprintf(line, sizeof(line), "%08d EVENT +%d ms %s (%d) lv=%d zoom=x%d\n",
+            stop_ev[i].ms, stop_ev[i].ms - stop_ev[0].ms, stop_ev[i].what, stop_ev[i].value,
+            stop_ev[i].lv, stop_ev[i].zoom);
+        FIO_WriteFile(f, line, len);
+    }
+    if (stop_ev_lost)
+    {
+        int len = snprintf(line, sizeof(line), "EVENT %d more not kept\n", stop_ev_lost);
+        FIO_WriteFile(f, line, len);
+    }
+    FIO_CloseFile(f);
+    uint32_t old = cli();
+    /* events noted while writing (the check is still running) stay for the next flush */
+    for (int i = n; i < stop_ev_count; i++)
+        stop_ev[i - n] = stop_ev[i];
+    stop_ev_count -= n;
+    stop_ev_lost = 0;
+    sei(old);
+}
 
 static void lvrecov_log_state(void)
 {
@@ -4957,6 +5018,11 @@ abort_and_check_early_stop:
     
     /* done, this will stop the vsync CBR and the copying task */
     raw_recording_state = RAW_FINISHING;
+    if (thread == 0)
+    {
+        stop_ev_count = 0;      /* a new stop: earlier unwritten events go */
+        mlv_lite_stop_event("capture stopped", lv_paused_early);
+    }
     mlv_rec_call_cbr(MLV_REC_EVENT_STOPPING, NULL);
 
     /* wait until the other tasks calm down */
@@ -5095,12 +5161,14 @@ cleanup:
     {
         /* everything is written: do the pause that normally comes first */
         lv_pause_deferred = 0;
+        mlv_lite_stop_event("write-out done", 0);
         if (lv_rec_state_deferred)
         {
             lv_rec_state_deferred = 0;
             set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING);
         }
         PauseLiveView();
+        mlv_lite_stop_event("paused", 0);
         gui_uilock(UILOCK_EVERYTHING);
     }
     if (f) finish_chunk(f, thread);
@@ -5152,7 +5220,9 @@ cleanup:
             printf("H.264 stopped.\n");
         }
 
+        mlv_lite_stop_event("resume requested", 0);
         ResumeLiveView();
+        mlv_lite_stop_event("resumed", 0);
 
         if (crop_rec_is_enabled())
         {

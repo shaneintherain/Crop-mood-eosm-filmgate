@@ -8387,6 +8387,14 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
     {
         int waited = get_ms_clock() - lv_check_since;
 
+        /* record-stop log: when the preview was first right */
+        static int healthy_since = 0;
+        if (healthy_since != lv_check_since && lv_check_is_healthy())
+        {
+            healthy_since = lv_check_since;
+            mlv_lite_stop_event("preview first healthy", waited);
+        }
+
         if (waited >= LV_CHECK_GIVEUP_MS)
         {
             lv_check_pending = 0;
@@ -8394,9 +8402,11 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
         else if (waited >= LV_CHECK_DELAY_MS)
         {
             lv_check_pending = 0;
+            mlv_lite_stop_event("check: healthy = 1", lv_check_is_healthy());
 
             if (!lv_check_is_healthy() && lv_dispsize == 5 && !slim_photo_recent(5000))
             {
+                mlv_lite_stop_event("recovery: zoom x1 -> x5", 0);
                 /* same recovery the old record-stop code ran every time; under the cover, so the
                  * x1 picture and Canon's x5 screen are not seen */
                 info_led_on();
@@ -8410,6 +8420,7 @@ static unsigned int crop_rec_polling_cbr(unsigned int unused)
                 wait_lv_frames(3);
                 if (lv && lv_dispsize == 5 && !lv_check_is_healthy())
                 {
+                    mlv_lite_stop_event("recovery: Live View restart", 0);
                     slim_cover_lv_restart = 1;
                     PauseLiveView();
                     if (slim_cover_up)
