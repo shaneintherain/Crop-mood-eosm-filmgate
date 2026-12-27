@@ -19,6 +19,7 @@
 #include "imgconv.h"
 #include "zebra.h"
 #include "cropmarks.h"
+#include "powersave.h"
 #include "hdr.h"
 #include "lvinfo.h"
 #include "boot-hack.h"
@@ -3016,6 +3017,7 @@ static int picture_blank_active(void)
 /* returns 1: was still black, 2: had to be made black (the first time, or Canon had reset it), 0: not possible now */
 int picture_blank(int ms)
 {
+    overlay_black_hold(ms);     /* no redraw onto the black either */
     if (ml_shutdown_requested || !lv || !DISPLAY_IS_ON || lens_info.job_state || RECORDING)
         return 0;
     picture_blank_until = (get_ms_clock() + ms) | 1;
@@ -3031,6 +3033,7 @@ int picture_blank(int ms)
 void picture_blank_end(void)
 {
     picture_blank_until = 0;
+    overlay_black_release();
     if (!picture_blank_dirty || ml_shutdown_requested || !DISPLAY_IS_ON || lens_info.job_state)
         return;     /* the step does it once it can (display on, no photo being taken) */
     picture_blank_dirty = 0;

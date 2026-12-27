@@ -7506,6 +7506,7 @@ static void close_canon_menu()
         /* keep Canon's layer off through the switch (see idle_kill_flicker_hold) */
 #ifdef CONFIG_KILL_FLICKER
         idle_kill_flicker_hold(1000);
+        overlay_black_hold(500);    /* until menu_close() has painted (V11) */
 #endif
         menu_black_both();
         bmp_on();
@@ -7660,6 +7661,7 @@ static void menu_close()
         }
         if (painted)
         {
+            overlay_black_release();
             /* Canon's overlay layer stays off; ML redraws its own layers on top */
             crop_set_dirty(1);
             lens_display_set_dirty();
@@ -7669,6 +7671,9 @@ static void menu_close()
             return;
         }
     }
+#endif
+#ifdef CONFIG_KILL_FLICKER
+    overlay_black_release();
 #endif
     canon_gui_enable_front_buffer(0);
     redraw();
@@ -8175,6 +8180,24 @@ static void draw_longpress_indicator(struct longpress * longpress)
     }
 }
 
+/* Remove the indicator.  V11: on the film view only its own few pixels.  The full redraw() used for it
+ * flashed Canon's x5 screen and the picture without its bars on every press of Up / Down (seen when
+ * changing the ISO, slow-motion test 2026-12-27). */
+static void longpress_erase_indicator(struct longpress * longpress)
+{
+#if defined(CONFIG_SLIM_MENUS) && defined(CONFIG_KILL_FLICKER)
+    if (lv && is_movie_mode() && !RECORDING && !gui_menu_shown() && lv_disp_mode == 0 &&
+        (get_global_draw_setting() & 1) && canon_gui_front_buffer_disabled())
+    {
+        int done = 0;
+        if (overlay_black_held()) return;
+        BMP_LOCK( done = film_canvas_restore_area(longpress->pos_x - 19, longpress->pos_y - 19, 39, 39); )
+        if (done) return;
+    }
+#endif
+    redraw();
+}
+
 /* called from GUI timers */
 static void longpress_check(int timer, void * opaque)
 {
@@ -8183,7 +8206,7 @@ static void longpress_check(int timer, void * opaque)
     if (longpress->action_disabled)
     {
         /* erase the indicator and stop here */
-        redraw();
+        longpress_erase_indicator(longpress);
         return;
     }
     
@@ -8192,13 +8215,14 @@ static void longpress_check(int timer, void * opaque)
         longpress->count++;
         delayed_call(20, longpress_check, opaque);
     }
-    else
-    {
-        /* erase the indicator and keep processing */
-        redraw();
-    }
 
     draw_longpress_indicator(longpress);
+
+    if (!longpress->pressed)
+    {
+        /* erase the indicator and keep processing */
+        longpress_erase_indicator(longpress);
+    }
 
     if (longpress->count == 25)
     {

@@ -893,7 +893,8 @@ void audio_meters_hold(int ms)
 static int audio_meters_held(void)
 {
     extern volatile int film_canvas_handoff;
-    return film_canvas_handoff || (int)(get_ms_clock() - audio_meters_hold_until) < 0;
+    extern int overlay_black_held(void);    /* V11: nor on the black as a menu closes */
+    return film_canvas_handoff || overlay_black_held() || (int)(get_ms_clock() - audio_meters_hold_until) < 0;
 }
 
 static int audio_meters_step( int reconfig_audio )

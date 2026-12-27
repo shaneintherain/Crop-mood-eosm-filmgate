@@ -7706,7 +7706,7 @@ static void slim_cover_task(void *unused)
         int blank = picture_blank(150);
         n_all++;
         if (blank == 0) n_off++;
-        if (blank == 2) n_reset++;
+        if (blank == 2) { n_reset++; mlv_lite_stop_event("cover: picture had to be blanked at ms", get_ms_clock() - t0); }
 
         int now = get_ms_clock();
         int intact = slim_cover_intact();
@@ -7714,6 +7714,7 @@ static void slim_cover_task(void *unused)
         {
             slim_cover_touch_ms = now;
             n_wiped++;
+            mlv_lite_stop_event("cover: wiped at ms", now - t0);
         }
         if (now - last_fill >= 100 || !intact)
         {

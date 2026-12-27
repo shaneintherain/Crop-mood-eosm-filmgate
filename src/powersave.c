@@ -453,9 +453,54 @@ static void black_bars_50D()
 }
 
 
+/* V11: ML is keeping the screen black on purpose (menu closing, format change).  Until whoever holds it
+ * paints the finished frame, a redraw must not draw: it showed Canon's x5 screen and the bare picture,
+ * then the (old) frame, then black again (slow-motion test, 2026-12-27).  Runs out by itself. */
+static volatile int overlay_black_until = 0;
+
+void overlay_black_hold(int ms)
+{
+    overlay_black_until = (get_ms_clock() + ms) | 1;
+}
+
+void overlay_black_release(void)
+{
+    overlay_black_until = 0;
+}
+
+int overlay_black_held(void)
+{
+    int until = overlay_black_until;
+    return until && (int)(until - get_ms_clock()) > 0;
+}
+
+/* V11: redraw() on the film view.  It switched Canon's layer on, let Canon draw its x5 screen (arrows,
+ * box, bare picture) and then painted the film frame over it: a flash each time.  Canon's layer is off
+ * there anyway, so only paint the film frame.  Returns 0 when Canon's screen is really needed. */
+int film_view_redraw(void)
+{
+    extern int kill_canon_gui_mode;
+    extern int (*film_marks_ready_hook)(void);
+    if (!lv || RECORDING || !is_movie_mode() || kill_canon_gui_mode != 1 || lv_disp_mode != 0 ||
+        !(get_global_draw_setting() & 1) || !canon_gui_front_buffer_disabled())
+        return 0;
+    if (overlay_black_held())
+        return 1;       /* the holder paints */
+    if (liveview_canon_ui_open() || (film_marks_ready_hook && !film_marks_ready_hook()))
+        return 0;
+    int painted = 0;
+    BMP_LOCK( painted = film_canvas_paint(1); )
+    return painted;
+}
+
 /* also called from _redraw_do */
 void idle_kill_flicker()
 {
+    if (overlay_black_held())
+    {
+        canon_gui_disable_front_buffer();   /* only keep Canon out */
+        return;
+    }
     if (!canon_gui_front_buffer_disabled())
     {
         get_yuv422_vram();
@@ -598,7 +643,9 @@ void idle_powersave_step()
                 }
             }
             static int prev_idle = 0;
-            if (!idle && prev_idle != idle) redraw();
+            /* V11: only when Canon's layer was switched on above, so Canon draws its screen.  With it
+             * off nothing on the screen has changed, and this redraw flashed as the menu closed. */
+            if (!idle && prev_idle != idle && !canon_gui_front_buffer_disabled()) redraw();
             prev_idle = idle;
         }
     }
