@@ -5229,9 +5229,25 @@ cleanup:
             int steps[6];
             ResumeLiveViewQuick(steps);
             mlv_lite_stop_event("quick: Live View back at ms", steps[0]);
-            mlv_lite_stop_event("quick: frames running at ms", steps[1]);
+            mlv_lite_stop_event("quick: x5 asked for at ms", steps[1]);
             mlv_lite_stop_event("quick: x5 confirmed at ms", steps[2]);
+            mlv_lite_stop_event("quick: frames at x5 at ms", steps[3]);
+            mlv_lite_stop_event("quick: display on (1 at x5, 2 at end)", steps[5]);
             mlv_lite_stop_event("quick: slow way used", steps[4]);
+
+            /* asked this early, Canon could confirm x5 and still come up at x1: look, and ask again */
+            int z = crop_rec_lv_real_zoom();
+            for (int i = 0; i < 10 && lv && z && z != 5; i++)
+            {
+                msleep(20);
+                z = crop_rec_lv_real_zoom();
+            }
+            mlv_lite_stop_event("quick: real zoom", z);
+            if (lv && z && z != 5)
+            {
+                set_lv_zoom(5);
+                mlv_lite_stop_event("quick: x5 asked for again", crop_rec_lv_real_zoom());
+            }
         }
         else
             ResumeLiveView();

@@ -20,8 +20,9 @@ int ResumeLiveView();
 
 /* same, for a pause that began at x5: goes back to x5 as soon as Live View runs, instead of after
  * set_lv_zoom's fixed waits (500 ms before, 150 ms after).  steps (6 values, may be 0): when each step
- * was done, ms from the call: 0 Canon's restart, 1 frames running, 2 x5 confirmed, 3 frames at x5;
- * 4 = 1 when Canon did not confirm x5 and the usual slow way was used; 5 unused. */
+ * was done, ms from the call: 0 Canon's restart, 1 x5 asked for, 2 x5 confirmed, 3 frames at x5;
+ * 4 = 1 when Canon did not confirm x5 and the usual slow way was used; 5 = display on (1: at x5's
+ * request, 2: at the end). */
 int ResumeLiveViewQuick(int * steps);
 
 /* turn display on/off */

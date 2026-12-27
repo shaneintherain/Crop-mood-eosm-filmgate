@@ -103,16 +103,16 @@ int ResumeLiveViewQuick(int * steps)
     int t0 = get_ms_clock();
     info_led_on();
     int x = 0;
-    BMP_LOCK(
-        prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000);
-        int iter = 10; while (!DISPLAY_IS_ON && iter--) msleep(20);
-    )
+    /* test 2: x5 is asked for one frame (at most about 80 ms) after Canon's restart.  Test 1 first gave
+     * the display up to 200 ms and then waited for 3 frames: both ran to their time limits, 0.4 s in all */
+    BMP_LOCK( prop_request_change_wait(PROP_LV_ACTION, &x, 4, 1000); )
     while (sensor_cleaning) msleep(100);
     for (int i = 0; i < 25 && !lv; i++) msleep(20);     /* at most the 500 ms it replaces */
     steps[0] = get_ms_clock() - t0;
 
-    if (lv) wait_lv_frames(3);                          /* returns by itself if no frames come */
+    if (lv) wait_lv_frames(1);                          /* returns by itself if no frames come */
     steps[1] = get_ms_clock() - t0;
+    steps[5] = DISPLAY_IS_ON ? 1 : 0;
 
     if (lv && NOT_RECORDING)
     {
@@ -120,7 +120,8 @@ int ResumeLiveViewQuick(int * steps)
         idle_globaldraw_dis();
         int ok = prop_request_change_wait(PROP_LV_DISPSIZE, &zoom, 4, 1000);
         steps[2] = get_ms_clock() - t0;
-        if (lv) wait_lv_frames(2);
+        /* frames at x5: up to 0.5 s, as Canon may still be starting the sensor */
+        for (int i = 0; i < 3 && lv && !wait_lv_frames(2); i++);
         idle_globaldraw_en();
         if (!ok)
         {
@@ -129,6 +130,7 @@ int ResumeLiveViewQuick(int * steps)
         }
     }
     steps[3] = get_ms_clock() - t0;
+    steps[5] |= DISPLAY_IS_ON ? 2 : 0;
 
     lv_paused = 0;
     idle_wakeup_reset_counters(-1357);
