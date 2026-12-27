@@ -3042,6 +3042,58 @@ int picture_blank(int ms)
     return black ? 1 : 2;
 }
 
+/* V10: a close watch on the black while Live View is being restarted.  Canon puts its normal contrast
+ * back at some moment of the restart; the cover's task looks every 10 ms only, so over HDMI a thin band
+ * of the last picture got through (slow-motion clip 2026-12-27).  A fine timer looks 4 times per ms and
+ * writes the black again at once.  It runs in an interrupt: only a few reads and at most two register
+ * writes.  It ends by itself (PICTURE_GUARD_MAX_MS, or as soon as the black ends). */
+#define PICTURE_GUARD_US     250
+#define PICTURE_GUARD_MAX_MS 1000
+static volatile int picture_guard_on = 0;
+static volatile int picture_guard_t0 = 0;
+static volatile int picture_guard_last = 0;     /* last look */
+volatile int picture_guard_hits = 0;     /* how often it had to write (for tests) */
+
+static void picture_guard_missed(int now, void * priv)
+{
+    picture_guard_on = 0;       /* the cover's task starts it again */
+}
+
+static void picture_guard_tick(int now, void * priv)
+{
+    if (!picture_guard_on)
+        return;
+    picture_guard_last = get_ms_clock();
+    if (!picture_blank_active() || !picture_blank_dirty || ml_shutdown_requested || !DISPLAY_IS_ON ||
+        lens_info.job_state || RECORDING || get_ms_clock() - picture_guard_t0 > PICTURE_GUARD_MAX_MS)
+    {
+        picture_guard_on = 0;
+        return;
+    }
+    if (((shamem_read(PICTURE_CON_REG) & 0xFF00FF) || (shamem_read(PICTURE_SAT_REG) & 0xFF)) &&
+        (MEM(0xC0400008) & 0x2))                    /* display clock on (see EngDrvOut) */
+    {
+        _EngDrvOut(PICTURE_CON_REG, 0);
+        _EngDrvOut(PICTURE_SAT_REG, 0);
+        picture_guard_hits++;
+    }
+    if (SetHPTimerAfterNow(PICTURE_GUARD_US, picture_guard_tick, picture_guard_missed, 0) & 1)
+        picture_guard_on = 0;
+}
+
+/* start it (or keep it running): called by the cover's task while Live View restarts, after picture_blank() */
+void picture_blank_guard(void)
+{
+    if (!picture_blank_active())
+        return;
+    if (picture_guard_on && get_ms_clock() - picture_guard_last < 20)
+        return;                 /* running */
+    picture_guard_t0 = picture_guard_last = get_ms_clock();
+    picture_guard_on = 1;
+    if (SetHPTimerAfterNow(PICTURE_GUARD_US, picture_guard_tick, picture_guard_missed, 0) & 1)
+        picture_guard_on = 0;
+}
+
 /* normal picture again (Canon's defaults; the step below then applies ML's own preview settings) */
 void picture_blank_end(void)
 {

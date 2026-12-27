@@ -7698,6 +7698,7 @@ static void slim_cover_task(void *unused)
     /* V10: the picture layer is black as well (core, tweaks.c), renewed every 10 ms */
     extern int picture_blank(int ms);
     extern void picture_blank_end(void);
+    extern void picture_blank_guard(void);
     /* the cover stays up across a Live View restart (1x3 switch), where lv is 0 for a moment.
      * Check every 10 ms and repaint at once when Canon has wiped it; repaint fully every 100 ms
      * anyway.  (Was: repaint every 20 ms, which let a wipe show the bare picture for about one
@@ -7715,6 +7716,8 @@ static void slim_cover_task(void *unused)
         audio_meters_hold(200);
 
         picture_blank(150);
+        if (slim_cover_lv_restart || slim_stop_cover)
+            picture_blank_guard();  /* Live View restarts: watch the black closely (tweaks.c) */
 
         int now = get_ms_clock();
         int intact = slim_cover_intact();
