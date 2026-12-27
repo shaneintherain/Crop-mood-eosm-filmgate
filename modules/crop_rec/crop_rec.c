@@ -7558,7 +7558,7 @@ static int lv_check_view_is_dark(void)
                                          raw_info.height * (25 + y * 50 / 15) / 100));
     top -= raw_info.black_level;
     mlv_lite_stop_event("check: raw's brightest spot over black", top);
-    return top > -200 && top < 200;     /* about 6 stops under white, or darker */
+    return top > -200 && top < 120;     /* nearly 7 stops under white, or darker */
 }
 
 /* are the display-route registers set the way our x5 preset expects? */
