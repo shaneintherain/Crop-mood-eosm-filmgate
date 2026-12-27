@@ -7648,6 +7648,9 @@ static void menu_close()
              * then the bars piece by piece (Atomos captures, V10 test).  Stay black and hand over
              * to crop_rec, which paints the new frame once it is ready (film_canvas_handoff);
              * menu_task falls back to the old redraw if nobody takes it. */
+            /* V11 test: the picture layer too, until crop_rec's cover takes over (or 0.6 s) */
+            extern int picture_blank(int ms);
+            picture_blank(600);
             BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
             bmp_on();
             film_canvas_handoff = get_ms_clock() | 1;

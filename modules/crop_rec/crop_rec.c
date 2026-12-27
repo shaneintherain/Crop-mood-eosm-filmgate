@@ -7683,6 +7683,10 @@ static void slim_cover_task(void *unused)
 {
     int t0 = get_ms_clock();
     int last_fill = 0;
+    /* V11 test: the picture layer is black as well (core, tweaks.c), renewed every 10 ms */
+    extern int picture_blank(int ms);
+    extern void picture_blank_end(void);
+    int n_wiped = 0, n_reset = 0, n_off = 0, n_all = 0;
     /* the cover stays up across a Live View restart (1x3 switch), where lv is 0 for a moment.
      * Check every 10 ms and repaint at once when Canon has wiped it; repaint fully every 100 ms
      * anyway.  (Was: repaint every 20 ms, which let a wipe show the bare picture for about one
@@ -7699,10 +7703,18 @@ static void slim_cover_task(void *unused)
         extern void audio_meters_hold(int ms);
         audio_meters_hold(200);
 
+        int blank = picture_blank(150);
+        n_all++;
+        if (blank == 0) n_off++;
+        if (blank == 2) n_reset++;
+
         int now = get_ms_clock();
         int intact = slim_cover_intact();
         if (!intact)
+        {
             slim_cover_touch_ms = now;
+            n_wiped++;
+        }
         if (now - last_fill >= 100 || !intact)
         {
             slim_cover_black();
@@ -7710,6 +7722,12 @@ static void slim_cover_task(void *unused)
         }
         msleep(10);
     }
+    picture_blank_end();
+    mlv_lite_stop_event("cover: up for ms", get_ms_clock() - t0);
+    mlv_lite_stop_event("cover: checks", n_all);
+    mlv_lite_stop_event("cover: graphics wiped by Canon, times", n_wiped);
+    mlv_lite_stop_event("cover: picture blanked, times (1 = never reset by Canon)", n_reset);
+    mlv_lite_stop_event("cover: picture could not be blanked, times", n_off);
     slim_cover_on = 0;
     slim_cover_task_alive = 0;
 }
@@ -7719,6 +7737,10 @@ static void slim_cover_start(void)
     /* the start-up splash covers the screen itself (and repaints itself): leave it alone */
     if (boot_logo_is_active())
         return;
+    {
+        extern int picture_blank(int ms);   /* V11 test: at once, before the cover's task runs */
+        picture_blank(150);
+    }
     slim_cover_black();
     slim_cover_up = 1;
     slim_canvas_pending = 0;    /* this cover's own release takes over */

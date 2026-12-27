@@ -2998,9 +2998,51 @@ static int is_adjusting_wb()
 }
 #endif
 
+/* V11 test: black out the picture layer itself while a format changes.  The black cover (crop_rec) is
+ * on the overlay, which Canon wipes while it restarts Live View: the bare picture showed through for a
+ * moment.  Contrast 0 and saturation 0 make the picture black under it, whatever happens to the overlay.
+ * The black always ends: picture_blank(ms) is good for ms only and must be renewed; when it runs out,
+ * the step below (tweak_task, every loop, in any mode) puts Canon's values back. */
+#define PICTURE_SAT_REG 0xC0F140C4
+#define PICTURE_CON_REG 0xC0F141B8
+static volatile int picture_blank_until = 0;    /* 0 = off */
+static volatile int picture_blank_dirty = 0;    /* the registers are (or may be) ours: restore them */
+
+static int picture_blank_active(void)
+{
+    return picture_blank_until && (int)(picture_blank_until - get_ms_clock()) > 0;
+}
+
+/* returns 1: was still black, 2: had to be made black (the first time, or Canon had reset it), 0: not possible now */
+int picture_blank(int ms)
+{
+    if (ml_shutdown_requested || !lv || !DISPLAY_IS_ON || lens_info.job_state || RECORDING)
+        return 0;
+    picture_blank_until = (get_ms_clock() + ms) | 1;
+    picture_blank_dirty = 1;
+    if ((shamem_read(PICTURE_CON_REG) & 0xFF00FF) == 0 && (shamem_read(PICTURE_SAT_REG) & 0xFF) == 0)
+        return 1;
+    EngDrvOutLV(PICTURE_CON_REG, 0);
+    EngDrvOutLV(PICTURE_SAT_REG, 0);
+    return 2;
+}
+
+/* normal picture again (Canon's defaults; the step below then applies ML's own preview settings) */
+void picture_blank_end(void)
+{
+    picture_blank_until = 0;
+    if (!picture_blank_dirty || ml_shutdown_requested || !DISPLAY_IS_ON)
+        return;     /* the step does it once the display is on */
+    picture_blank_dirty = 0;
+    _EngDrvOut(PICTURE_CON_REG, 0x80);
+    _EngDrvOut(PICTURE_SAT_REG, 0x8080);
+}
+
 static void preview_contrast_n_saturation_step()
 {
     if (ml_shutdown_requested) return;
+    if (picture_blank_dirty && !picture_blank_active()) picture_blank_end();
+    if (picture_blank_active()) return;
     if (!DISPLAY_IS_ON) return;
     if (!lv) return;
 
