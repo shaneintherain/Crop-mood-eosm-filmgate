@@ -19,6 +19,7 @@
 #include "imgconv.h"
 #include "zebra.h"
 #include "cropmarks.h"
+#include "powersave.h"
 #include "hdr.h"
 #include "lvinfo.h"
 #include "boot-hack.h"
@@ -2998,10 +2999,113 @@ static int is_adjusting_wb()
 }
 #endif
 
+/* V10: black out the picture layer itself while a format changes.  The black cover (crop_rec) is
+ * on the overlay, which Canon wipes while it restarts Live View: the bare picture showed through for a
+ * moment.  Contrast 0 and saturation 0 make the picture black under it, whatever happens to the overlay.
+ * The black always ends: picture_blank(ms) is good for ms only and must be renewed; when it runs out,
+ * the step below (tweak_task, every loop, in any mode) puts Canon's values back. */
+#define PICTURE_SAT_REG 0xC0F140C4
+#define PICTURE_CON_REG 0xC0F141B8
+volatile int picture_blank_until = 0;    /* 0 = off */
+volatile int picture_blank_dirty = 0;    /* the registers are (or may be) ours: restore them */
+
+int picture_display_is_on(void);         /* below */
+
+static int picture_blank_active(void)
+{
+    return picture_blank_until && (int)(picture_blank_until - get_ms_clock()) > 0;
+}
+
+/* returns 1: was still black, 2: had to be made black (the first time, or Canon had reset it), 0: not possible now */
+int picture_blank(int ms)
+{
+    overlay_black_hold(ms);     /* no redraw onto the black either */
+    if (ml_shutdown_requested || !picture_display_is_on() || lens_info.job_state || RECORDING)
+        return 0;
+    if (!lv && (PLAY_MODE || MENU_MODE))
+        return 0;
+    picture_blank_until = (get_ms_clock() + ms) | 1;
+    picture_blank_dirty = 1;
+    int black = (shamem_read(PICTURE_CON_REG) & 0xFF00FF) == 0 && (shamem_read(PICTURE_SAT_REG) & 0xFF) == 0;
+    if (lv)
+    {
+        /* always, not only when the shadow copy says so: over HDMI a strip of the picture still
+         * showed while that copy said "black" */
+        EngDrvOutLV(PICTURE_CON_REG, 0);
+        EngDrvOutLV(PICTURE_SAT_REG, 0);
+    }
+    else if (!black)
+    {
+        /* Live View is being paused: the last picture is still on the screen, with Canon's normal
+         * values again.  EngDrvOut checks that the display clock is on. */
+        EngDrvOut(PICTURE_CON_REG, 0);
+        EngDrvOut(PICTURE_SAT_REG, 0);
+    }
+    return black ? 1 : 2;
+}
+
+/* normal picture again (Canon's defaults; the step below then applies ML's own preview settings) */
+void picture_blank_end(void)
+{
+    picture_blank_until = 0;
+    overlay_black_release();
+    if (!picture_blank_dirty || ml_shutdown_requested || !picture_display_is_on() || lens_info.job_state)
+        return;     /* the step does it once it can (display on, no photo being taken) */
+    if (!lv && !(MEM(0xC0400008) & 0x2))
+        return;     /* display clock off (see EngDrvOut): later */
+    picture_blank_dirty = 0;
+    _EngDrvOut(PICTURE_CON_REG, 0x80);
+    _EngDrvOut(PICTURE_SAT_REG, 0x8080);
+}
+
+/* V10: Canon's own "image mute" while Live View is paused and resumed under the black cover.
+ * Over HDMI Canon sets up the output again during the pause.  At the end of that it takes its mute off,
+ * and a band of the last picture showed until it cleared the picture (slow-motion clips 2026-12-27).  The
+ * blackout above does not help there: Canon's HDMI tables switch the contrast stage off.  With the image
+ * mute asked for before the pause, Canon's display code keeps the picture off through all of it.
+ * Taken off after the resume; if that is ever missed, the step below does it (IMAGE_MUTE_MAX_MS). */
+#define IMAGE_MUTE_MAX_MS 5000
+extern void MuteOnImage(void);
+extern void MuteOffImage(void);
+static volatile int image_mute_ms = 0;      /* muted since (0 = not muted by us) */
+
+void picture_mute_begin(void)
+{
+    if (ml_shutdown_requested || !lv || !DISPLAY_IS_ON || lens_info.job_state || RECORDING || image_mute_ms)
+        return;
+    image_mute_ms = get_ms_clock() | 1;
+    MuteOnImage();
+}
+
+void picture_mute_end(void)
+{
+    if (!image_mute_ms)
+        return;
+    image_mute_ms = 0;
+    if (!ml_shutdown_requested)
+        MuteOffImage();
+}
+
+int picture_mute_active(void)
+{
+    return image_mute_ms != 0;
+}
+
+/* DISPLAY_IS_ON, also right while we have the picture muted */
+int picture_display_is_on(void)
+{
+    if (image_mute_ms && DISPLAY_IMAGE_SWITCH == 0xA)
+        return DISPLAY_STATEOBJ_MUTED->current_state != 0;
+    return DISPLAY_IS_ON;
+}
+
 static void preview_contrast_n_saturation_step()
 {
     if (ml_shutdown_requested) return;
-    if (!DISPLAY_IS_ON) return;
+    if (image_mute_ms && get_ms_clock() - image_mute_ms > IMAGE_MUTE_MAX_MS) picture_mute_end();
+    if (picture_blank_dirty && !picture_blank_active()) picture_blank_end();
+    if (picture_blank_active()) return;
+    if (!picture_display_is_on()) return;
     if (!lv) return;
 
 #ifdef FEATURE_DIGIC_FOCUS_PEAKING

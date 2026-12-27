@@ -153,6 +153,8 @@ NSTUB(0xFFA86248 - RAM_OFFSET,  UnregisterEDmacPopCBR)
 ///NSTUB(0xFF1B4454,  GUI_SetRollingPitchingLevelStatus)
 
 /** Engio **/
+NSTUB(0xFF12F98C,  MuteOnImage)                             // both only post a message to Canon's display task
+NSTUB(0xFF12F968,  MuteOffImage)
 NSTUB(0xFF2C1694, _EngDrvOut)                               // AJ_EngDrvOut_1xVar_to_ShadowStruct
 NSTUB(0xFF2C19AC, _engio_write)
 NSTUB(0xFF2C1730,  shamem_read)                             // AJ_0x8FB0_engio_struct_n_R0_manipulation_to_get_ptr

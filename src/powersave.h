@@ -18,6 +18,10 @@ void PauseLiveView();
 /* back to LiveView from paused state */
 int ResumeLiveView();
 
+/* same, for a pause that began at x5: goes back to x5 as soon as Live View runs, instead of after
+ * set_lv_zoom's fixed waits (500 ms before, 150 ms after).  Uses set_lv_zoom if Canon does not confirm x5. */
+int ResumeLiveViewQuick();
+
 /* turn display on/off */
 void display_on();
 void display_off();
@@ -32,6 +36,13 @@ void idle_led_blink_step(int k);
 void idle_powersave_step();
 int handle_powersave_key(struct event * event);
 void idle_kill_flicker();
+
+/* V10: the screen is being kept black on purpose: redraws wait (see powersave.c) */
+void overlay_black_hold(int ms);
+void overlay_black_release(void);
+int overlay_black_held(void);
+int film_view_redraw(void);
+
 /* after an ML menu closes in LV: keep Canon's overlay (x5 arrows) off */
 void idle_kill_flicker_after_menu();
 void idle_kill_flicker_hold(int ms);

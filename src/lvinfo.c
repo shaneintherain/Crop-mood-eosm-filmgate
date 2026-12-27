@@ -839,6 +839,21 @@ EXCLUDES(lvinfo_sem)
 /* set by mlv_lite: repaints the REC Border, if it is showing (V10) */
 void (*rec_border_repaint_hook)(void) = 0;
 
+/* HDMI 1080i: the overlay is wider than the rows (720 px).  Where a very tall frame (4:3, anamorphic) runs
+ * behind a row, continue the row's black to both sides, so it is one even bar instead of the frame's
+ * corners sticking out beside it.  Not over the red REC border (4 px at the edges). */
+static void lvinfo_row_full_width(int y)
+{
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    int x1, y1, x2, y2;
+    if (hdmi_code < 5 || !lv || !is_movie_mode() || gui_menu_shown()) return;
+    if (!film_canvas_current_rect(&x1, &y1, &x2, &y2)) return;
+    if (y1 - 1 >= y + 32 || y2 + 1 < y) return;
+    bmp_fill(COLOR_BLACK, BMP_W_MINUS + 4, y, -BMP_W_MINUS - 4, 32);
+    bmp_fill(COLOR_BLACK, TOTAL_WIDTH, y, BMP_W_PLUS - 4 - TOTAL_WIDTH, 32);
+#endif
+}
+
 void lvinfo_display(int top, int bottom)
 {
     take_semaphore(lvinfo_sem, 0);
@@ -854,6 +869,7 @@ void lvinfo_display(int top, int bottom)
     if (top)
     {
         int top_y = get_ml_topbar_pos();
+        lvinfo_row_full_width(top_y);
         lvinfo_align_and_display(top_items, top_count, 0, top_y, TOTAL_WIDTH - REC_DOT_SPACE, 32);
 
         /* Record dot, far right: solid red while recording, a quiet ring while ready. */
@@ -868,7 +884,9 @@ void lvinfo_display(int top, int bottom)
                 /* V10: over HDMI Canon's dot sits further right, past our 720-wide layout
                  * (a second dot showed while recording): there the block reaches the overlay's
                  * right edge */
-                const int bx = TOTAL_WIDTH - 44, by = top_y, bh = 44;
+                /* (the row moved up over HDMI, Canon's dot did not: the block still ends at y 58) */
+                const int bx = TOTAL_WIDTH - 44, by = top_y;
+                const int bh = (EXT_MONITOR_CONNECTED && os.x_max > TOTAL_WIDTH) ? MAX(44, 58 - by) : 44;
                 const int bw = (EXT_MONITOR_CONNECTED && os.x_max > TOTAL_WIDTH) ? os.x_max - bx : 44;
                 /* Bar rows: black, like the rest of the bar (as in standby).  Below the bar,
                  * where Canon's dot would show: the frame as it is (line + picture). */
@@ -939,6 +957,7 @@ void lvinfo_display(int top, int bottom)
     
     if (bottom)
     {
+        lvinfo_row_full_width(get_ml_bottombar_pos());
         lvinfo_align_and_display(bot_items, bot_count, 0, get_ml_bottombar_pos(), TOTAL_WIDTH, 32);
     }
 

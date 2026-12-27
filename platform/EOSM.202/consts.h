@@ -169,6 +169,10 @@
 
 #define DISPLAY_STATEOBJ (*(struct state_object **)0x3E758)
 #define DISPLAY_IS_ON (DISPLAY_STATEOBJ->current_state != 0)
+/* while the picture is muted (MuteOnImage), Canon keeps the display's state in a second object and the first
+ * one is not updated; the image switch it remembers (0xA = muted) tells which one counts */
+#define DISPLAY_STATEOBJ_MUTED (*(struct state_object **)0x3E75C)
+#define DISPLAY_IMAGE_SWITCH   (*(volatile uint32_t *)0x3E7DC)
 
 #define VIDEO_PARAMETERS_SRC_3 MEM(0x404C8)
 #define FRAME_ISO (*(uint8_t*)(VIDEO_PARAMETERS_SRC_3+0))

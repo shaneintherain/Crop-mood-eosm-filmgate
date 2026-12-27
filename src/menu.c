@@ -7506,6 +7506,7 @@ static void close_canon_menu()
         /* keep Canon's layer off through the switch (see idle_kill_flicker_hold) */
 #ifdef CONFIG_KILL_FLICKER
         idle_kill_flicker_hold(1000);
+        overlay_black_hold(500);    /* until menu_close() has painted (V10) */
 #endif
         menu_black_both();
         bmp_on();
@@ -7648,6 +7649,9 @@ static void menu_close()
              * then the bars piece by piece (Atomos captures, V10 test).  Stay black and hand over
              * to crop_rec, which paints the new frame once it is ready (film_canvas_handoff);
              * menu_task falls back to the old redraw if nobody takes it. */
+            /* V10: the picture layer too, until crop_rec's cover takes over (or 0.6 s) */
+            extern int picture_blank(int ms);
+            picture_blank(600);
             BMP_LOCK( bmp_fill(COLOR_BLACK, BMP_W_MINUS, BMP_H_MINUS, BMP_TOTAL_WIDTH, BMP_TOTAL_HEIGHT); )
             bmp_on();
             film_canvas_handoff = get_ms_clock() | 1;
@@ -7657,6 +7661,7 @@ static void menu_close()
         }
         if (painted)
         {
+            overlay_black_release();
             /* Canon's overlay layer stays off; ML redraws its own layers on top */
             crop_set_dirty(1);
             lens_display_set_dirty();
@@ -7666,6 +7671,9 @@ static void menu_close()
             return;
         }
     }
+#endif
+#ifdef CONFIG_KILL_FLICKER
+    overlay_black_release();
 #endif
     canon_gui_enable_front_buffer(0);
     redraw();
@@ -8172,6 +8180,35 @@ static void draw_longpress_indicator(struct longpress * longpress)
     }
 }
 
+/* Remove the indicator.  V10: on the film view only its own few pixels.  The full redraw() used for it
+ * flashed Canon's x5 screen and the picture without its bars on every press of Up / Down (seen when
+ * changing the ISO, slow-motion test 2026-12-27). */
+static volatile int longpress_erase_x, longpress_erase_y;
+
+/* in the GUI task (MLEV_LONGPRESS_ERASE) */
+void longpress_erase_do(void)
+{
+#if defined(CONFIG_SLIM_MENUS) && defined(CONFIG_KILL_FLICKER)
+    if (lv && is_movie_mode() && !RECORDING && !gui_menu_shown() && lv_disp_mode == 0 &&
+        (get_global_draw_setting() & 1) && canon_gui_front_buffer_disabled())
+    {
+        int done = 0;
+        if (overlay_black_held()) return;
+        BMP_LOCK( done = film_canvas_restore_area(longpress_erase_x - 19, longpress_erase_y - 19, 39, 39); )
+        if (done) return;
+    }
+#endif
+    _redraw_do();
+}
+
+/* the timer below runs in an interrupt: no overlay lock there, so only ask the GUI task */
+static void longpress_erase_indicator(struct longpress * longpress)
+{
+    longpress_erase_x = longpress->pos_x;
+    longpress_erase_y = longpress->pos_y;
+    fake_simple_button(MLEV_LONGPRESS_ERASE);
+}
+
 /* called from GUI timers */
 static void longpress_check(int timer, void * opaque)
 {
@@ -8180,7 +8217,7 @@ static void longpress_check(int timer, void * opaque)
     if (longpress->action_disabled)
     {
         /* erase the indicator and stop here */
-        redraw();
+        longpress_erase_indicator(longpress);
         return;
     }
     
@@ -8189,13 +8226,14 @@ static void longpress_check(int timer, void * opaque)
         longpress->count++;
         delayed_call(20, longpress_check, opaque);
     }
-    else
-    {
-        /* erase the indicator and keep processing */
-        redraw();
-    }
 
     draw_longpress_indicator(longpress);
+
+    if (!longpress->pressed)
+    {
+        /* erase the indicator and keep processing */
+        longpress_erase_indicator(longpress);
+    }
 
     if (longpress->count == 25)
     {

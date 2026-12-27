@@ -396,17 +396,32 @@ static int pb_button_label(const char *msg, char *out, int out_len)
     return PB_TEXT_BUTTON;
 }
 
+/* the info card's box (used by mlv_play_draw_info and mlv_play_info_card_missing) */
+#define PB_CARD_X0  14
+#define PB_CARD_X1  (720 - 14)      /* the 720x480 canvas (over HDMI os.x_max is wider and cut the card's right end) */
+#define PB_CARD_Y0  10
+#define PB_CARD_H   (2 * font_med.height + 21)
+
+/* Is the card's background gone?  Three points of it that never have text on them. */
+static int mlv_play_info_card_missing(void)
+{
+    int mid = PB_CARD_Y0 + PB_CARD_H / 2;
+    return bmp_getpixel(PB_CARD_X0 + 6, mid) != COLOR_BG ||
+           bmp_getpixel(PB_CARD_X1 - 7, mid) != COLOR_BG ||
+           bmp_getpixel(360, PB_CARD_Y0 + 3) != COLOR_BG;
+}
+
 /* info card at the top: date + lens on the first line, file + frame counter on the second.
  * "clear" = repaint the card background too (otherwise only the text is refreshed). */
 static void mlv_play_draw_info(screen_msg_t *m, int clear)
 {
     int fh = font_med.height;
-    int x0 = 14;
-    int x1 = 720 - 14;      /* the 720x480 canvas (over HDMI os.x_max is wider and cut the card's right end) */
-    int y0 = 10;
+    int x0 = PB_CARD_X0;
+    int x1 = PB_CARD_X1;
+    int y0 = PB_CARD_Y0;
     int ty1 = y0 + 9;
     int ty2 = ty1 + fh + 3;
-    int card_h = (ty2 + fh + 9) - y0;
+    int card_h = PB_CARD_H;
     int grey = FONT(FONT_MED, PB_GREY, COLOR_BG);
     int white = FONT(FONT_MED, PB_TEXT, COLOR_BG);
 
@@ -459,6 +474,19 @@ static void mlv_play_draw_info(screen_msg_t *m, int clear)
         if (total[0])
             bmp_printf(grey, right - tw, ty2, "%s", total);
     }
+}
+
+/* the card with its background, prepared off screen (no flicker) */
+static void mlv_play_draw_info_full(screen_msg_t *m)
+{
+    BMP_LOCK
+    (
+        bmp_idle_copy(0,1);
+        bmp_draw_to_idle(1);
+        mlv_play_draw_info(m, 1);
+        bmp_draw_to_idle(0);
+        bmp_idle_copy(1,0);
+    )
 }
 
 typedef struct 
@@ -2001,6 +2029,38 @@ static void mlv_play_render_frame(frame_buf_t *buffer)
     }
 }
 
+/* Has something been drawn over the picture?  Canon's own playback screen ("No image": the card holds
+ * no photos) sits under the player and can redraw itself at any time; it stayed on top of a long clip
+ * until the gallery was opened (V10 test 2026-12-27).  Between the info card and the timeline the player
+ * draws nothing while a clip runs, so nothing must be there: a coarse grid, and a fine one in the middle,
+ * where Canon's text is. */
+static int mlv_play_overlay_covered(void)
+{
+    int hits = 0;
+    for (int y = 120; y <= 320; y += 20)
+        for (int x = 40; x <= 680; x += 40)
+            if (bmp_getpixel(x, y) != COLOR_EMPTY) hits++;
+    for (int y = 212; y <= 268; y += 4)
+        for (int x = 260; x <= 460; x += 5)
+            if (bmp_getpixel(x, y) != COLOR_EMPTY) hits++;
+    return hits > 4;
+}
+
+/* called with every picture shown; looks 4 times a second */
+static void mlv_play_uncover(void)
+{
+    static int last = 0;
+    int now = get_ms_clock();
+    if (now - last < 250 && now >= last) return;
+    last = now;
+    if (mlv_play_in_gallery || mlv_play_should_stop()) return;
+    if (!mlv_play_overlay_covered()) return;
+
+    BMP_LOCK( clrscr(); )
+    mlv_play_info = mlv_play_info ? 2 : 0;                      /* the info card again */
+    msg_queue_post(mlv_play_queue_osd, (uint32_t) 0);           /* and the control bar, if it is up */
+}
+
 static void mlv_play_render_task(uint32_t priv)
 {
     uint32_t redraw_loop = 0;
@@ -2053,6 +2113,12 @@ static void mlv_play_render_task(uint32_t priv)
         if(mlv_play_paused && !mlv_play_should_stop() && buffer_paused)
         {
             mlv_play_render_frame(buffer_paused);
+            mlv_play_uncover();
+            /* V10: the info stays complete while paused (also after INFO switched it back on) */
+            if (mlv_play_info && mlv_play_info_card_missing())
+            {
+                mlv_play_draw_info_full(&buffer_paused->messages);
+            }
             msleep(100);
             continue;
         }
@@ -2080,9 +2146,20 @@ static void mlv_play_render_task(uint32_t priv)
             buffer_paused = buffer;
             /* V10: shown at once (a scrubbed-to frame), with its frame number */
             mlv_play_render_frame(buffer_paused);
+            mlv_play_uncover();
             if (mlv_play_info)
             {
-                mlv_play_draw_info(&buffer_paused->messages, 0);
+                /* with its background if that is not there: at the end of a clip only the text
+                 * was drawn, each word on its own little box (V10 test) */
+                if (mlv_play_info == 2 || mlv_play_info_card_missing())
+                {
+                    mlv_play_info = 1;
+                    mlv_play_draw_info_full(&buffer_paused->messages);
+                }
+                else
+                {
+                    mlv_play_draw_info(&buffer_paused->messages, 0);
+                }
             }
             continue;
         }
@@ -2103,6 +2180,7 @@ static void mlv_play_render_task(uint32_t priv)
         }
 
         mlv_play_render_frame(buffer);
+        mlv_play_uncover();
         
         /* if info display is requested, paint it. todo: thats OSD stuff, so it should be removed from here */
         if(mlv_play_info)
@@ -2115,20 +2193,13 @@ static void mlv_play_render_task(uint32_t priv)
             }
             
             /* cheap redraw every time, sometimes do a more expensive clearing too */
-            if(redraw_loop % 10)
+            if((redraw_loop % 10) && !mlv_play_info_card_missing())
             {
                 mlv_play_draw_info(&buffer->messages, 0);
             }
             else
             {
-                BMP_LOCK
-                (
-                    bmp_idle_copy(0,1);
-                    bmp_draw_to_idle(1);
-                    mlv_play_draw_info(&buffer->messages, 1);
-                    bmp_draw_to_idle(0);
-                    bmp_idle_copy(1,0);
-                )
+                mlv_play_draw_info_full(&buffer->messages);
             }
             redraw_loop++;
         }

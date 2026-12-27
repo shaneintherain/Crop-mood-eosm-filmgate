@@ -92,6 +92,8 @@ static GUARDED_BY(GuiMainTask) int show_edmac = 0;
 /* from mlv_play module */
 extern WEAK_FUNC(ret_0) void mlv_play_file(char *filename);
 extern WEAK_FUNC(ret_0) void crop_rec_request_lv_check(void);
+extern WEAK_FUNC(ret_0) void crop_rec_stop_cover_begin(void);
+extern WEAK_FUNC(ret_0) void crop_rec_stop_cover_end(void);
 extern void idle_kill_flicker_after_menu();
 
 /* Dual ISO: skip ML raw preview while recording (striped dual RAW on LV). */
@@ -4520,6 +4522,7 @@ void raw_video_rec_task(uint32_t thread)
     int liveview_hacked = 0;
     int lv_paused_early = 0;   /* Live View was already paused by the early-abort path */
     int lv_pause_deferred = 0; /* normal stop: Live View is paused right before cleanup */
+    int quick_resume = 0;      /* V10: a normal EOS M stop: ResumeLiveViewQuick */
     int lv_rec_state_deferred = 0; /* RECORDING flag is cleared late on a normal EOS M stop */
     int last_write_timestamp = 0;    /* last FIO_WriteFile call */        
     int last_processed_frame = 0;
@@ -5095,11 +5098,13 @@ cleanup:
     {
         /* everything is written: do the pause that normally comes first */
         lv_pause_deferred = 0;
+        quick_resume = 1;
         if (lv_rec_state_deferred)
         {
             lv_rec_state_deferred = 0;
             set_recording_custom(CUSTOM_RECORDING_NOT_RECORDING);
         }
+        crop_rec_stop_cover_begin();    /* black from here until the preview is back */
         PauseLiveView();
         gui_uilock(UILOCK_EVERYTHING);
     }
@@ -5152,7 +5157,14 @@ cleanup:
             printf("H.264 stopped.\n");
         }
 
-        ResumeLiveView();
+        if (quick_resume)
+        {
+            /* V10: back to x5 as soon as Live View runs (the check below still repairs it if needed) */
+            ResumeLiveViewQuick();
+        }
+        else
+            ResumeLiveView();
+        if (quick_resume) crop_rec_stop_cover_end();
 
         if (crop_rec_is_enabled())
         {
