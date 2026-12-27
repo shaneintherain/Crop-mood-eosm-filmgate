@@ -3005,8 +3005,8 @@ static int is_adjusting_wb()
  * the step below (tweak_task, every loop, in any mode) puts Canon's values back. */
 #define PICTURE_SAT_REG 0xC0F140C4
 #define PICTURE_CON_REG 0xC0F141B8
-static volatile int picture_blank_until = 0;    /* 0 = off */
-static volatile int picture_blank_dirty = 0;    /* the registers are (or may be) ours: restore them */
+volatile int picture_blank_until = 0;    /* 0 = off */
+volatile int picture_blank_dirty = 0;    /* the registers are (or may be) ours: restore them */
 
 static int picture_blank_active(void)
 {
@@ -3031,8 +3031,8 @@ int picture_blank(int ms)
 void picture_blank_end(void)
 {
     picture_blank_until = 0;
-    if (!picture_blank_dirty || ml_shutdown_requested || !DISPLAY_IS_ON)
-        return;     /* the step does it once the display is on */
+    if (!picture_blank_dirty || ml_shutdown_requested || !DISPLAY_IS_ON || lens_info.job_state)
+        return;     /* the step does it once it can (display on, no photo being taken) */
     picture_blank_dirty = 0;
     _EngDrvOut(PICTURE_CON_REG, 0x80);
     _EngDrvOut(PICTURE_SAT_REG, 0x8080);
