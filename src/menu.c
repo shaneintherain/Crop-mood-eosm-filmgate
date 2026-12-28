@@ -8476,6 +8476,28 @@ int handle_longpress_events(struct event * event)
     }
 #endif
 
+#if defined(CONFIG_EOSM) && defined(CONFIG_SLIM_MENUS)
+    /* V10: while recording raw, Up / Down do nothing at all.  Taken here, before the hold detection below:
+     * that drew its dots and then repainted the whole screen to remove them, so every press showed Canon's
+     * x5 arrows and wiped the frame lines (1" Actual on the LCD, test 2026-12-28), and holding DOWN opened
+     * the menu in the middle of a take. */
+    if (RECORDING_RAW && lv && is_movie_mode() && !gui_menu_shown())
+    {
+        switch (event->param)
+        {
+            case BGMT_UNPRESS_UP:
+            case BGMT_UNPRESS_DOWN:
+                /* a hold that began before the recording ends here */
+                custom_up_longpress.pressed = 0;
+                erase_longpress.pressed = 0;
+                return 0;
+            case BGMT_PRESS_UP:
+            case BGMT_PRESS_DOWN:
+                return 0;
+        }
+    }
+#endif
+
 #ifdef CONFIG_EOSM
     /* also trigger menu by a long press on ERASE (DOWN) */
     if (event->param == BGMT_PRESS_DOWN)
